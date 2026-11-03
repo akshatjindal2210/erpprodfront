@@ -21,6 +21,19 @@
   }
 }
 
+html, body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none; /* Prevents browser pull-to-refresh */
+}
+
+/* Re-enable selection on input forms */
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

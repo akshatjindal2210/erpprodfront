@@ -85,7 +85,8 @@ export default function JobCardActivityDrawer({ card, onClose }) {
                 <th className="p-2">Proc</th>
                 <th className="p-2">Mach</th>
                 <th className="p-2">St</th>
-                <th className="p-2">Plan</th>
+                <th className="p-2">Sys Est</th>
+                <th className="p-2">MP Plan</th>
                 <th className="p-2">Actual</th>
                 <th className="p-2">Stat</th>
               </tr>
@@ -97,11 +98,14 @@ export default function JobCardActivityDrawer({ card, onClose }) {
                   <td className="p-2">{r.machine_name || r.maccode || "—"}</td>
                   <td className="p-2">{r.stage_no ?? "—"}</td>
                   <td className="p-2 whitespace-nowrap">
-                    {r.plan_start ? String(r.plan_start).slice(0, 10) : "—"} → {r.plan_end ? String(r.plan_end).slice(0, 10) : "—"}
+                    {r.sys_start ? String(r.sys_start).slice(0, 10) : "—"} → {r.sys_end ? String(r.sys_end).slice(0, 10) : "—"}
                   </td>
                   <td className="p-2 whitespace-nowrap">
-                    {r.actual_start ? new Date(r.actual_start).toLocaleString() : "—"}
-                    {r.actual_end ? ` / ${new Date(r.actual_end).toLocaleString()}` : ""}
+                    {r.mp_start ? String(r.mp_start).slice(0, 10) : "—"} → {r.mp_end ? String(r.mp_end).slice(0, 10) : "—"}
+                  </td>
+                  <td className="p-2 whitespace-nowrap">
+                    {r.act_start ? new Date(r.act_start).toLocaleString() : "—"}
+                    {r.act_end ? ` / ${new Date(r.act_end).toLocaleString()}` : ""}
                   </td>
                   <td className="p-2 uppercase">{r.status || "—"}</td>
                 </tr>

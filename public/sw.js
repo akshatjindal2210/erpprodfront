@@ -1,4 +1,4 @@
-const CACHE_NAME = "jfl-erp-static-v48";
+const CACHE_NAME = "jfl-erp-static-v49";
 const APP_BADGE_CACHE = "jfl-app-badge-count-v1";
 const DELIVERY_RETRY_MS = [0, 1500, 4000, 10000, 25000];
 const API_BASE_CACHE = "jfl-push-api-base-v1";

@@ -1,12 +1,18 @@
-/** Job Card Calendar — minimal palette (bg + text) */
+/** Job Card Calendar — simple blocks (use date + manpower) */
 
 export const CARD = {
-  run: { bg: "#E5E7EB", text: "#111827" },
-  setup: { bg: "#2563EB", text: "#FFFFFF" },
-  multi: { bg: "#6366F1", text: "#FFFFFF" },
+  /** Manpower on day · shift — light block on dark grid */
+  run: { bg: "#E5E7EB", text: "#111827", border: "#D1D5DB" },
+  /** JC start (first manpower slot) when est_setup > 0 + shift.setting_allow */
+  setup: { bg: "#2563EB", text: "#FFFFFF", border: "#1D4ED8" },
+  /** JC use date — solid black (white ring so it reads on dark bg) */
+  use: { bg: "#0A0A0A", text: "#FAFAFA", border: "#FAFAFA" },
+  /** Waste band (occupied cell leftover) */
+  waste: { bg: "#1F1F1F", text: "#CBD5E1", border: "#525252" },
 };
 
-export const slotCardColors = ({ hasSetup = false, multi = false } = {}) => multi ? CARD.multi : hasSetup ? CARD.setup : CARD.run;
+/** Simple view: manpower = light block. */
+export const slotCardColors = () => CARD.run;
 
 /** Dark body + light chrome — reuse these everywhere */
 export const C = {
@@ -34,10 +40,10 @@ export const C = {
 };
 
 export const CALENDAR_LEGEND = [
-  { key: "empty", label: "Empty", swatch: C.muted, kind: "plus" },
-  { key: "run", label: "Run", swatch: CARD.run.bg, kind: "bar" },
+  { key: "empty", label: "Empty / add", swatch: C.muted, kind: "plus" },
+  { key: "use", label: "Use date", swatch: CARD.use.bg, kind: "bar" },
   { key: "setup", label: "Setup", swatch: CARD.setup.bg, kind: "bar" },
-  { key: "multi", label: "Multi JC", swatch: CARD.multi.bg, kind: "bar" },
-  { key: "free", label: "Free", swatch: C.bg3, kind: "bar" },
+  { key: "manpower", label: "Manpower", swatch: CARD.run.bg, kind: "bar" },
+  { key: "waste", label: "Waste (+ next)", swatch: CARD.waste.bg, kind: "bar" },
   { key: "past", label: "Past", swatch: C.bg2, kind: "block" },
 ];

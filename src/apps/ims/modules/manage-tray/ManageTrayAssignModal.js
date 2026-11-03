@@ -1,0 +1,379 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CameraOff, Layers, Loader2, Package, QrCode, ScanLine, Trash2 } from "lucide-react";
+import Snackbar from "@/ui/primitives/Snackbar";
+import LaserScanField from "@/ui/common/scan/LaserScanField";
+import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
+import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
+import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
+import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
+import { parseTrayScanForApi } from "@/apps/ims/lib/helpers/trayHelper";
+import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
+import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
+import { isLaserScanEnabled } from "@/platform/utils/device/deviceScanSettings";
+import { playScanSuccessBeep, prepareQrScanSession } from "@/platform/utils/global/scanFeedback";
+import { SCAN_SNACK_MSG, useScanSnackbarActions } from "@/platform/utils/global";
+
+const SCANNER_ID = "manage-tray-assign-scanner";
+const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
+
+export default function ManageTrayAssignModal({ open, onClose, onSuccess, embedded = false, onBind }) {
+  const [scanning, setScanning] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [step, setStep] = useState("sticker");
+  const [pending, setPending] = useState(null);
+  const [links, setLinks] = useState([]);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [snackbar, setSnackbar] = useState(INITIAL_SNACK);
+
+  const inputRef = useRef(null);
+  const busyRef = useRef(false);
+  const scanRef = useRef(async () => {});
+  const prevOpen = useRef(false);
+  const toastRef = useRef({});
+
+  const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
+  const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
+  const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
+  const showLaser = laserScan || isLaserScanEnabled();
+  const trayStep = step === "tray" && Boolean(pending);
+
+  const reset = useCallback(() => {
+    setStep("sticker");
+    setPending(null);
+    setLinks([]);
+  }, []);
+
+  const removeLast = useCallback(() => {
+    setLinks((p) => (p.length ? p.slice(1) : p));
+    setPending(null);
+    setStep("sticker");
+  }, []);
+
+  useEffect(() => {
+    if (open && !prevOpen.current) {
+      reset();
+      setCameraOn(false);
+      busyRef.current = false;
+      setSnackbar(INITIAL_SNACK);
+    }
+    if (!open) setCameraOn(false);
+    prevOpen.current = open;
+  }, [open, reset]);
+
+  const processScan = useCallback(
+    async (rawInput) => {
+      const raw = normalizeScanInput(rawInput);
+      if (!raw || busyRef.current || saving) return;
+      busyRef.current = true;
+      setScanning(true);
+      try {
+        if (step === "sticker") {
+          const res = await manageTrayService.scanAssignSticker(raw);
+          if (res?.success === false) throw new Error(res?.message || "Scan failed.");
+          const data = res?.data;
+          if (!data?.box_no_uid) throw new Error("Sticker not found.");
+          if (links.some((l) => l.box_no_uid === data.box_no_uid)) {
+            showScanToast("error", "dup-box", "Box already in list.", 1800);
+            return;
+          }
+          setPending(data);
+          setStep("tray");
+          showScanSuccess(`as-b-${data.box_no_uid}`, `${data.box_no_uid} — scan tray`, 2500);
+          void playScanSuccessBeep();
+          return;
+        }
+
+        if (!pending?.box_no_uid || !pending?.packing_number) {
+          setStep("sticker");
+          showScanToast("error", "need-box", "Scan the box first.", 2000);
+          return;
+        }
+
+        const { normalizedRaw, valid } = parseTrayScanForApi(rawInput);
+        if (!valid) {
+          showScanToast("error", "bad-tray", "Invalid tray scan.", 2000);
+          return;
+        }
+        const res = await manageTrayService.scanTray(pending.packing_number, normalizedRaw);
+        if (res?.success === false) throw new Error(res?.message || "Scan failed.");
+        const tray = res?.data;
+        if (!tray?.tray_id) throw new Error("Tray not found.");
+        if (links.some((l) => l.tray_code === tray.tray_code)) {
+          showScanToast("error", "dup-tray", "Tray already in list.", 1800);
+          return;
+        }
+
+        setLinks((prev) => [
+          {
+            clientId: `${Date.now()}-${prev.length}`,
+            box_no_uid: pending.box_no_uid,
+            packing_number: pending.packing_number,
+            qty: pending.qty,
+            tray_id: tray.tray_id,
+            tray_code: tray.tray_code,
+          },
+          ...prev,
+        ]);
+        setPending(null);
+        setStep("sticker");
+        showScanSuccess(`as-t-${tray.tray_code}`, tray.tray_code, 1800);
+        void playScanSuccessBeep();
+      } catch (err) {
+        showScanToast("error", "scan-fail", err?.message || "Scan failed.", 2200);
+      } finally {
+        setScanning(false);
+        busyRef.current = false;
+      }
+    },
+    [saving, step, pending, links, showScanSuccess, showScanToast]
+  );
+
+  useEffect(() => {
+    scanRef.current = processScan;
+  }, [processScan]);
+
+  const { torchSupported, torchOn, toggleTorch } = useHtml5QrScanner({
+    active: cameraOn,
+    elementId: SCANNER_ID,
+    onDecoded: (raw) => {
+      setCameraOn(false);
+      void scanRef.current(raw);
+    },
+    fps: 15,
+    qrbox: { width: 250, height: 250 },
+    onCameraFailed: () => {
+      showScanToast("error", "camera", SCAN_SNACK_MSG.CAMERA, 4000);
+      setCameraOn(false);
+    },
+  });
+
+  const handleSave = useCallback(async () => {
+    if (!links.length) {
+      showScanToast("info", "need-links", "Scan at least one box and tray.", 2200);
+      return;
+    }
+    setSaving(true);
+    const queue = [...links].reverse();
+    const ok = new Set();
+    try {
+      for (const row of queue) {
+        const res = await manageTrayService.assignTray({
+          box_no_uid: row.box_no_uid,
+          packing_number: row.packing_number,
+          tray_id: row.tray_id,
+          tray_code: row.tray_code,
+        });
+        if (res?.success === false) throw new Error(res?.message || `Failed for ${row.box_no_uid}.`);
+        ok.add(row.clientId);
+      }
+      showScanSuccess("as-ok", `Assigned ${queue.length}.`, 2000);
+      onSuccess?.();
+      onClose?.();
+    } catch (err) {
+      if (ok.size) {
+        setLinks((prev) => prev.filter((r) => !ok.has(r.clientId)));
+        onSuccess?.();
+      }
+      showScanToast(
+        "error",
+        "save-fail",
+        ok.size ? `${ok.size} saved, then: ${err?.message || "failed"}` : err?.message || "Assign failed.",
+        3000
+      );
+    } finally {
+      setSaving(false);
+    }
+  }, [links, onSuccess, onClose, showScanSuccess, showScanToast]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    onBind?.({
+      submit: () => void handleSave(),
+      saving,
+      canSubmit: links.length > 0 && !saving,
+      clear: () => {
+        if (pending) {
+          setPending(null);
+          setStep("sticker");
+          return;
+        }
+        removeLast();
+      },
+    });
+  }, [embedded, onBind, handleSave, saving, links.length, pending, removeLast]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "d") return;
+      e.preventDefault();
+      if (saving) return;
+      if (pending) {
+        setPending(null);
+        setStep("sticker");
+        return;
+      }
+      if (links.length) removeLast();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, saving, pending, links.length, removeLast]);
+
+  if (!embedded) return null;
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0 gap-3">
+      <div
+        className={`shrink-0 rounded-xl border px-4 py-4 flex items-center gap-3 ${
+          trayStep ? "border-sky-200 bg-sky-50/80" : "border-slate-200 bg-slate-50"
+        }`}
+      >
+        <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-white ${trayStep ? "bg-sky-600" : "bg-slate-800"}`}>
+          {scanning ? <Loader2 size={22} className="animate-spin" /> : trayStep ? <Layers size={22} /> : <Package size={22} />}
+        </div>
+        <p className={`text-xl font-bold ${trayStep ? "text-sky-900" : "text-slate-900"}`}>
+          {trayStep ? "Scan tray" : "Scan box"}
+        </p>
+      </div>
+
+      <div className="shrink-0 grid grid-cols-2 gap-2.5">
+        <div className={`rounded-xl border p-3 ${pending ? "border-slate-200 bg-white" : !trayStep ? "border-slate-300 bg-white" : "border-slate-200 bg-slate-50"}`}>
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1">
+              <Package size={13} /> Box
+            </span>
+            {pending ? (
+              <button type="button" disabled={saving} onClick={() => { setPending(null); setStep("sticker"); }} className="text-[10px] font-semibold text-slate-400 hover:text-rose-600">
+                Clear
+              </button>
+            ) : (
+              <span className={`text-[9px] font-semibold uppercase ${!trayStep ? "text-slate-700" : "text-slate-400"}`}>
+                {!trayStep ? "Active" : "Waiting"}
+              </span>
+            )}
+          </div>
+          {pending ? (
+            <>
+              <p className="text-sm font-bold font-mono text-slate-900 break-all">{pending.box_no_uid}</p>
+              <p className="text-[11px] text-slate-600 mt-1">
+                Packing <span className="font-mono font-semibold">{pending.packing_number || "—"}</span>
+                <span className="text-slate-300 mx-1">·</span>
+                Qty {pending.qty ?? "—"}
+              </p>
+            </>
+          ) : (
+            <p className="text-[11px] text-slate-400">{!trayStep ? "Waiting for scan" : "No box"}</p>
+          )}
+        </div>
+
+        <div className={`rounded-xl border p-3 ${trayStep ? "border-sky-300 bg-white" : "border-slate-200 bg-slate-50"}`}>
+          <div className="flex items-center justify-between mb-1.5">
+            <span className={`text-[11px] font-semibold inline-flex items-center gap-1 ${trayStep ? "text-sky-800" : "text-slate-500"}`}>
+              <Layers size={13} /> Tray
+            </span>
+            <span className={`text-[9px] font-semibold uppercase ${trayStep ? "text-sky-700" : "text-slate-400"}`}>
+              {trayStep ? "Active" : "Next"}
+            </span>
+          </div>
+          {trayStep ? (
+            <p className="text-[11px] text-slate-600">
+              Awaiting tray for <span className="font-mono font-semibold text-slate-800">{pending?.box_no_uid}</span>
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-400">Scan box first</p>
+          )}
+        </div>
+      </div>
+
+      <div className="shrink-0 flex items-end gap-2">
+        <div className="flex-1 space-y-1.5">
+          <label className="text-xs font-medium text-slate-600 ml-0.5 block">{trayStep ? "Tray code" : "Box sticker"}</label>
+          {showLaser && (
+            <LaserScanField active={open && showLaser && !saving} onScanned={(v) => void processScan(v)} keyboardInputRef={inputRef} requireArmButton={false} />
+          )}
+          {keyboardType && (
+            <div className="relative">
+              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400" />
+              <ScanEnterInput
+                ref={inputRef}
+                placeholder={trayStep ? "Scan or type tray code" : "Scan or type box sticker"}
+                onEnter={(v) => void processScan(v)}
+                className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+              />
+            </div>
+          )}
+          {!showLaser && !keyboardType && <p className="text-xs text-slate-500">Enable scanner in Settings.</p>}
+        </div>
+        {showPhoneQr && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              if (cameraOn) {
+                setCameraOn(false);
+                return;
+              }
+              void (async () => {
+                const prep = await prepareQrScanSession();
+                if (!prep.cameraOk) {
+                  showScanToast("error", "cam", prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA, 4000);
+                  return;
+                }
+                setCameraOn(true);
+              })();
+            }}
+            className={`w-12 h-11 rounded-xl border flex items-center justify-center ${
+              cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-sky-600 border-sky-700 text-white"
+            }`}
+          >
+            {cameraOn ? <CameraOff size={20} /> : <QrCode size={20} />}
+          </button>
+        )}
+      </div>
+
+      <QrScannerOverlay
+        open={cameraOn}
+        onClose={() => setCameraOn(false)}
+        readerId={SCANNER_ID}
+        hint={trayStep ? "Scan tray QR" : "Scan box sticker"}
+        torchSupported={torchSupported}
+        torchOn={torchOn}
+        onToggleTorch={toggleTorch}
+      />
+
+      <div className="flex flex-col flex-1 min-h-0 border border-slate-200 rounded-xl overflow-hidden bg-white">
+        <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50">
+          <p className="text-[10px] font-medium text-slate-500 uppercase">Linked ({links.length})</p>
+          {links.length > 0 && !saving ? (
+            <button type="button" onClick={removeLast} className="text-[10px] font-semibold text-rose-500">Remove last</button>
+          ) : null}
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-1.5 space-y-1">
+          {links.length === 0 ? (
+            <p className="text-[11px] text-slate-400 text-center py-8">No pairs yet</p>
+          ) : (
+            links.map((row, idx) => (
+              <div key={row.clientId} className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px] font-semibold">
+                  <span className="text-slate-400">{links.length - idx}.</span>
+                  <span className="text-slate-800 truncate">{row.box_no_uid}</span>
+                  <span className="text-slate-300">→</span>
+                  <span className="text-sky-700 truncate">{row.tray_code}</span>
+                </div>
+                {!saving ? (
+                  <button type="button" onClick={() => setLinks((p) => p.filter((r) => r.clientId !== row.clientId))} className="text-slate-300 hover:text-rose-500 p-0.5">
+                    <Trash2 size={13} />
+                  </button>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      <Snackbar open={snackbar.open} onClose={closeSnackbar} variant={snackbar.variant} title={snackbar.title} message={snackbar.message} duration={snackbar.duration} />
+    </div>
+  );
+}

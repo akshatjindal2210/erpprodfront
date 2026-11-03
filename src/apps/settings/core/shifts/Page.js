@@ -17,6 +17,16 @@ import ShiftModal from "@/apps/settings/core/shifts/ShiftModal";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { sortRowsByKey } from "@/platform/utils/list/listSearch";
 
+const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function formatActiveDays(days) {
+  if (!Array.isArray(days) || !days.length) return "—";
+  return [...days]
+    .sort((a, b) => a - b)
+    .map((d) => DAY_LABELS[d - 1] || d)
+    .join(", ");
+}
+
 function StatusToggle({ active, onToggle, disabled }) {
   return (
     <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -150,6 +160,12 @@ export default function ShiftsPage() {
       { width: "120px" },
     ],
     [
+      "Days",
+      "active_days",
+      (v) => <span className="text-xs text-slate-600">{formatActiveDays(v)}</span>,
+      { width: "140px" },
+    ],
+    [
       "Hours",
       "hours",
       (v, row) => (
@@ -159,6 +175,20 @@ export default function ShiftsPage() {
         </span>
       ),
       { width: "80px" },
+    ],
+    [
+      "Setting",
+      "setting_allow",
+      (v) => (
+        <span
+          className={`text-[9px] font-bold uppercase tracking-wider ${
+            v ? "text-indigo-600" : "text-slate-400"
+          }`}
+        >
+          {v ? "Allow" : "No"}
+        </span>
+      ),
+      { align: "center", width: "80px" },
     ],
     [
       "Status",

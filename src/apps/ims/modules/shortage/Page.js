@@ -47,7 +47,7 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 const DEFAULT_PAGE_TAB = "master";
-const DEFAULT_ITEM_WISE_STATUS = "pending";
+const DEFAULT_ITEM_WISE_STATUS = "all";
 const MASTER_STATUS = "approved";
 
 const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => {
@@ -114,7 +114,7 @@ export default function ShortagePage({
     errorMessage: "Failed to load shortage records",
     extraParams: {
       type: "all",
-      status: DEFAULT_ITEM_WISE_STATUS,
+      status: "pending", // master opens pending; item-wise tab sets "all"
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
       fromDate: "",
       toDate: "",
@@ -127,21 +127,24 @@ export default function ShortagePage({
   const fetchMasterRows = useCallback(async () => {
     setMasterLoading(true);
     try {
-      // Master aggregate counts only authorized (approved) shortage entries.
-      const filters = shortageBuildFilters({ ...params, status: MASTER_STATUS });
+      const status = params.status === "pending" ? "pending" : MASTER_STATUS;
+      const filters = shortageBuildFilters({ ...params, status });
       const res = await service.getMasterList({ filters });
-      setMasterRows(Array.isArray(res?.data) ? res.data : []);
+      const data = Array.isArray(res?.data) ? res.data : [];
+      setMasterRows(data);
       setMasterDisplayLimit(100);
-      if (res && res.success === false) {
-        toast.warning(res?.message || "Could not load master shortage report.");
+      // Master only: empty pending → Report once (no loop; next fetch uses approved).
+      if (isMasterTab && status === "pending" && !data.length) {
+        setParams((p) => (p.status === MASTER_STATUS ? p : { ...p, status: MASTER_STATUS }));
       }
+      if (res && res.success === false) toast.warning(res?.message || "Could not load master shortage report.");
     } catch (err) {
       toast.error(err?.message || "Failed to load master shortage report");
       setMasterRows([]);
     } finally {
       setMasterLoading(false);
     }
-  }, [params, shortageBuildFilters, service]);
+  }, [params, shortageBuildFilters, service, setParams, isMasterTab]);
 
   useEffect(() => {
     void fetchMasterRows();
@@ -163,7 +166,7 @@ export default function ShortagePage({
     setParams((prev) => ({
       ...prev,
       type: "all",
-      status: DEFAULT_ITEM_WISE_STATUS,
+      status: "pending",
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
       fromDate: "",
       toDate: "",
@@ -175,34 +178,29 @@ export default function ShortagePage({
 
   const extraFilters = useMemo(() => {
     const filters = [
+      {
+        label: isMasterTab ? "View" : "Status",
+        key: "approvedStatus",
+        value: isMasterTab && params.status !== "pending" ? MASTER_STATUS : params.status,
+        options: isMasterTab
+          ? [{ label: "Pending", value: "pending" }, { label: "Report", value: MASTER_STATUS }]
+          : STATUS_FILTER_OPTIONS,
+        ...(isMasterTab ? { preserveOrder: true, variant: "quick" } : {}),
+      },
       { label: "Type", key: "typeFilter", value: params.type, options: TYPE_FILTER_OPTIONS },
       { label: "Report", key: "reportType", value: draftReportType, options: SCHEDULE_REPORT_FILTER_OPTIONS, preserveOrder: false },
     ];
-    if (!isMasterTab) {
-      filters.splice(1, 0, {
-        label: "Status",
-        key: "approvedStatus",
-        value: params.status,
-        options: STATUS_FILTER_OPTIONS,
-      });
-    }
     if (isCustomReport) {
-      filters.push({
-        label: "Month",
-        key: "month",
-        value: params.month ?? "all",
-        options: MONTH_FILTER_OPTIONS,
-        preserveOrder: true,
-      });
+      filters.push({ label: "Month", key: "month", value: params.month ?? "all", options: MONTH_FILTER_OPTIONS, preserveOrder: true });
     }
     return filters;
   }, [params.type, params.status, params.month, draftReportType, isCustomReport, isMasterTab]);
 
   const extraFiltersBeforeDate = useMemo(() => {
-    const keys = isMasterTab ? ["typeFilter", "reportType"] : ["typeFilter", "approvedStatus", "reportType"];
+    const keys = ["typeFilter", "approvedStatus", "reportType"];
     if (isCustomReport) keys.push("month");
     return keys;
-  }, [isCustomReport, isMasterTab]);
+  }, [isCustomReport]);
 
   const drillToItemWise = useCallback((masterRow) => {
     const code = masterRow?.itemdcode;
@@ -411,7 +409,7 @@ export default function ShortagePage({
                     ...prev,
                     sortKey: id === "master" ? "year_month" : "id",
                     sortDir: "desc",
-                    ...(id !== "master" ? { status: DEFAULT_ITEM_WISE_STATUS } : {}),
+                    status: id === "master" ? "pending" : DEFAULT_ITEM_WISE_STATUS,
                   }));
                 }}
                 tabs={SHORTAGE_PAGE_TABS}
@@ -494,6 +492,11 @@ export default function ShortagePage({
             applyOnSearchEnter={false}
             searchVariant="quick"
             onExtraFilterChange={(key, value) => {
+              if (key === "approvedStatus" && isMasterTab) {
+                setParams((p) => ({ ...p, status: value }));
+                setSelected(null);
+                return;
+              }
               if (key === "reportType") {
                 const next = value ?? SCHEDULE_REPORT_FILTER.DEFAULT;
                 setDraftReportType(next);
@@ -527,7 +530,7 @@ export default function ShortagePage({
                 ...prev,
                 reportType,
                 type: data.typeFilter || prev.type,
-                ...(!isMasterTab ? { status: data.approvedStatus || prev.status } : {}),
+                status: data.approvedStatus || prev.status,
                 ...(isCustom
                   ? { month, fromDate: hasDate ? fromDate : "", toDate: hasDate ? toDate : "" }
                   : { month: "all", fromDate: "", toDate: "" }),

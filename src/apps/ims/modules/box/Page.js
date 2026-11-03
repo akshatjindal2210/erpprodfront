@@ -235,8 +235,8 @@ export default function BoxTablePage() {
     ), { width: "70px", align: "center" }],
 
     ["Location", "location_no", renderBoxLocationCell, {
-      width: "120px",
-      copyValue: (row) => resolveBoxLocationLabel(row),
+      width: "160px",
+      copyValue: (row) => [resolveBoxLocationLabel(row), String(row?.tray_code ?? "").trim()].filter(Boolean).join(" · "),
     }],
 
     ["QC Hold ID", "qc_hold_id", renderBoxQcHoldIdCell, {
@@ -258,10 +258,6 @@ export default function BoxTablePage() {
     ["Outward UID", "out_uid", (v) => (
       <span className="text-[10px] text-slate-600 tabular-nums">{v || "—"}</span>
     ), { width: "120px" }],
-
-    ["Tray", "tray_code", (v) => (
-      <span className="font-mono text-[10px] font-bold text-indigo-800 uppercase">{v || "—"}</span>
-    ), { width: "100px" }],
   ];
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({

@@ -14,8 +14,10 @@ export function useJobCardBoard(view = "board") {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  /** @param {{ silent?: boolean }} [opts] — silent: no full-screen loader (keeps scroll). */
+  const load = useCallback(async (opts = {}) => {
+    const silent = opts?.silent === true;
+    if (!silent) setLoading(true);
     setError("");
     try {
       if (isBoard) {
@@ -30,7 +32,7 @@ export function useJobCardBoard(view = "board") {
     } catch (e) {
       setError(e?.message || "Failed to load.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [isBoard]);
 

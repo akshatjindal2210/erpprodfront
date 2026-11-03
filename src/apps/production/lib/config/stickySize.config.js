@@ -16,8 +16,8 @@ export const STICKY_SIZE = {
   rowStackBandPx: 44,
   /** Process group header row (px). */
   groupHeightPx: 24,
-  /** Horizontal scroll — one shift cell (px) by breakpoint. */
-  shiftCellWidthPx: { desktop: 148, tablet: 120, mobile: 100 },
+  /** Horizontal scroll — one shift cell (px) by breakpoint (mobile wide enough for tap + ×). */
+  shiftCellWidthPx: { desktop: 148, tablet: 128, mobile: 118 },
   zIndex: {
     stickyHeader: 20,
     stickyCorner: 30,

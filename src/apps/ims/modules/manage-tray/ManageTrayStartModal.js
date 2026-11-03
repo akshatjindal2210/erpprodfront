@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Clock, Inbox } from "lucide-react";
+import { ArrowRightLeft, Inbox, Link2 } from "lucide-react";
+// import { Clock } from "lucide-react"; // Pending card (commented)
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
 import ManageTrayReceiveModal from "@/apps/ims/modules/manage-tray/ManageTrayReceiveModal";
 import ManageTrayReassignModal from "@/apps/ims/modules/manage-tray/ManageTrayReassignModal";
+import ManageTrayAssignModal from "@/apps/ims/modules/manage-tray/ManageTrayAssignModal";
 
 const ACCENT = {
   emerald: {
@@ -19,6 +21,11 @@ const ACCENT = {
     title: "text-indigo-900",
     submit: "bg-indigo-600 shadow-indigo-100 hover:bg-indigo-700",
   },
+  sky: {
+    card: "border-sky-200 bg-sky-50/60 hover:border-sky-400 hover:bg-sky-50",
+    title: "text-sky-900",
+    submit: "bg-sky-600 shadow-sky-100 hover:bg-sky-700",
+  },
   yellow: {
     card: "border-yellow-300 bg-yellow-50/60 hover:border-yellow-400 hover:bg-yellow-50",
     title: "text-yellow-900",
@@ -27,12 +34,13 @@ const ACCENT = {
 };
 
 const OPTIONS = [
-  { id: "receive", title: "Receive", description: "Scan a tray that was sent to a customer.", icon: Inbox, accent: "emerald", hint: "Customer tray only" },
+  { id: "assign", title: "Assign", description: "Scan box, then tray. Repeat in one session.", icon: Link2, accent: "sky", hint: "Scan box, then tray" },
   { id: "reassign", title: "Reassign", description: "Move a sticker onto another tray.", icon: ArrowRightLeft, accent: "indigo", hint: "Scan sticker, then new tray" },
-  { id: "pending", title: "Pending", description: "Search a packing and start linking.", icon: Clock, accent: "yellow", hint: "Search packing, then start" },
+  { id: "receive", title: "Receive", description: "Scan a tray that was sent to a customer.", icon: Inbox, accent: "emerald", hint: "Customer tray only" },
+  // { id: "pending", title: "Pending", description: "Search a packing and start linking.", icon: Clock, accent: "yellow", hint: "Search packing, then start" },
 ];
 
-const TITLES = { receive: "Receive", reassign: "Reassign", pending: "Pending" };
+const TITLES = { assign: "Assign", reassign: "Reassign", receive: "Receive", pending: "Pending" };
 
 export default function ManageTrayStartModal({ open, onClose, onStartPending, onDone }) {
   const [action, setAction] = useState(null);
@@ -139,7 +147,8 @@ export default function ManageTrayStartModal({ open, onClose, onStartPending, on
       description={description}
       footer={footer}
       maxWidth="max-w-3xl"
-      closeOnOutside={action !== "receive" && action !== "reassign"}
+      bodyScrollable={action !== "assign" && action !== "receive" && action !== "reassign"}
+      closeOnOutside={action !== "receive" && action !== "reassign" && action !== "assign"}
     >
       {!action ? (
         <div className="space-y-3 py-2">
@@ -170,12 +179,15 @@ export default function ManageTrayStartModal({ open, onClose, onStartPending, on
           </div>
         </div>
       ) : (
-        <div className="animate-in fade-in duration-300">
+        <div className={`animate-in fade-in duration-300 ${action === "assign" ? "flex flex-col flex-1 min-h-0" : ""}`}>
           {action === "receive" && (
             <ManageTrayReceiveModal embedded open onClose={finish} onSuccess={onDone} onBind={setBind} />
           )}
           {action === "reassign" && (
             <ManageTrayReassignModal embedded open onClose={finish} onSuccess={onDone} onBind={setBind} />
+          )}
+          {action === "assign" && (
+            <ManageTrayAssignModal embedded open onClose={finish} onSuccess={onDone} onBind={setBind} />
           )}
           {action === "pending" && (
             <div className="space-y-3">

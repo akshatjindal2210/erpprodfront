@@ -1183,6 +1183,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
   const submit = async () => {
     if (isView || saving) return;
     if (missing) return toast.error(missing);
+    if (showAsNew && !stages?.length) return toast.error("Add process plan before saving new job card.");
     if (stages?.length && toolingBlock) return toast.error(toolingBlock);
     if (!sopAckRef.current?.assertAcknowledged()) return;
     setSaving(true);
@@ -1234,7 +1235,12 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
     <RmStoreDrawerFooter
       onClose={close}
       loading={saving}
-      disabled={loading || Boolean(missing) || Boolean(!readOnly && stages?.length && toolingBlock)}
+      disabled={
+        loading ||
+        Boolean(missing) ||
+        Boolean(showAsNew && !stages?.length) ||
+        Boolean(!readOnly && stages?.length && toolingBlock)
+      }
       readOnly={isView}
       isEdit={!isView}
       canApprove={false}

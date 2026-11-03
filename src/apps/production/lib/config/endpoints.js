@@ -46,6 +46,7 @@ export const ENDPOINTS = {
     TABLE: "/production/plan/table",
     GET: "/production/plan/get",
     UPDATE: "/production/plan/update",
+    REORDER: "/production/plan/reorder",
     DELETE: "/production/plan/delete",
     SHIFTS: "/production/plan/shifts",
     SHIFT_OP_GET: "/production/plan/shift-op/get",
@@ -53,5 +54,12 @@ export const ENDPOINTS = {
     SHIFT_OP_UPDATE: "/production/plan/shift-op/update",
     SHIFT_OP_DELETE: "/production/plan/shift-op/delete",
     EMPLOYEES_HELPER: "/production/plan/employees/helper",
+  },
+  ENTRY: {
+    LIST: "/production/entry/list",
+    GET: "/production/entry/get",
+    CREATE: "/production/entry/create",
+    UPDATE: "/production/entry/update",
+    DELETE: "/production/entry/delete",
   },
 };

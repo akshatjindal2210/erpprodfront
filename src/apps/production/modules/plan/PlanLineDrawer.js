@@ -10,15 +10,17 @@ import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter"
 import { DrawerSection, DrawerDetailField } from "@/apps/production/modules/shortage/primeItem";
 import { planService } from "@/apps/production/lib/services/plan";
 import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS } from "@/apps/production/lib/constants/processStatus";
+import { formatDateTime } from "@/platform/utils/core/utilHelper";
 
 /**
  * Planning Table — View / Edit one prod_plan line (not Maintain Job Card).
+ * Editable dates are mp_* only; system estimates are read-only.
  */
 export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved }) {
   const isView = mode === "view";
   const [saving, setSaving] = useState(false);
-  const [planStart, setPlanStart] = useState(row?.plan_start || "");
-  const [planEnd, setPlanEnd] = useState(row?.plan_end || "");
+  const [mpStart, setMpStart] = useState(row?.mp_start || "");
+  const [mpEnd, setMpEnd] = useState(row?.mp_end || "");
   const [status, setStatus] = useState(row?.statusKey || "pending");
 
   if (!row) return null;
@@ -30,8 +32,8 @@ export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved })
     setSaving(true);
     try {
       const res = await planService.update(row.plan_docno || row.id, {
-        plan_start: planStart || null,
-        plan_end: planEnd || null,
+        mp_start: mpStart || null,
+        mp_end: mpEnd || null,
         status,
       });
       if (res?.success === false) throw new Error(res?.message);
@@ -81,29 +83,31 @@ export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved })
 
         <DrawerSection title="Schedule" bar="bg-slate-400">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
+            <DrawerDetailField label="System Est. Start" value={<span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.sys_start || "—"}</span>} />
+            <DrawerDetailField label="System Est. End" value={<span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.sys_end || "—"}</span>} />
             <div className="space-y-1">
-              <FormLabel>Plan Start</FormLabel>
+              <FormLabel>Manpower Plan Start</FormLabel>
               {isView ? (
-                <span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.plan_start || "—"}</span>
+                <span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.mp_start || "—"}</span>
               ) : (
                 <input
                   type="date"
-                  value={planStart}
-                  onChange={(e) => setPlanStart(e.target.value)}
+                  value={mpStart}
+                  onChange={(e) => setMpStart(e.target.value)}
                   disabled={saving}
                   className={OK_INPUT}
                 />
               )}
             </div>
             <div className="space-y-1">
-              <FormLabel>Plan End</FormLabel>
+              <FormLabel>Manpower Plan End</FormLabel>
               {isView ? (
-                <span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.plan_end || "—"}</span>
+                <span className="text-[12px] font-semibold text-slate-800 tabular-nums block">{row.mp_end || "—"}</span>
               ) : (
                 <input
                   type="date"
-                  value={planEnd}
-                  onChange={(e) => setPlanEnd(e.target.value)}
+                  value={mpEnd}
+                  onChange={(e) => setMpEnd(e.target.value)}
                   disabled={saving}
                   className={OK_INPUT}
                 />
@@ -125,6 +129,15 @@ export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved })
             </div>
             <DrawerDetailField label="Actual Start" value={row.actStart || "—"} />
             <DrawerDetailField label="Actual End" value={row.actEnd || "—"} />
+          </div>
+        </DrawerSection>
+
+        <DrawerSection title="Audit" bar="bg-slate-300">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
+            <DrawerDetailField label="Created By" value={row.created_by_name || "—"} />
+            <DrawerDetailField label="Created At" value={formatDateTime(row.created_at) || "—"} />
+            <DrawerDetailField label="Updated By" value={row.updated_by_name || "—"} />
+            <DrawerDetailField label="Updated At" value={row.updated_by_name ? formatDateTime(row.updated_at) || "—" : "—"} />
           </div>
         </DrawerSection>
 

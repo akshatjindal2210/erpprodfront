@@ -13,6 +13,8 @@ export const manageTrayService = {
   scanReassignSticker: (code) => api(ENDPOINTS.MANAGE_TRAY.REASSIGN_STICKER, { method: "POST", body: { code } }),
   scanReassignTray: (code, extra = {}) => api(ENDPOINTS.MANAGE_TRAY.REASSIGN_TRAY, { method: "POST", body: { code, ...extra } }),
   reassignTray: (payload) => api(ENDPOINTS.MANAGE_TRAY.REASSIGN, { method: "POST", body: payload }),
+  scanAssignSticker: (code) => api(ENDPOINTS.MANAGE_TRAY.ASSIGN_STICKER, { method: "POST", body: { code } }),
+  assignTray: (payload) => api(ENDPOINTS.MANAGE_TRAY.ASSIGN, { method: "POST", body: payload }),
   saveLinks: (id, payload) => api(ENDPOINTS.MANAGE_TRAY.SAVE_LINKS, { method: "POST", body: { id, ...payload } }),
   movePending: (id) => api(ENDPOINTS.MANAGE_TRAY.MOVE_PENDING, { method: "POST", body: { id } }),
   delete: (id) => api(ENDPOINTS.MANAGE_TRAY.DELETE, { method: "POST", body: { id } }),

@@ -12,18 +12,16 @@ function dt(v) {
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Positive number from API estimate fields only */
-function estNum(v) {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
+const estNum = (v) => ((n) => (n > 0 && Number.isFinite(n) ? n : null))(Number(v));
 
 /** Board / Calendar card from one prod_plan row. */
 export function mapPlanRowToBoardCard(r) {
   const statusKey = String(r.status || "pending").toLowerCase();
   const proccode = Number(r.proccode);
   const maccode = r.maccode != null ? Number(r.maccode) : null;
-  const planStart = r.plan_start ? String(r.plan_start).slice(0, 10) : null;
+  // Board order: manpower dates first; if not planned → system start/end.
+  const planStart = (r.mp_start || r.sys_start) ? String(r.mp_start || r.sys_start).slice(0, 10) : null;
+  const planEnd = (r.mp_end || r.sys_end) ? String(r.mp_end || r.sys_end).slice(0, 10) : null;
   const shift = 1;
   const processName = r.process_name || String(proccode);
   const machineName = r.machine_name || "—";
@@ -67,7 +65,11 @@ export function mapPlanRowToBoardCard(r) {
     est_hours: estNum(r.est_hours),
     est_setup_seconds: estNum(r.est_setup_seconds),
     est_run_seconds: estNum(r.est_run_seconds),
-    estimate_date: r.plan_end ? String(r.plan_end).slice(0, 10) : null,
+    /** Hours already in prod_entry (shift-end cron + hold). Drives FIFO remain. */
+    logged_hours: Math.max(0, Number(r.logged_hours) || 0),
+    estimate_date: planEnd,
+    sys_start: r.sys_start ? String(r.sys_start).slice(0, 10) : null,
+    sys_end: r.sys_end ? String(r.sys_end).slice(0, 10) : null,
     position: 0,
     approved: true,
     stages: 1,
@@ -86,8 +88,10 @@ export async function fetchPlanLines() {
 
 function mapRow(r) {
   const statusKey = String(r.status || "pending").toLowerCase();
-  const day = r.plan_start ? String(r.plan_start).slice(0, 10) : "";
-  const end = r.plan_end ? String(r.plan_end).slice(0, 10) : "";
+  const sysStart = r.sys_start ? String(r.sys_start).slice(0, 10) : "";
+  const sysEnd = r.sys_end ? String(r.sys_end).slice(0, 10) : "";
+  const mpStart = r.mp_start ? String(r.mp_start).slice(0, 10) : "";
+  const mpEnd = r.mp_end ? String(r.mp_end).slice(0, 10) : "";
   return {
     /** prod_plan.docno — Edit / Delete target */
     id: String(r.docno),
@@ -103,18 +107,26 @@ function mapRow(r) {
     machine: r.machine_name || "—",
     qty: Number(r.line_qty ?? r.qty) || 0,
     qty_total: Number(r.plan_qty ?? r.qty) || 0,
-    plan_start: day || "",
-    plan_end: end || "",
-    planStart: day || "—",
-    planEnd: end || "—",
-    actStart: dt(r.actual_start),
-    actEnd: dt(r.actual_end),
+    sys_start: sysStart || "",
+    sys_end: sysEnd || "",
+    mp_start: mpStart || "",
+    mp_end: mpEnd || "",
+    sysStart: sysStart || "—",
+    sysEnd: sysEnd || "—",
+    mpStart: mpStart || "—",
+    mpEnd: mpEnd || "—",
+    actStart: dt(r.act_start),
+    actEnd: dt(r.act_end),
     status: PROCESS_STATUS_LABELS[statusKey] || statusKey,
     statusKey,
+    created_by_name: r.created_by_name || r.created_by || null,
+    created_at: r.created_at || null,
+    updated_by_name: r.updated_by_name || r.updated_by || null,
+    updated_at: r.updated_at || null,
   };
 }
 
-/** @param {{ from_date?: string, to_date?: string }} [dateFilters] — IMS plan_start range (Table View). */
+/** @param {{ from_date?: string, to_date?: string }} [dateFilters] — IMS mp_start range (Table View). */
 export async function fetchPlanTable(dateFilters = {}) {
   const from_date = String(dateFilters.from_date || dateFilters.fromDate || "").slice(0, 10);
   const to_date = String(dateFilters.to_date || dateFilters.toDate || "").slice(0, 10);

@@ -7,11 +7,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
-import { C, CALENDAR_LEGEND, CARD, slotCardColors } from "@/apps/production/lib/config/calendarColors.config";
+import { C, CALENDAR_LEGEND, CARD } from "@/apps/production/lib/config/calendarColors.config";
 
 const TIP_W = 240;
 const TIP_H_EST = 168;
@@ -40,7 +40,10 @@ const CAL_Z = STICKY_SIZE.zIndex;
 /** Row grows with max JC count on that machine (visible dates). */
 function rowHeightForJcCount(n) {
   const count = Math.max(1, Number(n) || 1);
-  return ROW_H + (count - 1) * ROW_STACK_BAND;
+  const grown = ROW_H + (count - 1) * ROW_STACK_BAND;
+  /** Keep multi-JC slots readable even with waste/footer bands. */
+  const minReadable = count * 72 + 24;
+  return Math.max(grown, minReadable);
 }
 
 function uniqueJcCount(occ) {
@@ -58,7 +61,7 @@ function maxJcOnMachine(occupiedMap, machineKey, dateKeys, shiftList) {
   let max = 1;
   if (!occupiedMap?.get || !dateKeys?.length || !shiftList?.length) return max;
   for (const d of dateKeys) {
-    for (const s of shiftList) {
+    for (const s of shiftsForDate(shiftList, d)) {
       const n = uniqueJcCount(occupiedMap.get(occKey(machineKey, d, s.id)));
       if (n > max) max = n;
     }
@@ -339,54 +342,6 @@ function shiftFullHrs(shiftList, shiftNo) {
   return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
 }
 
-/** Map `${cellKey}#${rowId}` → setup hours inside that segment (rest = run). */
-function buildSetupSegHours(occupiedMap, cards, shiftList) {
-  const out = new Map();
-  if (!occupiedMap?.forEach) return out;
-  const setupNeed = new Map();
-  for (const c of cards || []) {
-    const no = String(c.job_card_no || "").trim();
-    const h = Math.max(0, Number(c.est_setup_seconds) || 0) / 3600;
-    if (no && h > 0) setupNeed.set(no, h);
-  }
-  if (!setupNeed.size) return out;
-  const groups = new Map();
-  occupiedMap.forEach((v, key) => {
-    const [mac, date, sh] = String(key).split(":");
-    if (!mac || !date) return;
-    const full = shiftFullHrs(shiftList, sh);
-    occSegs(v).forEach((seg, i) => {
-      const jc = String(seg?.pjobcardno || "").trim();
-      if (!jc || !setupNeed.has(jc)) return;
-      const gk = `${mac}:${jc}`;
-      if (!groups.has(gk)) groups.set(gk, []);
-      groups.get(gk).push({
-        id: `${key}#${seg.id != null ? seg.id : i + 1}`,
-        date,
-        shift: Number(sh),
-        hrs: Number(seg.hours) > 0 ? Number(seg.hours) : full,
-      });
-    });
-  });
-  for (const [gk, slots] of groups) {
-    const jc = gk.slice(gk.indexOf(":") + 1);
-    let left = setupNeed.get(jc) || 0;
-    slots.sort(
-      (a, b) =>
-        String(a.date).localeCompare(String(b.date)) ||
-        a.shift - b.shift ||
-        String(a.id).localeCompare(String(b.id))
-    );
-    for (const s of slots) {
-      if (!(left > 0.05)) break;
-      const take = Math.min(s.hrs, left);
-      if (take > 0.05) out.set(s.id, Math.round(take * 100) / 100);
-      left -= take;
-    }
-  }
-  return out;
-}
-
 /** Earliest prod_jc.jobcarddt on this machine — dates before it are not selectable. */
 function machineMinJobcarddt(cards, machineKey) {
   let min = null;
@@ -406,21 +361,9 @@ function fmtJc(no) {
   return /^JC/i.test(s) ? s : `JC-${s}`;
 }
 
-function fmtOp(name, code) {
-  const n = String(name || "").trim();
-  if (n) return n;
-  return String(code || "").trim() || "—";
-}
-
 function fmtH(h) {
   const n = Math.round((Number(h) || 0) * 10) / 10;
   return `${n}h`;
-}
-
-/** Slot target qty only (machine cavity × cycle × hours). */
-function fmtSlotQty(row) {
-  if (!(Number(row?.slotQty) > 0)) return "";
-  return `Qty ${Number(row.slotQty).toLocaleString()}`;
 }
 
 /** One machine label — avoid "N.F.1 · NF-1" / code·name doubles. */
@@ -436,7 +379,129 @@ function fmtMachineLabel(code, name) {
   return `${c} · ${n}`;
 }
 
-/** Slot click → one shift. Machine click (row) → multi-shift drawer. */
+/**
+ * Setup hours per cell (`${mac}:${date}:${sh}` → hours).
+ * Allocates each JC's est_setup across its FIFO cells, chronologically,
+ * on shifts where setting_allow is true. Rest of a cell = Run.
+ */
+function buildSetupHrsMap(occupiedMap, cards, shiftList) {
+  const out = new Map();
+  if (!occupiedMap?.forEach) return out;
+  const setupNeed = new Map();
+  for (const c of cards || []) {
+    const no = String(c.job_card_no || "").trim();
+    const h = Math.max(0, Number(c.est_setup_seconds) || 0) / 3600;
+    if (no && h > 0) setupNeed.set(no, h);
+  }
+  if (!setupNeed.size) return out;
+  const allowsSetup = (sh) => {
+    const s = (shiftList || []).find((x) => Number(x.id) === Number(sh));
+    return !s || s.setting_allow == null ? true : !!s.setting_allow;
+  };
+  const groups = new Map();
+  occupiedMap.forEach((v, key) => {
+    const [mac, date, sh] = String(key).split(":");
+    if (!mac || !date || !allowsSetup(sh)) return;
+    const full = shiftFullHrs(shiftList, sh);
+    for (const seg of occSegs(v)) {
+      const jc = String(seg?.pjobcardno || "").trim();
+      if (!jc || !setupNeed.has(jc)) continue;
+      const gk = `${mac}:${jc}`;
+      if (!groups.has(gk)) groups.set(gk, []);
+      groups.get(gk).push({ cellKey: key, date, shift: Number(sh), hrs: segFifoHours(seg, full) });
+    }
+  });
+  for (const [gk, slots] of groups) {
+    const jc = gk.slice(gk.indexOf(":") + 1);
+    let left = setupNeed.get(jc) || 0;
+    slots.sort((a, b) => a.date.localeCompare(b.date) || a.shift - b.shift);
+    for (const s of slots) {
+      if (left <= 0.05) break;
+      const take = Math.min(s.hrs, left);
+      out.set(`${s.cellKey}#${jc}`, Math.round(take * 100) / 100);
+      left -= take;
+    }
+  }
+  return out;
+}
+
+/** Total FIFO hours already allotted per JC (across visible occupancy). */
+function buildJcUsedHoursMap(occupiedMap, shiftList = []) {
+  const map = new Map();
+  if (!occupiedMap?.forEach) return map;
+  occupiedMap.forEach((v, key) => {
+    const sh = Number(String(key).split(":")[2]);
+    const full = shiftFullHrs(shiftList, sh);
+    for (const seg of occSegs(v)) {
+      const jc = String(seg?.pjobcardno || "").trim();
+      if (!jc) continue;
+      const h = segFifoHours(seg, full);
+      map.set(jc, Math.round(((map.get(jc) || 0) + h) * 100) / 100);
+    }
+  });
+  return map;
+}
+
+function opsFromSeg(seg) {
+  const codes = String(seg?.emp_code || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const names = String(seg?.emp_name || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (codes.length) return codes.map((c, i) => ({ code: c, name: names[i] || names[0] || c }));
+  return names.map((n) => ({ code: "", name: n }));
+}
+
+function fmtQty(row) {
+  const n = Number(row?.slotQty) || 0;
+  if (!(n > 0)) return "";
+  const total = Number(row?.qtyTotal) > 0 ? Number(row.qtyTotal) : 0;
+  return total > n ? `${n.toLocaleString()} / ${total.toLocaleString()}` : n.toLocaleString();
+}
+
+/**
+ * Cell face: this-shift hours vs JC need (not cumulative booked across days).
+ * Example: shift 12h, need 51.9h → "12h / 51.9h" — never "24h" from other days.
+ */
+function fmtSlotDetail(slotHrs, need) {
+  const s = Number(slotHrs) || 0;
+  const n = Number(need) || 0;
+  if (s > 0.05 && n > 0.05) return `${fmtH(s)} / ${fmtH(n)}`;
+  if (s > 0.05) return fmtH(s);
+  return n > 0.05 ? `need ${fmtH(n)}` : "";
+}
+
+/** Tooltip: logged + FIFO booked across days / need. */
+function fmtProgress(done, planned, need) {
+  const d = Number(done) || 0;
+  const p = Number(planned) || 0;
+  const n = Number(need) || 0;
+  const left = [];
+  if (d > 0.05) left.push(fmtH(d));
+  if (p > 0.05) left.push((left.length ? "+" : "") + fmtH(p));
+  const l = left.join("");
+  if (l) return n > 0.05 ? `${l} / ${fmtH(n)}` : l;
+  return n > 0.05 ? `need ${fmtH(n)}` : "";
+}
+
+/** Slot qty = run share × line qty, cap at line total. */
+function slotQty(card, runH, totalRunH) {
+  const line = Number(card?.qty) || 0;
+  if (!(line > 0) || !(runH > 0.05) || !(totalRunH > 0.05)) return 0;
+  return Math.min(line, Math.max(0, Math.round((line * runH) / totalRunH)));
+}
+
+/**
+ * Simple calendar cell:
+ * - Empty → + (locked if shift.setting_allow === false)
+ * - First manpower with est_setup > 0 + setting_allow → BLUE setup (wins over use-date black)
+ * - Use date (jobcarddt) without setup on that cell → black Use block
+ * - Manpower run → grey JC block · done / plan / need
+ * - Occupied cell with leftover hours → waste band, click → + next JC
+ */
 function ShiftCell({
   date,
   shift,
@@ -444,14 +509,17 @@ function ShiftCell({
   machineKey,
   machineLabel,
   occupiedMap,
-  setupHrsMap = null,
   cardByJc = null,
+  jcUsedMap = null,
+  setupHrsMap = null,
   minJobcarddt,
   canAdd = false,
   isToday,
   todayKey,
   onPlanSlot,
   onRemoveSeg,
+  onFillWasteNext,
+  onRevokeWasteNext,
   shiftW,
   rowH = ROW_H,
   rowBg = C.bg,
@@ -466,57 +534,71 @@ function ShiftCell({
   const occupied = segs.length > 0;
   const shiftHrs = Number(shiftMeta?.hours) > 0 ? Number(shiftMeta.hours) : SHIFT_HOURS;
   const shiftCode = shiftMeta?.code || shiftMeta?.short || `S${shift}`;
-  let usedHrs = 0;
-  for (const s of segs) usedHrs += Number(s.hours) > 0 ? Number(s.hours) : shiftHrs;
-  usedHrs = Math.round(usedHrs * 100) / 100;
-  const freeHrs = Math.max(0, Math.round((shiftHrs - usedHrs) * 100) / 100);
-  const usedPct = Math.max(22, Math.min(100, Math.round((usedHrs / shiftHrs) * 1000) / 10));
+  /** false → cannot start a new JC (setup/next) on this shift. */
+  const settingAllow = shiftMeta?.setting_allow !== false;
 
-  const jcRows = [];
+  const displayRows = [];
   for (let i = 0; i < segs.length; i += 1) {
     const seg = segs[i];
     const jcKey = String(seg.pjobcardno || "").trim();
-    const h = Number(seg.hours) > 0 ? Number(seg.hours) : shiftHrs;
-    const setupH = Math.min(h, Number(setupHrsMap?.get?.(`${cellKey}#${seg.id != null ? seg.id : i + 1}`)) || 0);
-    const card = cardByJc?.get?.(jcKey) || null;
-    let row = jcRows.find((r) => r.jcKey === jcKey);
+    if (!jcKey) continue;
+    const fh = Number(seg.fifoHours);
+    const bookedH = Number(seg.hours) > 0 ? Number(seg.hours) : shiftHrs;
+    const h = fh > 0 ? fh : bookedH;
+    let row = displayRows.find((r) => r.jcKey === jcKey);
     if (!row) {
+      const card = cardByJc?.get?.(jcKey) || null;
+      const need = jcNeedHours(card);
+      /** Done = prod_entry (shift-end cron + hold). Planned = FIFO future allocation. */
+      const done = Math.max(0, Number(card?.logged_hours) || 0);
+      const planned = Math.max(0, (Number(jcUsedMap?.get?.(jcKey)) || 0) - done);
+      const setupH = Math.max(0, Number(setupHrsMap?.get?.(`${cellKey}#${jcKey}`)) || 0);
       row = {
         jcKey,
         jc: fmtJc(jcKey),
-        item: card?.prime_item_code || card?.item_code || "",
-        process: card?.process || "",
-        qty: Number(card?.qty || 0),
-        slotQty: 0,
         hrs: 0,
-        setupH: 0,
-        ops: [],
-        rowId: seg.id != null ? seg.id : null,
+        setupH,
+        need,
+        done,
+        planned,
+        item: card?.prime_item_code || card?.item_code || "",
+        qty: Number(card?.qty) || 0,
+        qtyTotal: Number(card?.qty_total) > 0 ? Number(card.qty_total) : Number(card?.qty) || 0,
+        totalRunH: Math.max(0.05, need - Math.max(0, Number(card?.est_setup_seconds) || 0) / 3600),
+        isUseDate: toDateKey(card?.jobcarddt) === date,
+        isSetup: setupH > 0,
+        ops: opsFromSeg(seg),
       };
-      jcRows.push(row);
+      displayRows.push(row);
     }
     row.hrs = Math.round((row.hrs + h) * 100) / 100;
-    row.setupH = Math.round((row.setupH + setupH) * 100) / 100;
-    const sq = Number(seg.qty);
-    if (Number.isFinite(sq) && sq > 0) row.slotQty = Math.round((row.slotQty + sq) * 1000) / 1000;
-    const codes = String(seg.emp_code || "").split(",").map((x) => x.trim()).filter(Boolean);
-    const names = String(seg.emp_name || "").split(",").map((x) => x.trim()).filter(Boolean);
-    const ops = codes.length ? codes.map((code, idx) => ({ code, name: names[idx] || names[0] || code })) : names.map((name) => ({ code: "", name }));
-    for (const o of ops) {
-      if (!row.ops.some((x) => (x.code || x.name) === (o.code || o.name))) row.ops.push(o);
-    }
+    const newOps = opsFromSeg(seg);
+    for (const o of newOps) if (!row.ops.some((x) => (x.code || x.name) === (o.code || o.name))) row.ops.push(o);
   }
-  const multi = jcRows.length > 1;
-  const hasSetup = jcRows.some((r) => r.setupH > 0.05);
-  const tone = slotCardColors({ hasSetup, multi });
-  const clickable = (!locked && (canAdd || occupied)) || occupied;
-  const cellFull = occupied && freeHrs <= 0.05;
+  for (const r of displayRows) {
+    r.runH = Math.max(0, Math.round((r.hrs - r.setupH) * 100) / 100);
+    r.slotQty = slotQty(cardByJc?.get?.(r.jcKey) || null, r.runH, r.totalRunH);
+  }
+
+  const jcHrsTotal = Math.round(displayRows.reduce((a, r) => a + (Number(r.hrs) || 0), 0) * 100) / 100;
+  const freeHrs = occupied ? Math.max(0, Math.round((shiftHrs - jcHrsTotal) * 100) / 100) : 0;
+  const manpowerOnly = occupied && displayRows.length === 0;
+  // Calendar shows JC only after manpower occupy — no auto “Use date” preview from jobcarddt.
+  const runTone = CARD.run;
+  const setupTone = CARD.setup;
+  const wasteTone = CARD.waste;
+  /** New manpower click on empty cell blocked when shift disallows setup. */
+  const canStartNew = canAdd && !locked && settingAllow;
+  const clickable = (!locked && (occupied || canStartNew)) || occupied;
   const idleBg = locked ? C.bg2 : isToday ? TODAY_COLUMN.bodyBg : rowBg;
+  const showDelete = Boolean(onRemoveSeg && !locked && occupied);
   const [tipPos, setTipPos] = useState(null);
 
-  const openPlan = (e, intent = "add") => {
+  const openPlan = (e, intent = "add", opts = {}) => {
     e?.stopPropagation?.();
     if (locked && !occupied) return;
+    /** New manpower blocked by shift.setting_allow (edit on existing still OK). */
+    if (intent === "add" && !occupied && !settingAllow) return;
     onPlanSlot?.({
       date,
       shift,
@@ -527,21 +609,25 @@ function ShiftCell({
       viewOnly: locked,
       shiftLocked: true,
       intent: occupied && intent !== "add" ? "edit" : intent,
+      fromWasteNext: !!opts.fromWasteNext,
     });
   };
 
-  const primary = jcRows[0] || null;
+  const jcHrsTotalRounded = jcHrsTotal;
+  const summaryTip = occupied
+    ? `Used ${fmtH(jcHrsTotalRounded)} / ${fmtH(shiftHrs)}${freeHrs > 0.05 ? ` · waste ${fmtH(freeHrs)}` : ""}`
+    : "";
 
   return (
     <div
       ref={setNodeRef}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : -1}
-      onClick={(e) => openPlan(e, cellFull ? "edit" : "add")}
+      onClick={(e) => openPlan(e, occupied ? "edit" : "add")}
       onKeyDown={(e) => {
-        if (clickable && (e.key === "Enter" || e.key === " ")) openPlan(e, cellFull ? "edit" : "add");
+        if (clickable && (e.key === "Enter" || e.key === " ")) openPlan(e, occupied ? "edit" : "add");
       }}
-      className={`group/cell relative flex shrink-0 items-center justify-center ${
+      className={`group/cell relative flex shrink-0 items-center justify-center p-1 ${
         clickable ? "cursor-pointer" : "cursor-default"
       }`}
       style={{
@@ -553,116 +639,174 @@ function ShiftCell({
       }}
       onMouseEnter={(e) => {
         if (!locked && !isOver && !occupied) e.currentTarget.style.backgroundColor = C.bg3;
-        if (occupied && primary) setTipPos(tipCoords(e.currentTarget.getBoundingClientRect()));
+        if (summaryTip) setTipPos(tipCoords(e.currentTarget.getBoundingClientRect()));
       }}
       onMouseLeave={(e) => {
         if (!locked && !isOver && !occupied) e.currentTarget.style.backgroundColor = idleBg;
         setTipPos(null);
       }}
     >
-      {locked && !occupied ? null : occupied && primary ? (
+      {locked && !occupied ? null : occupied ? (
         <>
-          <div className="flex h-[calc(100%-6px)] w-[calc(100%-6px)] items-stretch gap-0.5 overflow-hidden">
-            <div
-              className={`relative flex min-w-0 flex-col overflow-hidden rounded-md border shadow-sm ${
-                multi ? "py-0.5" : "justify-center gap-0.5 px-2 py-1"
-              }`}
-              style={{
-                width: `${usedPct}%`,
-                backgroundColor: tone.bg,
-                borderColor: tone.bg,
-                color: tone.text,
-              }}
-            >
-              {jcRows.map((row, ri) => (
+          <div className="flex h-full w-full flex-col gap-0.5 overflow-hidden">
+            {manpowerOnly ? (
+              <div
+                className={`relative flex min-h-[2.25rem] min-w-0 flex-1 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
+                  showDelete ? "pr-5" : ""
+                }`}
+                style={{
+                  backgroundColor: runTone.bg,
+                  color: runTone.text,
+                  border: `1px solid ${runTone.border}`,
+                }}
+              >
+                <p className="truncate text-[8px] font-black uppercase tracking-wide text-slate-500">{shiftCode}</p>
+                <p className="truncate text-[11px] font-black">Manpower</p>
+                <p className="truncate text-[9px] font-bold tabular-nums text-slate-600">{fmtH(shiftHrs)}</p>
+                {showDelete ? (
+                  <button
+                    type="button"
+                    title="Clear this shift manpower"
+                    className="absolute right-0.5 top-0.5 z-[2] flex h-5 w-5 items-center justify-center rounded bg-white text-[11px] font-bold leading-none text-rose-600 shadow-sm hover:bg-rose-50"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveSeg({ machineKey, machineLabel, date, shift, shiftCode });
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {displayRows.map((row, ri) => {
+              // Setup blue first — use-date black must not hide first-slot setup.
+              const isSetup = row.isSetup && settingAllow;
+              const isUse = row.isUseDate && !isSetup;
+              const t = isSetup ? setupTone : isUse ? CARD.use : runTone;
+              const qtyLabel = fmtQty(row);
+              const opsLabel = row.ops.map((o) => o.name).filter(Boolean).join(", ");
+              const slotDetail = fmtSlotDetail(row.hrs, row.need);
+              const allProgress = fmtProgress(row.done, row.planned, row.need);
+              const isStacked = displayRows.length > 1;
+              const showMeta = !isStacked || row.hrs >= Math.max(2.5, shiftHrs * 0.4);
+              const dimCls = isUse || isSetup ? "opacity-90" : "text-slate-600";
+              const dimClsSoft = isUse || isSetup ? "opacity-80" : "text-slate-500";
+              return (
                 <div
                   key={row.jcKey || ri}
-                  className={
-                    multi
-                      ? `relative flex min-h-0 flex-1 flex-col justify-center border-t border-white/30 px-1.5 first:border-t-0 ${
-                          onRemoveSeg ? "pr-5" : ""
-                        }`
-                      : `min-w-0 leading-snug ${onRemoveSeg ? "pr-4" : ""}`
-                  }
+                  role={!locked ? "button" : undefined}
+                  tabIndex={!locked ? 0 : undefined}
+                  title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${isSetup ? ` (Setup ${fmtH(row.setupH)}${row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""})` : ""}${allProgress ? `\nAll days ${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
+                  className={`relative flex min-h-[2.5rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
+                    showDelete ? "pr-5" : ""
+                  } ${!locked ? "cursor-pointer hover:ring-2 hover:ring-indigo-400/80" : ""}`}
+                  style={{
+                    /** Equal split for every JC — same proper detail on every card. */
+                    flex: "1 1 0",
+                    backgroundColor: t.bg,
+                    color: t.text,
+                    border: `1px solid ${t.border}`,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (locked) return;
+                    openPlan(e, "edit");
+                  }}
+                  onKeyDown={(e) => {
+                    if (locked) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.stopPropagation();
+                      openPlan(e, "edit");
+                    }
+                  }}
                 >
-                  {multi ? (
-                    <>
-                      <div className="flex min-w-0 items-baseline gap-1">
-                        <p className="shrink-0 font-mono text-[10px] font-black tracking-tight">{row.jc}</p>
-                        {row.item ? (
-                          <p className="min-w-0 truncate text-[9px] font-bold uppercase">{row.item}</p>
-                        ) : null}
-                      </div>
-                      {fmtSlotQty(row) ? (
-                        <p className="truncate text-[9px] font-bold tabular-nums">{fmtSlotQty(row)}</p>
-                      ) : (
-                        <p className="truncate text-[9px] font-semibold">{fmtH(row.hrs)}</p>
-                      )}
-                      {row.ops[0]?.name ? (
-                        <p className="truncate text-[8px] font-medium capitalize">{row.ops[0].name}</p>
-                      ) : null}
-                    </>
-                  ) : (
-                    <>
-                      <p className="truncate font-mono text-[10px] font-black tracking-tight">{row.jc}</p>
-                      {row.item ? (
-                        <p className="truncate text-[9px] font-bold uppercase tracking-wide">{row.item}</p>
-                      ) : null}
-                      {row.ops[0]?.name ? (
-                        <p className="truncate text-[9px] font-medium capitalize">
-                          {row.ops.length > 1 ? row.ops.map((o) => o.name).join(", ") : row.ops[0].name}
-                        </p>
-                      ) : null}
-                      {fmtSlotQty(row) ? (
-                        <p className="truncate text-[8px] font-bold tabular-nums">{fmtSlotQty(row)}</p>
-                      ) : null}
-                    </>
-                  )}
-
-                  {onRemoveSeg ? (
+                  <div className="flex min-w-0 items-baseline justify-between gap-1">
+                    <p className="min-w-0 truncate font-mono text-[11px] font-black tracking-tight">{row.jc}</p>
+                    <p className="shrink-0 text-[10px] font-black tabular-nums">{fmtH(row.hrs)}</p>
+                  </div>
+                  {row.item && showMeta ? (
+                    <p className={`truncate text-[9px] font-bold uppercase tracking-wide ${isUse || isSetup ? "opacity-90" : ""}`}>{row.item}</p>
+                  ) : null}
+                  {isSetup && showMeta ? (
+                    <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">
+                      Setup {fmtH(row.setupH)}{row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""}
+                    </p>
+                  ) : null}
+                  {slotDetail && showMeta ? (
+                    <p className={`truncate text-[9px] font-bold tabular-nums ${dimCls}`}>{slotDetail}</p>
+                  ) : null}
+                  {opsLabel && showMeta ? <p className={`truncate text-[8px] font-medium capitalize ${dimClsSoft}`}>{opsLabel}</p> : null}
+                  {qtyLabel && showMeta ? <p className={`truncate text-[8px] font-bold tabular-nums ${dimClsSoft}`}>Qty {qtyLabel}</p> : null}
+                  {showDelete ? (
                     <button
                       type="button"
-                      title={`Delete ${row.jc}`}
-                      className={`absolute z-[2] hidden items-center justify-center rounded bg-white font-bold leading-none text-rose-600 shadow-sm group-hover/cell:flex hover:bg-rose-50 ${
-                        multi
-                          ? "right-0.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[9px]"
-                          : "right-1 top-1 h-4 w-4 text-[10px]"
-                      }`}
+                      title={
+                        ri > 0
+                          ? "Remove this next JC only — keep first JC + manpower"
+                          : "Clear this shift manpower"
+                      }
+                      className="absolute right-0.5 top-0.5 z-[2] flex h-5 w-5 items-center justify-center rounded bg-white text-[11px] font-bold leading-none text-rose-600 shadow-sm hover:bg-rose-50"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onRemoveSeg({
-                          machineKey,
-                          date,
-                          shift,
-                          id: row.rowId,
-                          jc: row.jcKey || row.jc,
-                        });
+                        if (ri > 0) {
+                          onRevokeWasteNext?.({ machineKey, date, shift });
+                          return;
+                        }
+                        onRemoveSeg({ machineKey, machineLabel, date, shift, shiftCode });
                       }}
                     >
                       ×
                     </button>
                   ) : null}
                 </div>
-              ))}
-            </div>
+              );
+            })}
             {freeHrs > 0.05 ? (
-              <span
-                className={`min-w-[1.25rem] flex-1 rounded-md ${
-                  canAdd && !locked ? "flex items-center justify-center text-[13px]" : ""
+              <div
+                role={canStartNew ? "button" : undefined}
+                tabIndex={canStartNew ? 0 : -1}
+                className={`relative flex min-h-[1.5rem] shrink-0 flex-col items-center justify-center rounded-md px-1 ${
+                  canStartNew ? "cursor-pointer hover:bg-slate-700/40" : "cursor-default"
                 }`}
                 style={{
-                  backgroundColor: C.bg3,
-                  color: C.muted,
+                  flex: "0 0 auto",
+                  padding: "2px 4px",
+                  backgroundColor: wasteTone.bg,
+                  color: wasteTone.text,
+                  border: `1px dashed ${wasteTone.border}`,
+                  opacity: canStartNew ? 1 : 0.75,
+                }}
+                title={
+                  canStartNew
+                    ? `Waste ${fmtH(freeHrs)} — click + to add next JC manpower`
+                    : settingAllow
+                      ? `Waste ${fmtH(freeHrs)}`
+                      : `Waste ${fmtH(freeHrs)} — setup not allowed on ${shiftCode}`
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canStartNew) return;
+                  openPlan(e, "add", { fromWasteNext: true });
+                }}
+                onKeyDown={(e) => {
+                  if (!canStartNew) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.stopPropagation();
+                    openPlan(e, "add", { fromWasteNext: true });
+                  }
                 }}
               >
-                {canAdd && !locked ? "+" : ""}
-              </span>
+                <span className="text-[9px] font-black tabular-nums leading-none">{fmtH(freeHrs)}</span>
+                <span className="text-[7px] font-bold uppercase leading-none tracking-wide">waste</span>
+                {canStartNew ? <span className="mt-0.5 text-[10px] font-bold leading-none">+ next</span> : null}
+                {!settingAllow ? <span className="mt-0.5 text-[7px] font-semibold uppercase leading-none">lock</span> : null}
+              </div>
             ) : null}
           </div>
           {tipPos && typeof document !== "undefined"
             ? createPortal(
                 <div
-                  className="pointer-events-none fixed w-60 rounded-md border border-slate-200 bg-white p-2.5 text-left shadow-lg"
+                  className="pointer-events-none fixed w-64 rounded-md border border-slate-200 bg-white p-2.5 text-left shadow-lg"
                   style={{
                     top: tipPos.top,
                     left: tipPos.left,
@@ -672,48 +816,83 @@ function ShiftCell({
                 >
                   <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
                     {weekdayLong(date)} · {formatDocDate(date) || "—"} · {shiftCode}
-                    {multi ? ` · ${jcRows.length} JC` : ""}
+                    {displayRows.length > 1 ? ` · ${displayRows.length} JC` : ""}
                   </p>
                   <p className="mb-1.5 truncate text-[11px] font-semibold text-slate-700">{machineLabel}</p>
                   <p className="mb-2 text-[10px] tabular-nums text-slate-500">
-                    {fmtH(usedHrs)} / {fmtH(shiftHrs)}
-                    {freeHrs > 0.05 ? ` · free ${fmtH(freeHrs)}` : " · full"}
+                    Used {fmtH(jcHrsTotalRounded)} / {fmtH(shiftHrs)}
+                    {freeHrs > 0.05 ? ` · waste ${fmtH(freeHrs)}` : jcHrsTotalRounded >= shiftHrs - 0.05 ? " · full" : ""}
                   </p>
-                  {jcRows.map((row, ri) => (
-                    <div key={row.jcKey} className={ri ? "mt-1.5 border-t border-slate-100 pt-1.5" : ""}>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-mono text-[12px] font-black text-indigo-700">{row.jc}</span>
-                        <span className="text-[11px] font-bold tabular-nums text-slate-600">{fmtH(row.hrs)}</span>
-                      </div>
-                      {row.item ? (
-                        <p className="truncate text-[10px] font-bold uppercase text-slate-600">{row.item}</p>
-                      ) : null}
-                      {row.ops.length ? (
-                        <p className="truncate text-[10px] capitalize text-slate-600">
-                          {row.ops.map((o) => o.name).join(", ")}
+                  {manpowerOnly ? (
+                    <p className="text-[11px] font-semibold text-slate-600">Manpower booked · {fmtH(shiftHrs)}</p>
+                  ) : null}
+                  {displayRows.map((row, ri) => {
+                    const isSetup = row.isSetup && settingAllow;
+                    const qtyLabel = fmtQty(row);
+                    return (
+                      <div key={row.jcKey} className={ri ? "mt-1.5 border-t border-slate-100 pt-1.5" : ""}>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="font-mono text-[12px] font-black text-indigo-700">{row.jc}</span>
+                          <span className="text-[11px] font-bold tabular-nums text-slate-600">{fmtH(row.hrs)}</span>
+                        </div>
+                        {row.item ? (
+                          <p className="truncate text-[10px] font-bold uppercase text-slate-600">{row.item}</p>
+                        ) : null}
+                        {row.ops.length ? (
+                          <p className="truncate text-[10px] capitalize text-slate-600">{row.ops.map((o) => o.name).filter(Boolean).join(", ")}</p>
+                        ) : null}
+                        {qtyLabel ? (
+                          <p className="text-[10px] font-bold tabular-nums text-slate-700">Qty {qtyLabel}</p>
+                        ) : null}
+                        <p
+                          className="text-[10px] font-semibold"
+                          style={{ color: isSetup ? CARD.setup.bg : "#334155" }}
+                        >
+                          {isSetup
+                            ? `Setup ${fmtH(row.setupH)}${row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""}`
+                            : `This shift ${fmtH(row.hrs)}`}
                         </p>
-                      ) : null}
-                      {fmtSlotQty(row) ? (
-                        <p className="text-[10px] font-bold tabular-nums text-slate-700">{fmtSlotQty(row)}</p>
-                      ) : null}
-                      <p
-                        className="text-[10px] font-semibold"
-                        style={{ color: row.setupH > 0.05 ? CARD.setup.bg : CARD.run.text }}
-                      >
-                        {row.setupH > 0.05
-                          ? `Setup ${fmtH(row.setupH)}${row.hrs - row.setupH > 0.05 ? ` · Run ${fmtH(Math.round((row.hrs - row.setupH) * 100) / 100)}` : ""}`
-                          : `Run ${fmtH(row.hrs)}`}
-                      </p>
+                        {(() => {
+                          const line = fmtSlotDetail(row.hrs, row.need);
+                          return line ? (
+                            <p className="text-[10px] font-semibold tabular-nums text-slate-600">{line}</p>
+                          ) : null;
+                        })()}
+                        {(() => {
+                          const all = fmtProgress(row.done, row.planned, row.need);
+                          return all ? (
+                            <p className="text-[9px] font-medium tabular-nums text-slate-500">All days {all}</p>
+                          ) : null;
+                        })()}
+                      </div>
+                    );
+                  })}
+                  {freeHrs > 0.05 ? (
+                    <div className="mt-1.5 border-t border-slate-100 pt-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase text-slate-500">
+                          {settingAllow ? "Waste · + next" : "Waste · locked"}
+                        </span>
+                        <span className="text-[11px] font-bold tabular-nums text-slate-600">{fmtH(freeHrs)}</span>
+                      </div>
                     </div>
-                  ))}
+                  ) : null}
                 </div>,
                 document.body
               )
             : null}
         </>
+      ) : locked ? null : !settingAllow ? (
+        <span
+          className="flex h-6 items-center justify-center rounded px-1 text-[8px] font-black uppercase tracking-wider"
+          style={{ color: C.muted, border: `1px dashed ${C.line}` }}
+          title={`Setup not allowed on ${shiftCode}`}
+        >
+          lock
+        </span>
       ) : (
         <span
-          className="flex h-6 w-6 items-center justify-center rounded text-[14px] font-medium"
+          className="flex h-7 w-7 items-center justify-center rounded text-[16px] font-medium"
           style={{ color: C.muted }}
         >
           +
@@ -787,6 +966,10 @@ export default function JobCardReportCalendar({
   canEdit = false,
   onPlanSlot,
   onRemoveSeg,
+  /** User clicked waste (+) — allow next FIFO JC on that cell’s leftover. */
+  onFillWasteNext,
+  /** × on 2nd+ JC — revoke waste fill; keep manpower. */
+  onRevokeWasteNext,
   /** Map `${machineKey}:${date}:${shift}` → manpower + live FIFO JC. */
   occupiedMap = null,
   /** Settings → Shifts codes only (empty = add shifts in Settings). */
@@ -800,7 +983,7 @@ export default function JobCardReportCalendar({
   const headerScrollRef = useRef(null);
   const syncingScroll = useRef(false);
   const shiftW = useShiftWidth();
-  /** Hours / overnight already from plan getShifts API. */
+  /** Hours / overnight / active_days from plan getShifts API. */
   const shiftList = useMemo(
     () =>
       (Array.isArray(shifts) ? shifts : []).map((s) => ({
@@ -810,12 +993,25 @@ export default function JobCardReportCalendar({
       })),
     [shifts]
   );
-  const dateW = Math.max(shiftW, shiftW * Math.max(1, shiftList.length));
-
-  const setupHrsMap = useMemo(
-    () => buildSetupSegHours(occupiedMap, cards, shiftList),
-    [occupiedMap, cards, shiftList]
+  /** Day width = only that day's active shifts (no empty phantom columns). */
+  const dateWidthOf = useCallback(
+    (ymd) => shiftW * Math.max(1, shiftsForDate(shiftList, ymd).length),
+    [shiftList, shiftW]
   );
+  const dateOffsets = useMemo(() => {
+    const offs = [];
+    let x = 0;
+    for (const ymd of dateKeys) {
+      offs.push(x);
+      x += dateWidthOf(ymd);
+    }
+    return offs;
+  }, [dateKeys, dateWidthOf]);
+  const datesWidth = useMemo(
+    () => dateKeys.reduce((sum, ymd) => sum + dateWidthOf(ymd), 0),
+    [dateKeys, dateWidthOf]
+  );
+
   const cardByJc = useMemo(() => {
     const m = new Map();
     for (const c of cards || []) {
@@ -824,6 +1020,14 @@ export default function JobCardReportCalendar({
     }
     return m;
   }, [cards]);
+  const jcUsedMap = useMemo(
+    () => buildJcUsedHoursMap(occupiedMap, shiftList),
+    [occupiedMap, shiftList]
+  );
+  const setupHrsMap = useMemo(
+    () => buildSetupHrsMap(occupiedMap, cards, shiftList),
+    [occupiedMap, cards, shiftList]
+  );
 
   const [labelW, setLabelW] = useState(LABEL_W_DEFAULT);
   const resizingRef = useRef(false);
@@ -859,8 +1063,6 @@ export default function JobCardReportCalendar({
     [cards, machines, processIds, machineIds, processOptions]
   );
   const leftSticky = SNO_W + labelW;
-  /** Dates-only width — left labels are frozen outside horizontal scroll (fixes month gap). */
-  const datesWidth = dateKeys.length * dateW;
 
   const hoursPerShift = useMemo(() => {
     if (!shiftList.length) return SHIFT_HOURS;
@@ -913,9 +1115,10 @@ export default function JobCardReportCalendar({
     if (occupiedMap?.size && macs.size && shiftList.length) {
       for (let i = 0; i < dateKeys.length; i += 1) {
         const d = dateKeys[i];
+        const dayShifts = shiftsForDate(shiftList, d);
         let hit = false;
         for (const mac of macs) {
-          for (const s of shiftList) {
+          for (const s of dayShifts) {
             const v = occupiedMap.get(occKey(mac, d, s.id));
             if (v && occSegs(v).length) {
               hit = true;
@@ -951,7 +1154,7 @@ export default function JobCardReportCalendar({
       if (cancelled) return;
       const el = scrollRef.current;
       if (!el) return;
-      const x = Math.max(0, anchorIdx) * dateW;
+      const x = dateOffsets[Math.max(0, anchorIdx)] || 0;
       const max = Math.max(0, el.scrollWidth - el.clientWidth);
       const target = Math.max(0, Math.min(x, max));
       el.scrollLeft = target;
@@ -965,7 +1168,7 @@ export default function JobCardReportCalendar({
       cancelAnimationFrame(raf);
       times.forEach(clearTimeout);
     };
-  }, [anchorIdx, dateW, keepStartVisible, shiftList.length, datesWidth, filterKey, occupiedMap]);
+  }, [anchorIdx, dateOffsets, keepStartVisible, shiftList.length, datesWidth, filterKey, occupiedMap]);
 
   if (!dateKeys.length) {
     return (
@@ -1028,12 +1231,9 @@ export default function JobCardReportCalendar({
           #
         </span>
       </div>
-      <div className="relative flex min-w-0 flex-1 items-end justify-between gap-1 px-1.5 pb-1">
-        <span className="truncate text-[8px] font-bold uppercase" style={{ color: C.softMuted }}>
+      <div className="relative flex min-w-0 flex-1 items-end px-1.5 pb-1">
+        <span className="truncate text-[9px] font-bold uppercase" style={{ color: C.softMuted }}>
           Process / Machine
-        </span>
-        <span className="shrink-0 text-[7px] font-bold uppercase tabular-nums" style={{ color: C.softMuted }}>
-          JC · Load
         </span>
         <button
           type="button"
@@ -1067,7 +1267,7 @@ export default function JobCardReportCalendar({
               data-cal-day={ymd}
               className="flex shrink-0 items-center justify-center border-r"
               style={{
-                width: dateW,
+                width: dateWidthOf(ymd),
                 borderColor: C.softLine,
                 backgroundColor: isToday ? C.today : weekend ? C.week : C.soft,
               }}
@@ -1095,7 +1295,7 @@ export default function JobCardReportCalendar({
               title={`${weekdayLong(ymd)} · ${dmy}`}
               className="flex shrink-0 items-center justify-center border-r px-0.5"
               style={{
-                width: dateW,
+                width: dateWidthOf(ymd),
                 borderColor: C.softLine,
                 backgroundColor: isToday ? C.today : weekend ? C.week : C.soft,
               }}
@@ -1117,13 +1317,14 @@ export default function JobCardReportCalendar({
           const weekend = isWeekendYmd(ymd);
           const isToday = ymd === today;
           const count = dayCardCount.get(ymd) || 0;
+          const dayShifts = shiftsForDate(shiftList, ymd);
           return (
             <div
               key={`sh-${ymd}`}
               className="flex shrink-0 border-r"
-              style={{ width: dateW, borderColor: C.softLine }}
+              style={{ width: dateWidthOf(ymd), borderColor: C.softLine }}
             >
-              {shiftList.map((s) => (
+              {dayShifts.map((s) => (
                 <div
                   key={s.id}
                   title={`${weekdayLong(ymd)} · ${s.code || s.label} · ${s.hours}h · ${count} cards`}
@@ -1131,11 +1332,7 @@ export default function JobCardReportCalendar({
                   style={{
                     width: shiftW,
                     borderColor: C.softLine,
-                    backgroundColor: isToday
-                      ? C.today
-                      : weekend
-                        ? C.week
-                        : C.soft2,
+                    backgroundColor: isToday ? C.today : weekend ? C.week : C.soft2,
                   }}
                 >
                   <span
@@ -1144,10 +1341,7 @@ export default function JobCardReportCalendar({
                   >
                     {s.short || s.code || `S${s.id}`}
                   </span>
-                  <span
-                    className="text-[7px] font-semibold tabular-nums leading-none"
-                    style={{ color: C.softMuted }}
-                  >
+                  <span className="text-[7px] font-semibold tabular-nums leading-none" style={{ color: C.softMuted }}>
                     {s.hours}h
                   </span>
                 </div>
@@ -1192,7 +1386,7 @@ export default function JobCardReportCalendar({
                     {group.sno}
                   </div>
                   <div className="flex min-w-0 flex-1 items-center px-1.5">
-                    <p className="min-w-0 truncate text-[10px] font-bold" style={{ color: C.fg }} title={group.processName}>
+                    <p className="min-w-0 truncate text-[11px] font-bold" style={{ color: C.fg }} title={group.processName}>
                       {group.processName}
                       <span className="font-medium" style={{ color: C.muted }}>
                         {" "}
@@ -1231,7 +1425,7 @@ export default function JobCardReportCalendar({
                       <div className="border-r" style={{ width: SNO_W, borderColor: C.line }} />
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 pl-2 text-left"
+                        className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-1.5 py-1 pl-2 text-left"
                         style={{ color: C.fg }}
                         title={`${macLabel} · load ${stats.jc} JC · ${stats.shifts} shifts (${stats.hours}h)`}
                         onMouseEnter={(e) => {
@@ -1256,17 +1450,14 @@ export default function JobCardReportCalendar({
                           });
                         }}
                       >
-                        <p className="min-w-0 flex-1 truncate text-[11px] font-semibold" style={{ color: C.fg }}>
+                        <p className="min-w-0 w-full truncate text-[13px] font-bold leading-tight" style={{ color: C.fg }}>
                           {macLabel}
                         </p>
                         <span
-                          className="shrink-0 text-[9px] font-bold tabular-nums"
-                          style={{ color: stats.jc || stats.shifts ? C.fg : C.muted }}
+                          className="min-w-0 w-full truncate text-[11px] font-semibold tabular-nums leading-tight"
+                          style={{ color: stats.jc || stats.shifts ? C.muted : C.softMuted }}
                         >
-                          {stats.jc}
-                          <span style={{ color: C.muted }}> · </span>
-                          {stats.shifts}
-                          <span style={{ color: C.muted }}> ({stats.hours}h)</span>
+                          {stats.jc} JC · {stats.shifts} shifts ({stats.hours}h)
                         </span>
                       </button>
                     </div>
@@ -1319,7 +1510,7 @@ export default function JobCardReportCalendar({
                         data-cal-col={ymd === today ? today : undefined}
                         className="shrink-0 border-r"
                         style={{
-                          width: dateW,
+                          width: dateWidthOf(ymd),
                           borderColor: C.line,
                           backgroundColor: ymd === today ? TODAY_COLUMN.bodyBg : C.bg2,
                         }}
@@ -1348,9 +1539,9 @@ export default function JobCardReportCalendar({
                             key={`cells-${mac.machineKey}-${ymd}`}
                             data-cal-col={ymd === today ? today : undefined}
                             className="flex shrink-0"
-                            style={{ width: dateW }}
+                            style={{ width: dateWidthOf(ymd) }}
                           >
-                            {shiftList.map((s) => (
+                            {shiftsForDate(shiftList, ymd).map((s, si) => (
                               <ShiftCell
                                 key={s.id}
                                 date={ymd}
@@ -1359,14 +1550,17 @@ export default function JobCardReportCalendar({
                                 machineKey={mac.machineKey}
                                 machineLabel={fmtMachineLabel(mac.code, mac.name)}
                                 occupiedMap={occupiedMap}
-                                setupHrsMap={setupHrsMap}
                                 cardByJc={cardByJc}
+                                jcUsedMap={jcUsedMap}
+                                setupHrsMap={setupHrsMap}
                                 minJobcarddt={minJcDt}
                                 canAdd={canAdd}
                                 isToday={ymd === today}
                                 todayKey={today}
                                 onPlanSlot={onPlanSlot}
                                 onRemoveSeg={onRemoveSeg}
+                                onFillWasteNext={onFillWasteNext}
+                                onRevokeWasteNext={onRevokeWasteNext}
                                 shiftW={shiftW}
                                 rowH={rowH}
                                 rowBg={rowBg}
@@ -1407,7 +1601,13 @@ export default function JobCardReportCalendar({
               {item.kind === "plus" ? (
                 <span style={{ color: item.swatch }}>+</span>
               ) : (
-                <span className="h-2.5 w-4 rounded-sm" style={{ backgroundColor: item.swatch }} />
+                <span
+                  className="h-2.5 w-4 rounded-sm"
+                  style={{
+                    backgroundColor: item.swatch,
+                    boxShadow: item.key === "use" ? "inset 0 0 0 1px #FAFAFA" : undefined,
+                  }}
+                />
               )}
               {item.label}
             </span>

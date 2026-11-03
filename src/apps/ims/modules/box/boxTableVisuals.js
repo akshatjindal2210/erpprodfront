@@ -145,6 +145,7 @@ export function renderBoxQcHoldIdCell(v) {
 export function renderBoxLocationCell(v, row) {
   const zone = getBoxStockZone(row);
   const label = resolveBoxLocationLabel(row);
+  const tray = String(row?.tray_code || "").trim();
   const cellClass =
     label === "Dispatch"
       ? "bg-blue-700 text-white border border-blue-900 px-1.5 py-0.5 rounded-sm font-black"
@@ -161,8 +162,9 @@ export function renderBoxLocationCell(v, row) {
                 : "text-slate-600";
 
   return (
-    <span className={`text-[10px] font-bold uppercase ${cellClass}`}>
-      {label}
+    <span className="inline-flex items-center gap-1">
+      <span className={`text-[10px] font-bold uppercase ${cellClass}`}>{label}</span>
+      {tray ? <span className="text-[10px] font-mono font-bold uppercase bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.5 rounded-sm">{tray}</span> : null}
     </span>
   );
 }

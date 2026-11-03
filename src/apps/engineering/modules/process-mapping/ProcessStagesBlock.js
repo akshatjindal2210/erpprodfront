@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { ArrowDown, Trash2, Plus } from "lucide-react";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
@@ -166,6 +167,23 @@ export default function ProcessStagesBlock({
   onConnectingChange = null,
 }) {
   const setStages = (next) => onChange(typeof next === "function" ? next(stages) : next);
+
+  const connectingValue = Number(connectingId) > 0 ? Number(connectingId) : null;
+
+  useEffect(() => {
+    if (readOnly || !onConnectingChange || connectingValue || !stages.some((s) => asList(s.processes).length)) return;
+    let ok = true;
+    processMasterService
+      .getViews({ page: 1, limit: 50, ...perms, filters: { approved: true, connectivity: true, ...(processFilters || {}) } })
+      .then((res) => {
+        const list = asList(res?.data).filter((r) => Number(r?.proccode ?? r?.id) > 0);
+        if (ok && list.length === 1) onConnectingChange(Number(list[0].proccode ?? list[0].id));
+      })
+      .catch(() => {});
+    return () => {
+      ok = false;
+    };
+  }, [connectingValue, readOnly, onConnectingChange, stages, perms, processFilters]);
 
   const accentBorder = accent === "emerald" ? "border-emerald-200" : "border-indigo-200";
   const accentHead = accent === "emerald" ? "bg-emerald-50/60 border-emerald-100" : "bg-indigo-50/60 border-indigo-100";
@@ -408,7 +426,7 @@ export default function ProcessStagesBlock({
               disabled={readOnly}
               preserveApiOrder
               usePortal
-              value={connectingId}
+              value={connectingValue}
               placeholder="Pick a process…"
               onChange={(id) => onConnectingChange(id || null)}
               fetchService={(params) =>

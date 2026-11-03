@@ -75,6 +75,8 @@ export const ENDPOINTS = {
     REASSIGN_STICKER: "/manage-tray/reassign-sticker",
     REASSIGN_TRAY: "/manage-tray/reassign-tray",
     REASSIGN: "/manage-tray/reassign",
+    ASSIGN_STICKER: "/manage-tray/assign-sticker",
+    ASSIGN: "/manage-tray/assign",
     SAVE_LINKS: "/manage-tray/save-links",
     MOVE_PENDING: "/manage-tray/move-pending",
     DELETE: "/manage-tray/delete",

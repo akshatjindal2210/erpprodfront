@@ -30,6 +30,7 @@ import { PLANNING_MODULE, STATUS_FILTER_OPTIONS } from "@/apps/production/module
 import { fetchPlanTable } from "@/apps/production/modules/plan/planTable";
 import { planService } from "@/apps/production/lib/services/plan";
 import { PROCESS_STATUS_BADGE } from "@/apps/production/lib/constants/processStatus";
+import { formatDateTime } from "@/platform/utils/core/utilHelper";
 
 const MODULE = PLANNING_MODULE;
 const PAGE_CHUNK = 100;
@@ -91,7 +92,7 @@ export default function PlanTablePage() {
   const [lineDrawer, setLineDrawer] = useState(null); // { row, mode: view|edit }
   const [deleteRow, setDeleteRow] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [sort, setSort] = useState({ sortKey: "plan_start", sortDir: "desc" });
+  const [sort, setSort] = useState({ sortKey: "mp_start", sortDir: "desc" });
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const [viewMode, handleViewMode] = useViewMode();
 
@@ -191,9 +192,11 @@ export default function PlanTablePage() {
         (v) => <span className={`${IMS_TABLE_CELL_NUMBER} text-right block`}>{Number(v ?? 0).toLocaleString()}</span>,
         { width: "96px", align: "right", copyValue: (row) => String(row.qty ?? 0) },
       ],
-      ["Plan Start", "plan_start", (_, row) => textCell(row.planStart), { width: "130px", copyValue: (row) => row.plan_start || "—" }],
+      ["Sys Est Start", "sys_start", (_, row) => textCell(row.sysStart), { width: "120px", copyValue: (row) => row.sys_start || "—" }],
+      ["Sys Est End", "sys_end", (_, row) => textCell(row.sysEnd), { width: "110px", copyValue: (row) => row.sys_end || "—" }],
+      ["MP Plan Start", "mp_start", (_, row) => textCell(row.mpStart), { width: "120px", copyValue: (row) => row.mp_start || "—" }],
+      ["MP Plan End", "mp_end", (_, row) => textCell(row.mpEnd), { width: "110px", copyValue: (row) => row.mp_end || "—" }],
       ["Actual Start", "actStart", textCell, { width: "130px" }],
-      ["Plan End", "plan_end", (_, row) => textCell(row.planEnd), { width: "110px", copyValue: (row) => row.plan_end || "—" }],
       ["Actual End", "actEnd", textCell, { width: "130px" }],
       [
         "Status",
@@ -209,6 +212,10 @@ export default function PlanTablePage() {
         ),
         { width: "100px", align: "center", copyValue: (row) => row.status || "—" },
       ],
+      ["Created By", "created_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
+      ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400">{formatDateTime(v)}</span>, { width: "140px" }],
+      ["Updated By", "updated_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
+      ["Updated At", "updated_at", (v, row) => <span className="text-[10px] text-slate-400">{row?.updated_by_name ? formatDateTime(v) : "—"}</span>, { width: "140px" }],
     ],
     []
   );

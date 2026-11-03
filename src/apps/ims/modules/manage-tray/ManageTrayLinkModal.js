@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Layers, Loader2, Package, QrCode, ScanLine, Send, Trash2 } from "lucide-react";
+import { Layers, Loader2, Package, QrCode, ScanLine, Send, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import Snackbar from "@/ui/primitives/Snackbar";
@@ -339,125 +339,198 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
       bodyScrollable={false}
       footer={drawerFooter}
     >
-      <div className="flex flex-col flex-1 min-h-0 gap-2.5">
+      <div className="flex flex-col flex-1 min-h-0 gap-3">
         <QrScannerOverlay
           open={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
           readerId={MANAGE_TRAY_SCANNER_ID}
-          frameClassName={isTrayStep ? "border-4 border-indigo-400" : "border-4 border-amber-400"}
-          hint={isTrayStep ? "Scan tray QR" : "Scan sticker QR"}
+          frameClassName={isTrayStep ? "border-4 border-sky-400" : "border-4 border-slate-500"}
+          hint={isTrayStep ? "Scan tray QR" : "Scan box sticker QR"}
           torchSupported={torchSupported}
           torchOn={torchOn}
           onToggleTorch={toggleTorch}
         />
 
         {readOnly ? null : (
-        <div className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-1">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase shrink-0 ${
-                isTrayStep ? "text-emerald-600" : "text-amber-600"
-              }`}
+          <>
+            {/* 1) What to do now */}
+            <div
+              className={`shrink-0 rounded-xl border px-4 py-4 ${isTrayStep ? "border-sky-200 bg-sky-50/80" : "border-slate-200 bg-slate-50"}`}
+              role="status"
             >
-              {isTrayStep ? <Check size={11} strokeWidth={3} /> : <Package size={11} />}
-              1. Sticker
-            </span>
-            <span className={`h-px flex-1 ${isTrayStep ? "bg-emerald-300" : "bg-slate-200"}`} aria-hidden />
-            <span
-              className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase shrink-0 ${
-                isTrayStep ? "text-indigo-600" : "text-slate-400"
-              }`}
-            >
-              <Layers size={11} />
-              2. Tray {linkedCount > 0 ? linkedCount : ""}
-            </span>
-          </div>
-          <p
-            className={`text-[11px] font-semibold leading-snug ${isTrayStep ? "text-indigo-700" : "text-amber-800"}`}
-            role="status"
-          >
-            {isTrayStep
-              ? pendingSticker
-                ? `${pendingSticker.box_no_uid} — scan the matching tray.`
-                : "Scan tray QR"
-              : "Scan the sticker first, then the tray."}
-          </p>
-        </div>
-        )}
-
-        {readOnly ? null : (
-        <div className="shrink-0 space-y-2">
-          {showPhoneQr || laserScan ? (
-            <div className="flex items-stretch gap-2 w-full min-w-0">
-              {showPhoneQr && (
-                <button
-                  type="button"
-                  onClick={startScanner}
-                  disabled={scanDisabled}
-                  className={`h-10 sm:h-9 px-3 rounded-lg text-white inline-flex items-center justify-center gap-1.5 ${scanBtnFill} ${
-                    isTrayStep ? "bg-indigo-600" : "bg-amber-500"
-                  } disabled:opacity-60`}
-                  title={isTrayStep ? "Scan tray QR" : "Scan sticker QR"}
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${isTrayStep ? "bg-sky-600 text-white" : "bg-slate-800 text-white"}`}
                 >
-                  <QrCode size={16} />
-                  <span className="text-[10px] font-black uppercase">QR</span>
-                </button>
-              )}
-              {laserScan && (
-                <LaserScanField
-                  active={laserScanActive}
-                  onScanned={handleLaserScan}
-                  onScanRejected={handleLaserScanRejected}
-                  keyboardInputRef={laserBlurRef}
-                  companionTypableRef={inputRef}
-                  formatPreview={laserPreviewLabel}
-                  compact
-                  heightClass="h-10 sm:h-9"
-                  armButtonLabel={isTrayStep ? "Scan Tray" : "Scan Sticker"}
-                  fill={scanBtnCount > 0}
-                  autoArmOnActive={false}
-                />
-              )}
+                  {scanning ? (
+                    <Loader2 size={22} className="animate-spin" />
+                  ) : isTrayStep ? (
+                    <Layers size={22} />
+                  ) : (
+                    <Package size={22} />
+                  )}
+                </div>
+                <p className={`text-xl font-bold tracking-tight ${isTrayStep ? "text-sky-900" : "text-slate-900"}`}>
+                  {isTrayStep ? "Scan tray" : "Scan box"}
+                </p>
+              </div>
             </div>
-          ) : null}
-          {keyboardType ? (
-            <form onSubmit={handleScanSubmit} className="relative w-full min-w-0">
-              <ScanLine size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <ScanEnterInput
-                ref={inputRef}
-                onEnter={handleKeyboardEnter}
-                placeholder={
-                  isTrayStep ? "Type tray code, then press Enter" : "Type sticker code, then press Enter"
-                }
-                className={`w-full h-10 sm:h-9 bg-white border rounded-lg pl-7 pr-8 text-[11px] font-mono outline-none focus:ring-2 ${
-                  isTrayStep
-                    ? "border-indigo-200 focus:border-indigo-500 focus:ring-indigo-50"
-                    : "border-amber-200 focus:border-amber-500 focus:ring-amber-50"
+
+            {/* 2) Box | Tray details */}
+            <div className="shrink-0 grid grid-cols-2 gap-2.5">
+              <div
+                className={`rounded-xl border p-3 ${
+                  pendingSticker
+                    ? "border-slate-200 bg-white"
+                    : !isTrayStep
+                      ? "border-slate-300 bg-white"
+                      : "border-slate-200 bg-slate-50"
                 }`}
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-                {scanning ? (
-                  <Loader2 size={13} className="animate-spin text-indigo-500" />
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-1.5">
+                    <Package size={14} className={pendingSticker || !isTrayStep ? "text-slate-700" : "text-slate-400"} />
+                    <p className="text-[11px] font-semibold text-slate-700">Box</p>
+                  </div>
+                  {pendingSticker ? (
+                    <button
+                      type="button"
+                      disabled={scanDisabled}
+                      onClick={() => {
+                        setPendingSticker(null);
+                        setScanStep("sticker");
+                      }}
+                      className="text-[10px] font-semibold text-slate-400 hover:text-rose-600"
+                    >
+                      Clear
+                    </button>
+                  ) : (
+                    <span className={`text-[9px] font-semibold uppercase ${!isTrayStep ? "text-slate-700" : "text-slate-400"}`}>
+                      {!isTrayStep ? "Active" : "Waiting"}
+                    </span>
+                  )}
+                </div>
+                {pendingSticker ? (
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold font-mono text-slate-900 break-all leading-snug">
+                      {pendingSticker.box_no_uid}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      Qty <span className="font-semibold text-slate-800">{pendingSticker.qty ?? "—"}</span>
+                    </p>
+                  </div>
                 ) : (
-                  <Send size={13} className={isTrayStep ? "text-indigo-500" : "text-amber-500"} />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {!isTrayStep ? "Waiting for scan" : "No box scanned"}
+                  </p>
                 )}
               </div>
-            </form>
-          ) : null}
-          {!showPhoneQr && !laserScan && !keyboardType ? (
-            <p className="text-[10px] text-slate-500">Enable laser scanner or keyboard input in Settings.</p>
-          ) : null}
-        </div>
+
+              <div
+                className={`rounded-xl border p-3 ${
+                  isTrayStep ? "border-sky-300 bg-white" : "border-slate-200 bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-1.5">
+                    <Layers size={14} className={isTrayStep ? "text-sky-600" : "text-slate-400"} />
+                    <p className={`text-[11px] font-semibold ${isTrayStep ? "text-sky-800" : "text-slate-500"}`}>Tray</p>
+                  </div>
+                  <span className={`text-[9px] font-semibold uppercase ${isTrayStep ? "text-sky-700" : "text-slate-400"}`}>
+                    {isTrayStep ? "Active" : "Next"}
+                  </span>
+                </div>
+                {isTrayStep ? (
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-sky-900">Awaiting tray scan</p>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      Link to{" "}
+                      <span className="font-mono font-semibold text-slate-800">{pendingSticker?.box_no_uid || "—"}</span>
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 mt-1">Scan box first</p>
+                )}
+              </div>
+            </div>
+
+            {/* 3) Scanner */}
+            <div className="shrink-0 space-y-2">
+              {showPhoneQr || laserScan ? (
+                <div className="flex items-stretch gap-2 w-full min-w-0">
+                  {showPhoneQr && (
+                    <button
+                      type="button"
+                      onClick={startScanner}
+                      disabled={scanDisabled}
+                      className={`h-11 px-3 rounded-xl text-white inline-flex items-center justify-center gap-1.5 ${scanBtnFill} ${
+                        isTrayStep ? "bg-sky-600" : "bg-slate-800"
+                      } disabled:opacity-60`}
+                      title={isTrayStep ? "Scan tray QR" : "Scan box QR"}
+                    >
+                      <QrCode size={16} />
+                      <span className="text-[10px] font-black uppercase">QR</span>
+                    </button>
+                  )}
+                  {laserScan && (
+                    <LaserScanField
+                      active={laserScanActive}
+                      onScanned={handleLaserScan}
+                      onScanRejected={handleLaserScanRejected}
+                      keyboardInputRef={laserBlurRef}
+                      companionTypableRef={inputRef}
+                      formatPreview={laserPreviewLabel}
+                      compact
+                      heightClass="h-11"
+                      armButtonLabel={isTrayStep ? "Scan Tray" : "Scan Box"}
+                      fill={scanBtnCount > 0}
+                      autoArmOnActive={false}
+                    />
+                  )}
+                </div>
+              ) : null}
+              {keyboardType ? (
+                <form onSubmit={handleScanSubmit} className="relative w-full min-w-0">
+                  <label className="text-xs font-medium text-slate-600 ml-0.5 mb-1.5 block">
+                    {isTrayStep ? "Tray code" : "Box sticker"}
+                  </label>
+                  <div className="relative">
+                    <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400 z-10" />
+                    <ScanEnterInput
+                      ref={inputRef}
+                      onEnter={handleKeyboardEnter}
+                      placeholder={isTrayStep ? "Scan or type tray code" : "Scan or type box sticker"}
+                      className="w-full h-11 pl-10 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-800 outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+                    />
+                    <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                      {scanning ? (
+                        <Loader2 size={14} className="animate-spin text-sky-500" />
+                      ) : (
+                        <Send size={14} className="text-slate-400" />
+                      )}
+                    </div>
+                  </div>
+                </form>
+              ) : null}
+              {!showPhoneQr && !laserScan && !keyboardType ? (
+                <p className="text-xs text-slate-500">Enable laser scanner or keyboard input in Settings.</p>
+              ) : null}
+            </div>
+          </>
         )}
 
-        <div className="flex flex-col flex-1 min-h-0 border border-slate-200 rounded-lg overflow-hidden bg-white">
-          <div className="shrink-0 flex items-center justify-between px-2.5 py-1.5 border-b border-slate-100 bg-slate-50">
-            <p className="text-[9px] font-bold text-indigo-600 uppercase">Linked ({linkedCount})</p>
+        {/* Linked list */}
+        <div className="flex flex-col flex-1 min-h-0 border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50">
+            <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide">
+              Linked this session ({linkedCount}
+              {required > 0 ? `/${required}` : ""})
+            </p>
             {linkedCount > 0 && !scanDisabled ? (
               <button
                 type="button"
                 onClick={removeLastLink}
-                className="text-[9px] font-bold text-rose-500 uppercase"
+                className="text-[10px] font-semibold text-rose-500 hover:text-rose-600"
                 title="Remove last link (Ctrl+D)"
               >
                 Remove last
@@ -470,22 +543,20 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
               <FormPanelLoader label="Loading..." />
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-1.5 py-1.5 space-y-1">
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-1.5 space-y-1">
               {linkedCount === 0 ? (
-                <div className="h-full min-h-[180px] flex items-center justify-center">
-                  <p className="text-[10px] text-slate-400 italic">Scan the sticker, then the tray.</p>
-                </div>
+                <p className="text-[11px] text-slate-400 text-center py-6">No pairs yet. Scan box, then tray.</p>
               ) : (
                 links.map((row, idx) => (
                   <div
                     key={row.clientId}
-                    className="flex items-center justify-between py-1.5 px-2 bg-slate-50 border border-slate-100 rounded-md"
+                    className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-slate-50 border border-slate-100"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-[9px] font-bold text-slate-400 shrink-0">{linkedCount - idx}.</span>
-                      <span className="font-mono text-[10px] font-bold text-indigo-700 truncate">{row.box_no_uid}</span>
-                      <span className="text-[9px] text-slate-300 shrink-0">→</span>
-                      <span className="font-mono text-[10px] font-bold text-slate-700 truncate">{row.tray_code}</span>
+                      <span className="text-[9px] font-semibold text-slate-400 shrink-0">{linkedCount - idx}.</span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{row.box_no_uid}</span>
+                      <span className="text-slate-300 shrink-0">→</span>
+                      <span className="font-mono text-[11px] font-semibold text-sky-700 truncate">{row.tray_code}</span>
                     </div>
                     {!scanDisabled ? (
                       <button

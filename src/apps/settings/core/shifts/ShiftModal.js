@@ -9,10 +9,20 @@ import { FormLabel, OK_INPUT } from "@/ui/common/Constants";
 import { useEscapeKey } from "@/platform/hooks/system/useEscapeKey";
 import OverlayModal from "@/ui/primitives/OverlayModal";
 
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
+
 export default function ShiftModal({ open, onClose, onSuccess, editData }) {
   const [loading, setLoading] = useState(false);
   useEscapeKey(onClose, open);
-  const [form, setForm] = useState({ code: "", start_time: "", end_time: "", lunch: false });
+  const [form, setForm] = useState({
+    code: "",
+    start_time: "",
+    end_time: "",
+    lunch: false,
+    setting_allow: false,
+    active_days: ALL_DAYS,
+  });
 
   useEffect(() => {
     if (editData) {
@@ -21,9 +31,18 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
         start_time: shiftTimeToInputValue(editData.start_time),
         end_time: shiftTimeToInputValue(editData.end_time),
         lunch: !!editData.lunch,
+        setting_allow: !!editData.setting_allow,
+        active_days: Array.isArray(editData.active_days) && editData.active_days.length ? [...editData.active_days] : ALL_DAYS,
       });
     } else {
-      setForm({ code: "", start_time: "", end_time: "", lunch: false });
+      setForm({
+        code: "",
+        start_time: "",
+        end_time: "",
+        lunch: false,
+        setting_allow: false,
+        active_days: ALL_DAYS,
+      });
     }
   }, [editData, open]);
 
@@ -39,6 +58,7 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
     if (!code) return toast.error("Code required");
     if (!form.start_time || !form.end_time) return toast.error("Start / end required");
     if (form.start_time === form.end_time) return toast.error("Times cannot be same");
+    if (!form.active_days?.length) return toast.error("Select at least one day");
 
     setLoading(true);
     try {
@@ -47,6 +67,8 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
         start_time: form.start_time,
         end_time: form.end_time,
         lunch: !!form.lunch,
+        setting_allow: !!form.setting_allow,
+        active_days: [...form.active_days].sort((a, b) => a - b),
       };
       const res = editData
         ? await shiftService.update(editData.id, body)
@@ -117,6 +139,31 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
                 />
               </div>
             </div>
+            <div className="space-y-1">
+              <FormLabel required>Active days</FormLabel>
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                {DAYS.map((label, i) => {
+                  const day = i + 1;
+                  const checked = form.active_days.includes(day);
+                  return (
+                    <label key={day} className="flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const next = checked
+                            ? form.active_days.filter((d) => d !== day)
+                            : [...form.active_days, day].sort((a, b) => a - b);
+                          setForm({ ...form, active_days: next });
+                        }}
+                        className="h-3.5 w-3.5 border-slate-300 text-indigo-600"
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
             <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-600">
               <input
                 type="checkbox"
@@ -125,6 +172,20 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
                 className="h-3.5 w-3.5 border-slate-300 text-indigo-600"
               />
               Lunch (−{LUNCH_MIN}m)
+            </label>
+            <label className="flex cursor-pointer items-start gap-2 text-[11px] font-semibold text-slate-600">
+              <input
+                type="checkbox"
+                checked={!!form.setting_allow}
+                onChange={(e) => setForm({ ...form, setting_allow: e.target.checked })}
+                className="mt-0.5 h-3.5 w-3.5 border-slate-300 text-indigo-600"
+              />
+              <span>
+                Setting allow
+                <span className="mt-0.5 block text-[10px] font-medium text-slate-400">
+                  On = machine setup time can run on this shift
+                </span>
+              </span>
             </label>
             {hours != null ? (
               <p className="text-[11px] font-semibold text-slate-500">

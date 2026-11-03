@@ -24,7 +24,7 @@ import DataTable from "@/ui/primitives/DataTable";
 import ActionButton from "@/ui/primitives/ActionButton";
 import InvoiceReceivingModal from "./InvoiceReceivingModal";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
-import { canIrApproveRow, canIrClearReceivingRow, canIrEditOnPendingTab, canIrEditOnRegisterTab, formatImsErpScalar, formatIrDateTime, getIrPendingRowClassName, hasIrReceivingFile, irRemarksDisplay, isImsErpNullLiteral, isIrApproved, isIrAwaitingReceive, filterIrRegisterRows, isIrReceivedNotApproved, mergeIrPendingRows } from "./invoiceReceivingUtils";
+import { canIrApproveRow, canIrClearReceivingRow, canIrEditOnPendingTab, canIrEditOnRegisterTab, formatImsErpScalar, formatIrDateTime, getIrPendingRowClassName, hasIrReceivingFile, irRemarksDisplay, isImsErpNullLiteral, isIrApproved, isIrAwaitingReceive, filterIrRegisterRows, isIrReceivedNotApproved, mergeIrPendingRows, parseImsIrDateTime } from "./invoiceReceivingUtils";
 /* Re-enable with Attachments column:
 import FilePreviewLink from "@/ui/common/system/FilePreviewLink";
 import { irReceivingFilePaths, publicUploadHref, receivingFileLabel } from "./invoiceReceivingUtils";
@@ -32,6 +32,15 @@ import { irReceivingFilePaths, publicUploadHref, receivingFileLabel } from "./in
 
 const MODULE = "invoice_receiving";
 const TABS = { REGISTER: "register", PENDING: "pending" };
+
+function sortPendingByBilldt(rows, dir = "asc") {
+  const mul = dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const ta = parseImsIrDateTime(a?.billdt)?.getTime() || 0;
+    const tb = parseImsIrDateTime(b?.billdt)?.getTime() || 0;
+    return ta === tb ? 0 : ta < tb ? -mul : mul;
+  });
+}
 
 const ERP_NULL_CLASS = "text-[10px] text-slate-400 italic font-medium";
 
@@ -235,7 +244,7 @@ export default function InvoiceReceivingPage() {
   const [viewMode, handleViewMode] = useViewMode();
   const [displayLimit, setDisplayLimit] = useState(100);
   const [selected, setSelected] = useState(null);
-  const [sort, setSort] = useState({ key: "prnbillno", dir: "desc" });
+  const [sort, setSort] = useState({ key: "", dir: "asc" });
   const [modal, setModal] = useState({ open: false, mode: "add", bill: null });
   const [deleteItem, setDeleteItem] = useState(null);
   /** Register: dates sent to ERP list API (default span on tab open; Search updates). */
@@ -302,10 +311,13 @@ export default function InvoiceReceivingPage() {
 
   const sourceRows = isPending ? pendingRows : registerRows;
 
-  const filteredRows = useMemo(
-    () => sortRowsByKey(applyClientSearch(sourceRows, tempSearch), sort.key, sort.dir),
-    [sourceRows, tempSearch, sort]
-  );
+  const filteredRows = useMemo(() => {
+    const searched = applyClientSearch(sourceRows, tempSearch);
+    if (isPending && (!sort.key || sort.key === "billdt")) {
+      return sortPendingByBilldt(searched, sort.key ? sort.dir : "asc");
+    }
+    return sortRowsByKey(searched, sort.key, sort.dir);
+  }, [sourceRows, tempSearch, sort, isPending]);
 
   const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
   const getRowId = useCallback((item) => item?.prnbillno, []);
@@ -566,7 +578,7 @@ export default function InvoiceReceivingPage() {
         applyRegisterDefaultDates();
       }
       setDisplayLimit(100);
-      setSort(tab === TABS.REGISTER ? { key: "uploaded_at", dir: "desc" } : { key: "prnbillno", dir: "desc" });
+      setSort(tab === TABS.REGISTER ? { key: "uploaded_at", dir: "desc" } : { key: "", dir: "asc" });
     },
     [resetSearch, applyRegisterDefaultDates]
   );

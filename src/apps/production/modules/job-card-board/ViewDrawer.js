@@ -115,10 +115,12 @@ export default function JobCardViewDrawer({ card, onClose }) {
 
           <DrawerSection title="Schedule" bar="bg-slate-400">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
-              <DrawerDetailField label="Plan Start" value={<span className="tabular-nums">{day(detail.plan_start)}</span>} />
-              <DrawerDetailField label="Plan End" value={<span className="tabular-nums">{day(detail.plan_end)}</span>} />
-              <DrawerDetailField label="Actual Start" value={<span className={`${IMS_TABLE_CELL_TEXT} tabular-nums`}>{when(detail.actual_start)}</span>} />
-              <DrawerDetailField label="Actual End" value={<span className={`${IMS_TABLE_CELL_TEXT} tabular-nums`}>{when(detail.actual_end)}</span>} />
+              <DrawerDetailField label="System Est. Start" value={<span className="tabular-nums">{day(detail.sys_start)}</span>} />
+              <DrawerDetailField label="System Est. End" value={<span className="tabular-nums">{day(detail.sys_end)}</span>} />
+              <DrawerDetailField label="Manpower Plan Start" value={<span className="tabular-nums">{day(detail.mp_start)}</span>} />
+              <DrawerDetailField label="Manpower Plan End" value={<span className="tabular-nums">{day(detail.mp_end)}</span>} />
+              <DrawerDetailField label="Actual Start" value={<span className={`${IMS_TABLE_CELL_TEXT} tabular-nums`}>{when(detail.act_start)}</span>} />
+              <DrawerDetailField label="Actual End" value={<span className={`${IMS_TABLE_CELL_TEXT} tabular-nums`}>{when(detail.act_end)}</span>} />
             </div>
           </DrawerSection>
         </div>

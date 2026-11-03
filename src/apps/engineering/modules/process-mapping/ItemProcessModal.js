@@ -98,7 +98,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
     } else {
       setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : []);
-      setConnectingProcessId(row?.[c.planKey]?.connecting_process_id || null);
+      const cid = Number(row?.[c.planKey]?.connecting_process_id);
+      setConnectingProcessId(Number.isFinite(cid) && cid > 0 ? cid : null);
     }
   };
 
@@ -147,7 +148,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         if (isFg) applyRow(row);
         else if (asList(row[c.planKey]?.stages).length) {
           setStages(stagesFromJson(row[c.planKey], rm));
-          setConnectingProcessId(row[c.planKey]?.connecting_process_id || null);
+          const cid = Number(row[c.planKey]?.connecting_process_id);
+          setConnectingProcessId(Number.isFinite(cid) && cid > 0 ? cid : null);
           toast.info(c.existsToast);
         } else {
           setStages((prev) => stampItemRmOnStages(prev, rm));

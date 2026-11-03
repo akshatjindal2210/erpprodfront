@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, TouchSensor, KeyboardSensor, closestCorners, useSensor, useSensors, useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { LayoutGrid, CalendarDays, RefreshCw, ZoomIn, ZoomOut, Maximize2, Minimize2, Loader2, ChevronLeft, ChevronRight, GripVertical, Play, Pause, Square, Inbox, AlertCircle } from "lucide-react";
+import { LayoutGrid, CalendarDays, RefreshCw, ZoomIn, ZoomOut, Maximize2, Minimize2, Loader2, ChevronLeft, ChevronRight, GripVertical, Play, Pause, Square, CalendarPlus, Inbox, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
@@ -17,11 +17,12 @@ import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
 import EmptyState from "@/ui/common/table/EmptyState";
-import { UNASSIGNED, RANGE_MODES, STATUS_FILTER_OPTIONS, PLANNING_MODULE, isValidShift, updatePlanLineStatus, updatePlanLineMachine, updatePlanLineSchedule, machineBusyStatus, startOfWeek,
+import { UNASSIGNED, RANGE_MODES, STATUS_FILTER_OPTIONS, PLANNING_MODULE, isValidShift, updatePlanLineStatus, updatePlanLineMachine, updatePlanLineSchedule, machineBusyStatus, startOfWeek, manpowerPlanDateByJc,
   startOfMonth, rangeDateKeys, rangeLabel, stepAnchor, toDateKey, collectProcessOptions, cardMatchesProcessFilter, cardMatchesMachineFilter, machineIdsForProcesses, resolveBoardColumnId, resolvePlanLineDocno,
-  columnQueue, canFifoAction, columnHasRunning, cascadeColumnSchedules, sortBoardColumn, canMoveCardToMachine, attributeFifoJcToOccupied, SHIFT_HOURS, resolveCardShiftStats } from "@/apps/production/modules/job-card-board/board";
+  columnQueue, canFifoAction, columnHasRunning, cascadeColumnSchedules, sortBoardColumn, canMoveCardToMachine, attributeFifoJcToOccupied, SHIFT_HOURS, resolveCardShiftStats, extendPlanLineByShift, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell } from "@/apps/production/modules/job-card-board/board";
 import JobCardViewDrawer from "@/apps/production/modules/job-card-board/ViewDrawer";
 import ShiftOpDrawer from "@/apps/production/modules/job-card-board/ShiftOpDrawer";
+import DeleteModal from "@/ui/common/modals/DeleteModal";
 import JobCardReportCalendar, { parseCalSlot, SummaryStrip, buildProcessMachineRows } from "@/apps/production/modules/job-card-board/JobCardReportCalendar";
 import ProductionFilters, { useProductionFilterIds } from "@/apps/production/modules/job-card-board/ProductionFilters";
 import { useJobCardBoard } from "@/apps/production/modules/job-card-board/useJobCardBoard";
@@ -55,6 +56,7 @@ const ACTIONS = [
   { key: "start", label: "Start", status: "Running", Icon: Play, cls: "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100" },
   { key: "hold", label: "Hold", status: "Hold", Icon: Pause, cls: "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100" },
   { key: "complete", label: "Complete", status: "Complete", Icon: Square, cls: "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100" },
+  { key: "extend", label: "Extend", Icon: CalendarPlus, cls: "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100" },
 ];
 
 function canAction(card, columnCards, key) {
@@ -78,13 +80,16 @@ function moveCard(cards, cardId, toMachineId, newIndex) {
   return [...without.filter((c) => !ids.has(String(c.id))), ...moved];
 }
 
-function DetailRow({ label, value, mono = false, empty = false }) {
+function DetailRow({ label, value, mono = false, empty = false, valueClass = "" }) {
   if (!empty && (value == null || value === "")) return null;
   const text = value == null || value === "" ? "—" : value;
   return (
     <div className="flex items-baseline gap-1.5 text-[10px] leading-snug">
       <span className="w-11 shrink-0 text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</span>
-      <span className={`min-w-0 flex-1 break-words font-semibold text-slate-700 ${mono ? "font-mono text-indigo-700" : ""}`} title={text}>
+      <span
+        className={`min-w-0 flex-1 break-words font-semibold ${valueClass || (mono ? "font-mono text-indigo-700" : "text-slate-700")}`}
+        title={text}
+      >
         {text}
       </span>
     </div>
@@ -109,10 +114,10 @@ function estimateDateFromShifts(startDate, shiftNo, shiftCount, shiftsPerDay = 1
 }
 
 function cardEstimateLabel(card, shiftsPerDay = 1) {
-  // Prefer machine est_shifts (column machine) over stored plan_end (was whole-JC).
   const fromShifts = estimateDateFromShifts(card.date, card.shift, card.est_shifts, shiftsPerDay);
-  if (fromShifts) return fromShifts;
-  return card.estimate_date || null;
+  const stored = card.estimate_date ? String(card.estimate_date).slice(0, 10) : null;
+  if (fromShifts && stored) return fromShifts > stored ? fromShifts : stored;
+  return fromShifts || stored || null;
 }
 
 function cardQtyLabel(card) {
@@ -125,7 +130,7 @@ function cardQtyLabel(card) {
 }
 
 /** Board card body: JC (item) · qty , shifts (hours) · start · est. */
-function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }) {
+function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, manpowerDate = null }) {
   const qtyLabel = cardQtyLabel(card);
   const qtyTitle =
     card.qty_multi_mc && Number(card.qty_total) > Number(card.qty)
@@ -135,7 +140,13 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }
   const { shifts: nShifts, hours: shiftHrs } = resolveCardShiftStats(card, hoursPerShift);
   const shiftPart = nShifts > 0 ? `${nShifts} shift${nShifts === 1 ? "" : "s"} (${shiftHrs}h)` : null;
   const qtyShiftLine = shiftPart ? `${qtyLabel} , ${shiftPart}` : qtyLabel;
+  /** Hours already in prod_entry (shift-end cron + hold). */
+  const doneH = Math.max(0, Number(card.logged_hours) || 0);
+  const doneLine = doneH > 0.05 && shiftHrs > 0 ? `${Math.round(doneH * 10) / 10}h / ${shiftHrs}h` : null;
   const estLabel = cardEstimateLabel(card, shiftsPerDay);
+  /** Manpower planned → green plan date; else black (not yet on calendar). */
+  const planDate = manpowerDate || card.date;
+  const planDateCls = manpowerDate ? "font-bold text-emerald-600" : "font-semibold text-slate-900";
 
   if (dense) {
     return (
@@ -153,10 +164,10 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }
         <p className="mt-0.5 truncate text-[8px] font-semibold tabular-nums text-slate-700" title={qtyTitle || qtyShiftLine}>
           {qtyShiftLine}
         </p>
-        {card.date ? (
-          <p className="truncate text-[8px] font-medium text-slate-500">
-            {formatDocDate(card.date) || "—"}
-            {estLabel ? ` → ${formatDocDate(estLabel) || "—"}` : ""}
+        {planDate ? (
+          <p className={`truncate text-[8px] ${planDateCls}`}>
+            {formatDocDate(planDate) || "—"}
+            {estLabel ? <span className="font-medium text-slate-400">{` → ${formatDocDate(estLabel) || "—"}`}</span> : ""}
           </p>
         ) : null}
       </>
@@ -175,14 +186,19 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }
       </div>
       <div className="mt-2 space-y-1 border-t border-slate-100 pt-1.5">
         <DetailRow label="Qty" value={qtyShiftLine} mono />
-        <DetailRow label="Pl. Dt" value={formatDocDate(card.date)} empty />
-        <DetailRow label="Est. Dt" value={formatDocDate(estLabel)} empty />
+        <DetailRow label="Pl. Dt" value={formatDocDate(planDate)} empty valueClass={planDateCls} />
+        <DetailRow label="Est. Dt" value={formatDocDate(estLabel)} empty valueClass="font-semibold text-slate-400" />
+        {doneLine ? <DetailRow label="Done" value={doneLine} mono valueClass="font-bold text-emerald-600" /> : null}
       </div>
     </>
   );
 }
 
-function BoardCard({ card, columnCards, canEdit, dragLocked, busyId, onOpen, onAction, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }) {
+function runningOnCol(columnCards = []) {
+  return columnCards.some((c) => c.status === "Running");
+}
+
+function BoardCard({ card, columnCards, canEdit, dragLocked, busyId, onOpen, onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, manpowerDate = null }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: String(card.id),
     disabled: !canEdit || dragLocked,
@@ -204,9 +220,9 @@ function BoardCard({ card, columnCards, canEdit, dragLocked, busyId, onOpen, onA
         ) : null}
         <div className="min-w-0 flex-1">
           <button type="button" className="w-full text-left" onClick={() => onOpen(card)}>
-            <CardBody card={card} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} />
+            <CardBody card={card} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} manpowerDate={manpowerDate} />
           </button>
-          <div className={`${dense ? "mt-1.5" : "mt-2"} grid grid-cols-3 gap-1 ${busy ? "pointer-events-none opacity-60" : ""}`}>
+          <div className={`${dense ? "mt-1" : "mt-1.5"} flex gap-1 ${busy ? "pointer-events-none opacity-60" : ""}`}>
             {ACTIONS.map(({ key, label, status, Icon, cls }) => {
               const enabled = canEdit && canAction(card, columnCards, key);
               return (
@@ -215,20 +231,26 @@ function BoardCard({ card, columnCards, canEdit, dragLocked, busyId, onOpen, onA
                   type="button"
                   disabled={!enabled || busy}
                   title={
-                    !enabled && key === "start"
-                      ? card.status === "Hold"
-                        ? "Another job is Running — Hold/Complete it first"
-                        : "FIFO: complete jobs above first, or resume Hold"
-                      : undefined
+                    !enabled && (key === "start" || key === "hold" || key === "complete")
+                      ? card.status === "Pending"
+                        ? "Previous stage must complete first"
+                        : runningOnCol(columnCards) && key === "start"
+                          ? "Hold the Running job first"
+                          : "Drag this card to the top of the column, then Start / Hold"
+                      : key === "extend"
+                        ? "Add one shift to estimated end date"
+                        : undefined
                   }
-                  className={`inline-flex items-center justify-center gap-0.5 border px-1 py-1 font-black uppercase tracking-wide disabled:opacity-40 ${dense ? "text-[8px]" : "text-[9px]"} ${cls}`}
+                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-0.5 border px-1 py-0.5 disabled:opacity-40 ${dense ? "text-[9px]" : "text-[10px]"} ${cls}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (enabled) onAction?.(card, status, label);
+                    if (!enabled) return;
+                    if (key === "extend") onExtend?.(card);
+                    else onAction?.(card, status, label);
                   }}
                 >
-                  <Icon size={dense ? 9 : 10} />
-                  {label}
+                  <Icon size={dense ? 10 : 11} className="shrink-0" />
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -251,7 +273,7 @@ function machineColTotals(cards = [], hoursPerShift = SHIFT_HOURS) {
   return { jc: cards.length, shifts, hours: Math.round(hours * 10) / 10 };
 }
 
-function MachineCol({ id, title, code, status, cards, canEdit, busyId, onOpen, onAction, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS }) {
+function MachineCol({ id, title, code, status, cards, canEdit, busyId, onOpen, onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, manpowerByJc = null }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col-${id}` });
   const w = dense ? COL_W.quick : COL_W.comfort;
   const tot = machineColTotals(cards, hoursPerShift);
@@ -296,9 +318,11 @@ function MachineCol({ id, title, code, status, cards, canEdit, busyId, onOpen, o
                 busyId={busyId}
                 onOpen={onOpen}
                 onAction={onAction}
+                onExtend={onExtend}
                 dense={dense}
                 shiftsPerDay={shiftsPerDay}
                 hoursPerShift={hoursPerShift}
+                manpowerDate={manpowerByJc?.get?.(String(card.job_card_no)) || null}
               />
             ))
           )}
@@ -318,6 +342,21 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const { machines, setMachines, cards, setCards, loading, error, load, isBoard } = useJobCardBoard(initialView);
   useJobCardBoardRealtime({ enabled: canView });
   const { processIds, machineIds, statusFromUrl } = useProductionFilterIds();
+  const scrollRef = useRef(null);
+
+  /** Soft reload — keep board mounted + restore scroll (drag/order change pe top jump fix). */
+  const reloadKeepScroll = useCallback(async () => {
+    const el = scrollRef.current;
+    const left = el?.scrollLeft ?? 0;
+    const top = el?.scrollTop ?? 0;
+    await load({ silent: true });
+    requestAnimationFrame(() => {
+      const box = scrollRef.current;
+      if (!box) return;
+      box.scrollLeft = left;
+      box.scrollTop = top;
+    });
+  }, [load]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(statusFromUrl || "all");
@@ -331,10 +370,81 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const [busyId, setBusyId] = useState(null);
   const [viewCard, setViewCard] = useState(null);
   const [planSlot, setPlanSlot] = useState(null);
+  const [shiftRemove, setShiftRemove] = useState(null);
   /** Settings → Shifts (codes + count for est. math). */
   const [calShifts, setCalShifts] = useState([]);
   /** Calendar manpower map: `${maccode}:${date}:${shift}` → emp/hrs (JC attached live). */
   const [occupiedMap, setOccupiedMap] = useState(() => new Map());
+  /**
+   * Cells where user clicked waste (+) to place the next JC on leftover hours.
+   * Default FIFO keeps leftover as waste — never auto mid-shift next.
+   */
+  const [allowNextKeys, setAllowNextKeys] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem("production.cal.allowNextJc");
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const persistAllowNext = useCallback((next) => {
+    setAllowNextKeys(next);
+    try {
+      sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...next]));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  useEffect(() => {
+    /**
+     * Migration: older UI enabled next-JC preview before save.
+     * Clear legacy transient keys once so unsaved previews do not persist.
+     */
+    try {
+      if (sessionStorage.getItem("production.cal.allowNextJc.v2") === "1") return;
+      sessionStorage.setItem("production.cal.allowNextJc.v2", "1");
+      sessionStorage.removeItem("production.cal.allowNextJc");
+      setAllowNextKeys(new Set());
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const onFillWasteNext = useCallback(({ machineKey, date, shift }) => {
+    const d = String(date || "").slice(0, 10);
+    const s = Number(shift);
+    if (!machineKey || !d || !Number.isFinite(s)) return;
+    const key = `${machineKey}:${d}:${s}`;
+    setAllowNextKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const n = new Set(prev);
+      n.add(key);
+      try {
+        sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
+      } catch {
+        /* ignore */
+      }
+      return n;
+    });
+  }, []);
+  /** × on 2nd+ JC in a cell — drop next only; keep manpower + first JC. */
+  const onRevokeWasteNext = useCallback(({ machineKey, date, shift }) => {
+    const d = String(date || "").slice(0, 10);
+    const s = Number(shift);
+    if (!machineKey || !d || !Number.isFinite(s)) return;
+    const key = `${machineKey}:${d}:${s}`;
+    setAllowNextKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const n = new Set(prev);
+      n.delete(key);
+      try {
+        sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
+      } catch {
+        /* ignore */
+      }
+      return n;
+    });
+  }, []);
   const shiftsPerDay = Math.max(1, calShifts.length);
   const hoursPerShift = useMemo(() => {
     if (!calShifts.length) return SHIFT_HOURS;
@@ -343,11 +453,10 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   }, [calShifts]);
 
   const liveOccupiedMap = useMemo(
-    () => attributeFifoJcToOccupied(occupiedMap, cards, calShifts),
-    [occupiedMap, cards, calShifts]
+    () => attributeFifoJcToOccupied(occupiedMap, cards, calShifts, { allowNextKeys }),
+    [occupiedMap, cards, calShifts, allowNextKeys]
   );
   const boardRef = useRef(null);
-  const scrollRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -379,13 +488,13 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         const d = String(r.d || r.plan_date || r.pdate || "").slice(0, 10);
         const shiftNo = Number(r.s ?? r.shift_no ?? r.shift);
         if (!d || mac == null || !Number.isFinite(shiftNo)) continue;
-        const hrsRaw = r.h ?? r.hours_used ?? r.hrs;
+        /** Hours not on manpower — calendar uses shift hours; JC via FIFO. */
         const qtyRaw = Number(r.q ?? r.est_qty ?? r.qty);
         const seg = {
           pjobcardno: "",
           emp_name: r.n || r.emp_name || r.ename || "",
           emp_code: r.e || r.emp_code || r.emp || "",
-          hours: hrsRaw != null && Number(hrsRaw) > 0 ? Number(hrsRaw) : null,
+          hours: null,
           qty: Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : null,
           id: Number(r.i ?? r.id) || null,
         };
@@ -495,35 +604,47 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     if (isBoard) return [];
     return [...rangeDateKeys(anchor, range)].sort();
   }, [anchor, range, isBoard]);
-  const occupancyFrom = calendarDateKeys[0];
-  const occupancyTo = calendarDateKeys[calendarDateKeys.length - 1];
+  /** Board: load manpower around card plan dates so Pl. Dt can turn green. */
+  const boardOccRange = useMemo(() => {
+    if (!isBoard || !cards.length) return null;
+    let from = null;
+    let to = null;
+    for (const c of cards) {
+      const d = String(c.date || "").slice(0, 10);
+      const e = String(c.estimate_date || c.date || "").slice(0, 10);
+      if (d && (!from || d < from)) from = d;
+      if (d && (!to || d > to)) to = d;
+      if (e && (!to || e > to)) to = e;
+    }
+    return from && to ? { from, to } : null;
+  }, [isBoard, cards]);
+  const occupancyFrom = isBoard ? boardOccRange?.from : calendarDateKeys[0];
+  const occupancyTo = isBoard ? boardOccRange?.to : calendarDateKeys[calendarDateKeys.length - 1];
 
   const onRemoveCalSeg = useCallback(
-    async ({ machineKey, date, shift, id, jc }) => {
+    (payload) => {
       if (!canDelete) return;
-      if (!window.confirm(`Remove ${jc || "plan"} from this shift?`)) return;
-      try {
-        const res = await planService.deleteShiftOp({
-          maccode: machineKey,
-          date,
-          shift,
-          id,
-        });
-        if (res?.success === false) throw new Error(res?.message || "Remove failed");
-        // toast.success(res?.message || "Plan removed");   // Commnet IN future wll chnange
-        if (occupancyFrom && occupancyTo) {
-          await reloadOccupancy(occupancyFrom, occupancyTo);
-        }
-        load();
-      } catch (err) {
-        toast.error(err?.message || "Failed to remove");
-      }
+      setShiftRemove(payload);
     },
-    [canDelete, occupancyFrom, occupancyTo, reloadOccupancy, load]
+    [canDelete]
   );
 
+  const onShiftRemoved = useCallback(async () => {
+    if (shiftRemove?.machineKey && shiftRemove?.date != null && shiftRemove?.shift != null) {
+      const key = `${shiftRemove.machineKey}:${String(shiftRemove.date).slice(0, 10)}:${Number(shiftRemove.shift)}`;
+      if (allowNextKeys.has(key)) {
+        const n = new Set(allowNextKeys);
+        n.delete(key);
+        persistAllowNext(n);
+      }
+    }
+    if (occupancyFrom && occupancyTo) await reloadOccupancy(occupancyFrom, occupancyTo);
+    load();
+    setShiftRemove(null);
+  }, [shiftRemove, allowNextKeys, persistAllowNext, occupancyFrom, occupancyTo, reloadOccupancy, load]);
+
   useEffect(() => {
-    if (isBoard || !occupancyFrom || !occupancyTo) {
+    if (!occupancyFrom || !occupancyTo) {
       setOccupiedMap(new Map());
       return undefined;
     }
@@ -535,7 +656,9 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     return () => {
       cancelled = true;
     };
-  }, [isBoard, occupancyFrom, occupancyTo, reloadOccupancy]);
+  }, [occupancyFrom, occupancyTo, reloadOccupancy]);
+
+  const manpowerByJc = useMemo(() => manpowerPlanDateByJc(liveOccupiedMap), [liveOccupiedMap]);
 
   const processOptions = useMemo(() => collectProcessOptions(cards), [cards]);
   const machineOptions = useMemo(() => {
@@ -667,33 +790,46 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     }
 
     const prev = cards;
-    /** Keep column's previous head start; cascade whole queue in new drag order. */
-    const queueAnchor = {
-      date: (sameCol ? fromQueue : toQueueBefore)[0]?.date || moving.date,
-      shift: (sameCol ? fromQueue : toQueueBefore)[0]?.shift || moving.shift,
-    };
-    const fromAnchor = fromQueue[0] || moving;
     let nextCards = moveCard(cards, cardId, toCol, newIndex);
 
+    // Same-machine reorder: drag order → mp_start dates (board sorts by date).
+    if (sameCol && toCol !== UNASSIGNED) {
+      const openOrdered = nextCards
+        .filter((c) => colId(c.machine_id) === toCol && c.status !== "Complete")
+        .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+      setCards(nextCards);
+      try {
+        await planService.reorder({
+          maccode: Number(toCol),
+          ordered_docnos: openOrdered.map((c) => Number(c.planLineDocno || c.id)).filter((n) => n > 0),
+        });
+        await reloadKeepScroll();
+      } catch (e) {
+        setCards(prev);
+        toast.error(e?.message || "Move failed — reverted.");
+      }
+      return;
+    }
+
+    /** Cross-machine: cascade schedules onto target column. */
+    const queueAnchor = {
+      date: toQueueBefore[0]?.date || moving.date,
+      shift: toQueueBefore[0]?.shift || moving.shift,
+    };
+    const fromAnchor = fromQueue[0] || moving;
     const toOrdered = columnQueue(nextCards, toCol === UNASSIGNED ? null : toCol);
     const toCascaded = cascadeColumnSchedules(toOrdered, queueAnchor, shiftsPerDay);
-    const fromCascaded =
-      toCol === fromCol
-        ? []
-        : cascadeColumnSchedules(
-            columnQueue(nextCards, fromCol === UNASSIGNED ? null : fromCol),
-            { date: fromAnchor?.date, shift: fromAnchor?.shift },
-            shiftsPerDay
-          );
+    const fromCascaded = cascadeColumnSchedules(
+      columnQueue(nextCards, fromCol === UNASSIGNED ? null : fromCol),
+      { date: fromAnchor?.date, shift: fromAnchor?.shift },
+      shiftsPerDay
+    );
     const byId = new Map([...toCascaded, ...fromCascaded].map((c) => [String(c.id), c]));
     nextCards = nextCards.map((c) => byId.get(String(c.id)) || c);
     setCards(nextCards);
 
     try {
-      if (toCol !== fromCol) {
-        await updatePlanLineMachine(moving, toCol === UNASSIGNED ? null : toCol);
-      }
-      // Persist FIFO order on prod_plan only (plan_start / plan_end).
+      await updatePlanLineMachine(moving, toCol === UNASSIGNED ? null : toCol);
       const scheduleWrites = [...toCascaded, ...fromCascaded].filter((c) => {
         const before = cards.find((x) => String(x.id) === String(c.id));
         return !before || before.date !== c.date || before.estimate_date !== c.estimate_date;
@@ -701,9 +837,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       for (const c of scheduleWrites) {
         await updatePlanLineSchedule(c, c.date, c.estimate_date);
       }
-      // if (scheduleWrites.length) toast.success("Queue order updated — schedules cascaded.");   // Commnet IN future wll chnange
-      // Reload so board positions rebuild from plan_start ASC (Pending stays on top).
-      if (scheduleWrites.length || toCol !== fromCol) await load();
+      if (scheduleWrites.length || toCol !== fromCol) await reloadKeepScroll();
     } catch (e) {
       setCards(prev);
       toast.error(e?.message || "Move failed — reverted.");
@@ -736,7 +870,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       );
       await updatePlanLineSchedule(moving, target.date, estEnd || undefined);
       // toast.success(`${moving.job_card_no} → ${target.date}`);   // Commnet IN future wll chnange
-      await load();
+      await reloadKeepScroll();
     } catch (e) {
       setCards(prev);
       toast.error(e?.message || "Schedule move failed — reverted.");
@@ -751,11 +885,9 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     const actionKey = status === "Running" ? "start" : status === "Hold" ? "hold" : status === "Complete" ? "complete" : null;
     if (!actionKey || !canFifoAction(card, queue, actionKey)) {
       return toast.info(
-        status === "Running"
-          ? card.status === "Hold"
-            ? "Another job is already Running on this machine."
-            : "FIFO: complete jobs above first (or resume a Hold on this machine)."
-          : "Action not allowed for this job right now."
+        status === "Running" && columnHasRunning(queue)
+          ? "Another job is already Running — Hold it first."
+          : "Drag this card to the top row, then Start / Hold."
       );
     }
     const id = String(card.id);
@@ -769,11 +901,30 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     try {
       await updatePlanLineStatus(card, statusApi);
       // toast.success(`${card.job_card_no}: ${label}`);    // Commnet IN future wll chnange
-      await load();
+      await reloadKeepScroll();
     } catch (e) {
       setCards(prevCards);
       setMachines(prevMachines);
       toast.error(e?.message || `${label} failed.`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function onBoardExtend(card) {
+    if (!canEdit || busyId) return;
+    if (!resolvePlanLineDocno(card)) return toast.error("Plan line not found.");
+    if (!canFifoAction(card, columnQueue(cards, card.machine_id), "extend")) return;
+    const id = String(card.id);
+    setBusyId(id);
+    try {
+      const mp_end = await extendPlanLineByShift(card, shiftsPerDay);
+      setCards((list) =>
+        list.map((c) => (String(c.id) === id ? { ...c, estimate_date: mp_end } : c))
+      );
+      await reloadKeepScroll();
+    } catch (e) {
+      toast.error(e?.message || "Extend failed.");
     } finally {
       setBusyId(null);
     }
@@ -788,6 +939,34 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
       {viewCard ? <JobCardViewDrawer card={viewCard} onClose={() => setViewCard(null)} /> : null}
+      <DeleteModal
+        {...SHIFT_BOOKING_DELETE}
+        item={
+          shiftRemove
+            ? {
+                id: shiftRemove.id ?? 1,
+                name: shiftBookingDeleteLabel({
+                  machineLabel: shiftRemove.machineLabel,
+                  date: shiftRemove.date,
+                  shiftCode: shiftRemove.shiftCode,
+                  shift: shiftRemove.shift,
+                }),
+              }
+            : null
+        }
+        onClose={() => setShiftRemove(null)}
+        onSuccess={() => void onShiftRemoved()}
+        service={{
+          delete: async () => {
+            if (!shiftRemove) return;
+            await deletePlanShiftCell({
+              maccode: shiftRemove.machineKey,
+              date: shiftRemove.date,
+              shift: shiftRemove.shift,
+            });
+          },
+        }}
+      />
       {planSlot ? (
         <ShiftOpDrawer
           slot={planSlot}
@@ -800,7 +979,14 @@ export default function JobCardBoardPage({ initialView = "board" }) {
           canEdit={canEdit && !planSlot?.viewOnly}
           canDelete={canDelete && !planSlot?.viewOnly}
           onClose={() => setPlanSlot(null)}
-          onSaved={() => {
+          onSaved={(meta) => {
+            if (meta?.fromWasteNext && meta?.machineKey && meta?.date && Number.isFinite(Number(meta?.shift))) {
+              onFillWasteNext({
+                machineKey: meta.machineKey,
+                date: meta.date,
+                shift: Number(meta.shift),
+              });
+            }
             if (occupancyFrom && occupancyTo) {
               reloadOccupancy(occupancyFrom, occupancyTo);
             }
@@ -821,43 +1007,43 @@ export default function JobCardBoardPage({ initialView = "board" }) {
               </div>
             }
             actions={
-              <>
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto">
                 {!isBoard ? (
                   <>
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
                     {RANGE_MODES.map((m) => (
-                      <button key={m.id} type="button" className={modeBtn(range === m.id)} onClick={() => setRangePersist(m.id)}>{m.label}</button>
+                      <button key={m.id} type="button" className={`${modeBtn(range === m.id)} touch-manipulation`} onClick={() => setRangePersist(m.id)}>{m.label}</button>
                     ))}
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
-                    <button type="button" className={btn} onClick={() => setAnchor((a) => stepAnchor(a, range, -1))}><ChevronLeft size={14} /></button>
+                    <button type="button" className={`${btn} touch-manipulation`} onClick={() => setAnchor((a) => stepAnchor(a, range, -1))} aria-label="Previous"><ChevronLeft size={14} /></button>
                     <button
                       type="button"
-                      className={`${btn} min-w-[10rem] px-2 text-[11px] font-bold text-slate-700`}
+                      className={`${btn} min-w-0 max-w-full flex-1 px-2 text-[11px] font-bold text-slate-700 touch-manipulation sm:min-w-[10rem] sm:flex-none`}
                       onClick={() => setAnchor(range === "week" ? startOfWeek(new Date()) : startOfMonth(new Date()))}
                     >
-                      {rangeLabel(anchor, range)}
+                      <span className="truncate">{rangeLabel(anchor, range)}</span>
                     </button>
-                    <button type="button" className={btn} onClick={() => setAnchor((a) => stepAnchor(a, range, 1))}><ChevronRight size={14} /></button>
+                    <button type="button" className={`${btn} touch-manipulation`} onClick={() => setAnchor((a) => stepAnchor(a, range, 1))} aria-label="Next"><ChevronRight size={14} /></button>
                   </>
                 ) : null}
                 {isBoard ? (
                   <>
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
-                    <button type="button" className={modeBtn(mode === "comfort")} onClick={() => setModePersist("comfort")}>Comfort</button>
-                    <button type="button" className={modeBtn(mode === "quick")} onClick={() => setModePersist("quick")}>Quick</button>
+                    <button type="button" className={`${modeBtn(mode === "comfort")} touch-manipulation`} onClick={() => setModePersist("comfort")}>Comfort</button>
+                    <button type="button" className={`${modeBtn(mode === "quick")} touch-manipulation`} onClick={() => setModePersist("quick")}>Quick</button>
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
-                    <button type="button" className={btn} onClick={() => setZoomPersist(zoom - 0.1)}><ZoomOut size={14} /></button>
+                    <button type="button" className={`${btn} touch-manipulation`} onClick={() => setZoomPersist(zoom - 0.1)} aria-label="Zoom out"><ZoomOut size={14} /></button>
                     <span className="min-w-[2.5rem] text-center text-[11px] font-bold tabular-nums text-slate-600">{Math.round(zoom * 100)}%</span>
-                    <button type="button" className={btn} onClick={() => setZoomPersist(zoom + 0.1)}><ZoomIn size={14} /></button>
+                    <button type="button" className={`${btn} touch-manipulation`} onClick={() => setZoomPersist(zoom + 0.1)} aria-label="Zoom in"><ZoomIn size={14} /></button>
                   </>
                 ) : null}
-                <button type="button" className={btn} onClick={() => (isFullScreen ? document.exitFullscreen?.() : boardRef.current?.requestFullscreen?.())}>
+                <button type="button" className={`${btn} touch-manipulation`} onClick={() => (isFullScreen ? document.exitFullscreen?.() : boardRef.current?.requestFullscreen?.())} aria-label={isFullScreen ? "Exit fullscreen" : "Fullscreen"}>
                   {isFullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                 </button>
-                <button type="button" className={btn} onClick={load} aria-label="Refresh">
+                <button type="button" className={`${btn} touch-manipulation`} onClick={load} aria-label="Refresh">
                   <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
                 </button>
-              </>
+              </div>
             }
           />
         </ListPageToolbar>
@@ -881,7 +1067,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         />
 
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
-          {loading ? (
+          {loading && machines.length === 0 && cards.length === 0 ? (
             <div className="absolute inset-0 z-[90] flex items-center justify-center bg-white/85">
               <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white px-8 py-6 shadow-lg">
                 <Loader2 className="h-9 w-9 animate-spin text-indigo-600" />
@@ -923,7 +1109,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
             />
           ) : null}
 
-          {!loading && !error && (isBoard ? machines.length > 0 || cards.length > 0 : cards.length > 0 && calendarDateKeys.length > 0) ? (
+          {!error && (isBoard ? machines.length > 0 || cards.length > 0 : cards.length > 0 && calendarDateKeys.length > 0) ? (
             <DndContext
               sensors={sensors}
               collisionDetection={closestCorners}
@@ -936,7 +1122,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                   <div className="origin-top-left" style={{ transform: `scale(${zoom})`, width: `${100 / zoom}%`, height: `${100 / zoom}%` }}>
                     <div className="flex gap-3 p-3" style={{ width: "max-content" }}>
                       {columns.map((col) => (
-                        <MachineCol key={col.id} {...col} canEdit={canEdit} busyId={busyId} onOpen={openCard} onAction={onBoardAction} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} />
+                        <MachineCol key={col.id} {...col} canEdit={canEdit} busyId={busyId} onOpen={openCard} onAction={onBoardAction} onExtend={onBoardExtend} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} manpowerByJc={manpowerByJc} />
                       ))}
                     </div>
                   </div>
@@ -954,6 +1140,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                     canEdit={canEdit}
                     onPlanSlot={setPlanSlot}
                     onRemoveSeg={canDelete ? onRemoveCalSeg : undefined}
+                    onFillWasteNext={canAdd ? onFillWasteNext : undefined}
+                    onRevokeWasteNext={onRevokeWasteNext}
                     occupiedMap={liveOccupiedMap}
                     shifts={calShifts}
                     keepStartVisible={false}

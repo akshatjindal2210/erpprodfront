@@ -146,6 +146,9 @@ export default function MachineMasterPage() {
     ), { width: "100px", align: "center", copyValue: (row) => formatDuration(row.setup_time) }],
     ["Make", "make", (v) => <span className="text-[10px] text-slate-500 uppercase">{v || "—"}</span>, { width: "110px" }],
     ["Model", "model", (v) => <span className="text-[10px] text-slate-500 uppercase">{v || "—"}</span>, { width: "110px" }],
+    ["Industry 4.0", "industry_4_0", (v) => (
+      <span className="text-[10px] text-slate-600">{v && String(v).trim() ? String(v) : "—"}</span>
+    ), { width: "140px" }],
     ["Status", "approved", (v) => (
       <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
         {v ? "● AUTHORIZED" : "○ PENDING"}

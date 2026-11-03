@@ -36,6 +36,7 @@ const INITIAL_FORM = {
   make: "",
   model: "",
   remark: "",
+  industry_4_0: "",
   approved: false,
 };
 
@@ -150,6 +151,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             make: row.make || "",
             model: row.model || "",
             remark: row.remark || "",
+            industry_4_0: row.industry_4_0 || "",
             approved: isApprove ? (row.approved ?? false) : false,
           });
           setExistingAttachments(Array.isArray(row.attachments) ? row.attachments : []);
@@ -165,6 +167,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             make: editData.make || "",
             model: editData.model || "",
             remark: editData.remark || "",
+            industry_4_0: editData.industry_4_0 || "",
             approved: isApprove ? (editData.approved ?? false) : false,
           });
           setExistingAttachments(Array.isArray(editData.attachments) ? editData.attachments : []);
@@ -181,6 +184,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
           make: editData.make || "",
           model: editData.model || "",
           remark: editData.remark || "",
+          industry_4_0: editData.industry_4_0 || "",
         });
         setExistingAttachments([]);
       } else {
@@ -245,6 +249,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
       if (form.make) fd.append("make", form.make);
       if (form.model) fd.append("model", form.model);
       if (form.remark) fd.append("remark", form.remark);
+      fd.append("industry_4_0", String(form.industry_4_0 || "").trim());
       fd.append("approved", String(!!finalApproved));
       if (removeAttachmentIds.length) {
         fd.append("remove_attachment_ids", JSON.stringify(removeAttachmentIds));
@@ -498,6 +503,18 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
               }}
             />
           </label>
+        </div>
+
+        <div className="space-y-1">
+          <FormLabel>Industry 4.0</FormLabel>
+          <input
+            type="text"
+            value={form.industry_4_0}
+            onChange={(e) => handleChange("industry_4_0", e.target.value)}
+            placeholder="one, two"
+            className={`${OK_INPUT} ${FIELD_INPUT_CLASS}`}
+          />
+          <p className="text-[9px] text-slate-400">Multiple names — comma separated</p>
         </div>
 
         <div className="h-px bg-slate-100" />

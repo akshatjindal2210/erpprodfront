@@ -7,8 +7,23 @@ import { machineMasterService } from "@/apps/engineering/lib/services/machineMas
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { SHIFT_HOURS, isValidShift } from "@/apps/production/modules/jc/jobCard.config";
+import { formatDocDate } from "@/platform/utils/core/utilHelper";
 
 export const UNASSIGNED = "unassigned";
+
+/** active_days Mon=1…Sun=7 — empty = all days. */
+export function isShiftActiveOnDate(shift, ymd) {
+  const days = shift?.active_days;
+  if (!Array.isArray(days) || !days.length) return true;
+  const d = new Date(`${String(ymd || "").slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return true;
+  const js = d.getDay();
+  return days.map(Number).includes(js === 0 ? 7 : js);
+}
+
+export function shiftsForDate(shifts, ymd) {
+  return (Array.isArray(shifts) ? shifts : []).filter((s) => isShiftActiveOnDate(s, ymd));
+}
 /** Board / Calendar permission module (not Maintain Job Card). */
 export const PLANNING_MODULE = "production_planning";
 export { SHIFT_HOURS, isValidShift };
@@ -234,25 +249,50 @@ export function machineBusyStatus(machineId, cards) {
 
 /**
  * Board column order:
- * - Running always top
- * - Complete always last
- * - Hold / Pending / Planning share the queue — drag `position` first, then plan_start ASC
- *   (earliest schedule = top after cascade, so Pending dragged to top stays on reload).
+ * - Running top · Complete last
+ * - Same status → JC no ASC (true FIFO: 14246 before 14247)
+ * - Then jobcarddt · mp_start
  */
 const BOARD_STATUS_RANK = { Running: 0, Hold: 2, Pending: 2, Planning: 2, Complete: 9 };
+
+function jcNoSortKey(no) {
+  const s = String(no || "").trim();
+  const m = s.match(/(\d+)/);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+/** Tie-break: earlier JC no, then jobcarddt. */
+function cmpJcNo(a, b) {
+  const na = jcNoSortKey(a.job_card_no);
+  const nb = jcNoSortKey(b.job_card_no);
+  if (na !== nb) return na - nb;
+  const ja = String(a.jobcarddt || "").slice(0, 10);
+  const jb = String(b.jobcarddt || "").slice(0, 10);
+  if (ja && jb && ja !== jb) return ja.localeCompare(jb);
+  if (ja && !jb) return -1;
+  if (!ja && jb) return 1;
+  return String(a.job_card_no || "").localeCompare(String(b.job_card_no || ""));
+}
+
+/** Same-machine queue = mp_start (PL.DT) ASC, then shift, then JC no. */
+function cmpJcFifo(a, b) {
+  const da = String(a.date || "").slice(0, 10);
+  const db = String(b.date || "").slice(0, 10);
+  if (da && db && da !== db) return da.localeCompare(db);
+  if (da && !db) return -1;
+  if (!da && db) return 1;
+  const sa = Number(a.shift) || 1;
+  const sb = Number(b.shift) || 1;
+  if (sa !== sb) return sa - sb;
+  return cmpJcNo(a, b);
+}
 
 export function sortBoardColumn(cards = []) {
   return [...cards].sort((a, b) => {
     const ra = BOARD_STATUS_RANK[a.status] ?? 5;
     const rb = BOARD_STATUS_RANK[b.status] ?? 5;
     if (ra !== rb) return ra - rb;
-    const pa = Number(a.position);
-    const pb = Number(b.position);
-    if (Number.isFinite(pa) && Number.isFinite(pb) && pa !== pb) return pa - pb;
-    const da = String(a.date || "").slice(0, 10);
-    const db = String(b.date || "").slice(0, 10);
-    if (da !== db) return da.localeCompare(db);
-    return String(a.job_card_no || "").localeCompare(String(b.job_card_no || ""));
+    return cmpJcFifo(a, b);
   });
 }
 
@@ -267,13 +307,132 @@ export function columnQueue(cards = [], machineId) {
   );
 }
 
-/** Est. hours a JC still needs on the calendar (setup+run, else est_shifts × SHIFT_HOURS). */
+/**
+ * Calendar manpower FIFO — same JC order as board (NOT Running-first, NOT drag position).
+ * 14246 fills every shift first; only then 14247. Delete Mon → Tue still starts with 14246.
+ */
+export function sortPlanFifo(cards = []) {
+  return [...cards].sort((a, b) => {
+    const aDone = String(a.status || "").toLowerCase() === "complete" ? 1 : 0;
+    const bDone = String(b.status || "").toLowerCase() === "complete" ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    return cmpJcFifo(a, b);
+  });
+}
+
+/** Machine queue for calendar manpower attribution (plan order). */
+export function planFifoQueue(cards = [], machineId) {
+  const key = machineId == null || machineId === "" || machineId === UNASSIGNED ? UNASSIGNED : String(machineId);
+  return sortPlanFifo(
+    cards.filter((c) => {
+      const id = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
+      return id === key;
+    })
+  );
+}
+
+/** Est. hours for FIFO (same total as Maintain JC / plan API). */
 export function jcNeedHours(card) {
   const setup = Math.max(0, Number(card?.est_setup_seconds) || 0);
   const run = Math.max(0, Number(card?.est_run_seconds) || 0);
-  if (setup + run > 0) return (setup + run) / 3600;
+  if (setup + run > 0) return Math.round(((setup + run) / 3600) * 100) / 100;
+  const hours = Number(card?.est_hours);
+  if (hours > 0) return hours;
   const sh = Math.max(0, Math.floor(Number(card?.est_shifts) || 0));
-  return sh * SHIFT_HOURS;
+  return sh > 0 ? sh * SHIFT_HOURS : 0;
+}
+
+/** Hours still to plan after production entries (logged_hours from API). */
+export function jcRemainHours(card) {
+  const need = jcNeedHours(card);
+  const logged = Math.max(0, Number(card?.logged_hours) || 0);
+  return Math.max(0, Math.round((need - logged) * 100) / 100);
+}
+
+/** Earliest manpower plan date per JC from FIFO-attributed occupancy. */
+export function manpowerPlanDateByJc(occupiedMap) {
+  const map = new Map();
+  if (!occupiedMap?.forEach) return map;
+  occupiedMap.forEach((v, key) => {
+    const d = String(key).split(":")[1] || "";
+    if (!d) return;
+    const segs = Array.isArray(v?.segments) && v.segments.length ? v.segments : v ? [v] : [];
+    for (const seg of segs) {
+      const jc = String(seg?.pjobcardno || "").trim();
+      if (!jc) continue;
+      const cur = map.get(jc);
+      if (!cur || d < cur) map.set(jc, d);
+    }
+  });
+  return map;
+}
+
+/** Manpower segment hours counted toward FIFO (partial last slot). */
+export function segFifoHours(seg, shiftFullHrs = SHIFT_HOURS) {
+  const f = Number(seg?.fifoHours);
+  if (f > 0) return f;
+  const h = Number(seg?.hours);
+  return h > 0 ? h : Number(shiftFullHrs) > 0 ? Number(shiftFullHrs) : SHIFT_HOURS;
+}
+
+/**
+ * Hours booked on one machine cell.
+ * Several operators on the same shift (no stored hours) = ONE shift — not N×.
+ * After FIFO, segs carry explicit slice hours and we sum those.
+ */
+export function cellBookedHours(segs, shiftFullHrs = SHIFT_HOURS) {
+  const list = Array.isArray(segs) ? segs.filter(Boolean) : segs ? [segs] : [];
+  if (!list.length) return 0;
+  const full = Number(shiftFullHrs) > 0 ? Number(shiftFullHrs) : SHIFT_HOURS;
+  let sum = 0;
+  let any = false;
+  for (const s of list) {
+    const h = Number(s?.hours);
+    if (h > 0) {
+      any = true;
+      sum += h;
+    }
+  }
+  if (any) return Math.round(sum * 100) / 100;
+  return full;
+}
+
+/** Merge operators on a cell into one seg used as FIFO capacity unit. */
+function mergeCellOperators(segs = []) {
+  const list = Array.isArray(segs) ? segs.filter(Boolean) : [];
+  if (!list.length) return null;
+  const codes = [];
+  const names = [];
+  const seen = new Set();
+  for (const s of list) {
+    const cs = String(s.emp_code || "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const ns = String(s.emp_name || "")
+      .split(",")
+      .map((x) => x.trim());
+    if (cs.length) {
+      cs.forEach((code, i) => {
+        if (seen.has(code)) return;
+        seen.add(code);
+        codes.push(code);
+        names.push(ns[i] || ns[0] || code);
+      });
+    } else {
+      ns.forEach((name) => {
+        if (!name || seen.has(name)) return;
+        seen.add(name);
+        codes.push("");
+        names.push(name);
+      });
+    }
+  }
+  return {
+    ...list[0],
+    emp_code: codes.filter(Boolean).join(",") || String(list[0].emp_code || ""),
+    emp_name: names.filter(Boolean).join(", ") || String(list[0].emp_name || ""),
+  };
 }
 
 /** Shifts + hours — backend API first; fallback for old/partial rows. */
@@ -291,10 +450,14 @@ export function resolveCardShiftStats(card, hoursPerShift = SHIFT_HOURS) {
 
 /**
  * Manpower rows have no JC — attach live board FIFO JC by consuming hours
- * chronologically per machine (first column JC, then next when need is filled).
+ * chronologically per machine.
+ * One JC per cell by default; leftover hours stay waste.
+ * Next JC on the same cell only when opts.allowNextKeys has `${mac}:${date}:${shift}`
+ * (user clicked waste +). Orphans (queue empty) stay untagged.
  */
-export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = []) {
+export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [], opts = {}) {
   if (!occupiedMap?.size) return occupiedMap || new Map();
+  const allowNextKeys = opts.allowNextKeys instanceof Set ? opts.allowNextKeys : null;
   const shiftHrsOf = (n) => {
     const s = (shiftList || []).find((x) => Number(x.id) === Number(n));
     return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
@@ -305,7 +468,7 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
     out.set(key, {
       ...v,
       pjobcardno: "",
-      segments: segs.map((s) => ({ ...s, pjobcardno: "" })),
+      segments: segs.map((s) => ({ ...s, pjobcardno: "", fifoHours: null })),
     });
   });
 
@@ -316,35 +479,28 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
   });
 
   for (const mac of macs) {
-    const slots = [];
+    const cells = [];
     out.forEach((v, key) => {
       if (!String(key).startsWith(`${mac}:`)) return;
       const parts = String(key).split(":");
       const date = parts[1];
       const shift = Number(parts[2]);
       const full = shiftHrsOf(shift);
-      (v.segments || []).forEach((seg) => {
-        const hrs = Number(seg.hours) > 0 ? Number(seg.hours) : full;
-        slots.push({ seg, date, shift, hrs, parent: v });
-      });
+      const segs = v.segments || [];
+      const hrs = cellBookedHours(segs, full);
+      cells.push({ date, shift, hrs, parent: v, segs, full });
     });
-    slots.sort(
-      (a, b) =>
-        String(a.date).localeCompare(String(b.date)) ||
-        a.shift - b.shift ||
-        (Number(a.seg.id) || 0) - (Number(b.seg.id) || 0)
-    );
+    cells.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
 
-    const queue = columnQueue(cards, mac);
+    /** Plan order — first JC then next (ignore Running pin). */
+    const queue = planFifoQueue(cards, mac);
     let qi = 0;
     let remain = 0;
     const arm = () => {
       while (qi < queue.length) {
         const c = queue[qi];
         const done = String(c?.status || "").toLowerCase() === "complete";
-        const needH = jcNeedHours(c);
-        const needS = Math.max(0, Math.floor(Number(c?.est_shifts) || 0));
-        const need = needH > 0 ? needH : needS > 0 ? needS * SHIFT_HOURS : 0;
+        const need = jcRemainHours(c);
         if (done || !(need > 0)) {
           qi += 1;
           continue;
@@ -355,23 +511,318 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
     };
     arm();
 
-    for (const slot of slots) {
+    for (const cell of cells) {
+      /**
+       * Explicit slice hours (after prior FIFO / legacy) → keep per-seg.
+       * Else multiple operators share ONE shift capacity so next JC can fill leftover (no fake waste).
+       */
+      const hasExplicit = cell.segs.some((s) => Number(s?.hours) > 0);
+      const slices = hasExplicit
+        ? cell.segs
+            .map((seg) => {
+              const h = Number(seg.hours) > 0 ? Number(seg.hours) : 0;
+              return { seg, left: Math.round(h * 100) / 100 };
+            })
+            .filter((x) => x.left > 0.05)
+        : [{ seg: mergeCellOperators(cell.segs) || cell.segs[0], left: cell.full }];
+      const outSegs = [];
+      let firstJc = "";
+      let cellLeft = cell.hrs;
+
+      while (cellLeft > 0.05) {
+        while (qi < queue.length && !(remain > 0.05)) {
+          qi += 1;
+          arm();
+        }
+        const card = queue[qi] || null;
+        if (!card || !(remain > 0.05)) break;
+
+        let needAssign = Math.round(Math.min(cellLeft, remain) * 100) / 100;
+        if (!(needAssign > 0.05)) break;
+        const jc = String(card.job_card_no || "").trim();
+        /**
+         * One JC per shift cell only — leftover stays waste.
+         * Second JC only after user clicks waste (+) → allowNextKeys.
+         */
+        const cellKey = `${mac}:${cell.date}:${cell.shift}`;
+        if (firstJc && jc !== firstJc && !allowNextKeys?.has(cellKey)) break;
+        if (!firstJc) firstJc = jc;
+
+        for (const sl of slices) {
+          if (!(needAssign > 0.05) || !(sl.left > 0.05)) continue;
+          const use = Math.round(Math.min(sl.left, needAssign) * 100) / 100;
+          if (!(use > 0.05)) continue;
+          outSegs.push({
+            ...sl.seg,
+            pjobcardno: jc,
+            fifoHours: use,
+            /** Slice hours so calendar usedHrs doesn’t double-count. */
+            hours: use,
+          });
+          sl.left = Math.max(0, Math.round((sl.left - use) * 100) / 100);
+          needAssign = Math.max(0, Math.round((needAssign - use) * 100) / 100);
+          cellLeft = Math.max(0, Math.round((cellLeft - use) * 100) / 100);
+          remain = Math.max(0, Math.round((remain - use) * 100) / 100);
+        }
+      }
+
+      /** Untagged leftover (no JC left) — keep as waste slice for prune/display. */
+      for (const sl of slices) {
+        if (!(sl.left > 0.05)) continue;
+        outSegs.push({
+          ...sl.seg,
+          pjobcardno: "",
+          fifoHours: null,
+          hours: sl.left,
+        });
+      }
+
+      cell.parent.segments = outSegs.length ? outSegs : cell.segs;
+      cell.parent.pjobcardno = firstJc;
+      cell.segs = cell.parent.segments;
+    }
+  }
+  return out;
+}
+
+function occSegsFifo(occ) {
+  if (!occ) return [];
+  if (Array.isArray(occ.segments) && occ.segments.length) return occ.segments;
+  return [occ];
+}
+
+/** Hours already booked for jc on one date+shift cell. */
+export function cellBookedForJc(occupiedMap, machineKey, shiftList, date, shift, jcNo) {
+  if (!jcNo || !date || !Number.isFinite(Number(shift))) return 0;
+  const occ = occupiedMap?.get?.(`${machineKey}:${String(date).slice(0, 10)}:${Number(shift)}`);
+  if (!occ) return 0;
+  const full = (() => {
+    const s = (shiftList || []).find((x) => Number(x.id) === Number(shift));
+    return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
+  })();
+  let h = 0;
+  for (const seg of occSegsFifo(occ)) {
+    if (String(seg?.pjobcardno || "") !== String(jcNo)) continue;
+    h += segFifoHours(seg, full);
+  }
+  return Math.round(h * 100) / 100;
+}
+
+/**
+ * JC to plan when adding on a slot (empty or OPEN leftover):
+ * continue previous calendar JC if it still needs hours beyond what is
+ * already on THIS cell; else next board FIFO JC.
+ * Example: cell has JC-14238 @ 1.7h completing its need → OPEN click → 14240.
+ */
+export function jcForAddAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift) {
+  const queue = planFifoQueue(cards, machineKey);
+  const td = String(toDateKey(targetDate) || targetDate || "").slice(0, 10);
+  const ts = Number(targetShift);
+  /** Still needs hours to ADD on open (excludes hours already on this cell). */
+  const open = (c) => {
+    if (!c || String(c.status || "").toLowerCase() === "complete") return false;
+    const need = jcRemainHours(c);
+    if (!(need > 0)) return false;
+    const before = remainNeedHours(c, occupiedMap, machineKey, shiftList, td, ts);
+    const onCell = cellBookedForJc(occupiedMap, machineKey, shiftList, td, ts, c.job_card_no);
+    return Math.max(0, before - onCell) > 0.05;
+  };
+  const slot = fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift);
+  if (slot.card && open(slot.card)) return slot.card;
+
+  const prevJcNo = previousOccupiedJcNo(
+    occupiedMap,
+    machineKey,
+    shiftList,
+    dateKeys,
+    targetDate,
+    targetShift
+  );
+  if (prevJcNo) {
+    const prevIdx = queue.findIndex((c) => String(c.job_card_no) === String(prevJcNo));
+    const prevCard = prevIdx >= 0 ? queue[prevIdx] : null;
+    if (prevCard && open(prevCard)) return prevCard;
+    for (let i = Math.max(0, prevIdx + 1); i < queue.length; i += 1) {
+      if (open(queue[i])) return queue[i];
+    }
+  }
+  return queue.find((c) => open(c)) || null;
+}
+
+/** Remain hours still to add for jc at slot (after counting this cell’s existing booking). */
+export function addRemainAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift, jcNo) {
+  if (!jcNo) return 0;
+  const td = String(toDateKey(targetDate) || targetDate || "").slice(0, 10);
+  const ts = Number(targetShift);
+  const card = (cards || []).find((c) => String(c.job_card_no) === String(jcNo));
+  if (!card) return 0;
+  const before = remainNeedHours(card, occupiedMap, machineKey, shiftList, td, ts);
+  const onCell = cellBookedForJc(occupiedMap, machineKey, shiftList, td, ts, jcNo);
+  return Math.max(0, Math.round((before - onCell) * 100) / 100);
+}
+
+/** Remaining JC need; if beforeDate/beforeShift set, only count manpower before that cell. */
+function remainNeedHours(card, occupiedMap, machineKey, shiftList, beforeDate = null, beforeShift = null) {
+  const need = jcRemainHours(card);
+  if (!(need > 0) || !occupiedMap?.forEach) return need;
+  const jc = String(card?.job_card_no || "");
+  const prefix = `${machineKey}:`;
+  const bd = beforeDate != null ? String(beforeDate).slice(0, 10) : null;
+  const bs = beforeShift != null && Number.isFinite(Number(beforeShift)) ? Number(beforeShift) : null;
+  let h = 0;
+  occupiedMap.forEach((v, key) => {
+    if (!String(key).startsWith(prefix)) return;
+    const parts = String(key).split(":");
+    const d = parts[1];
+    const sh = Number(parts[2]);
+    if (bd != null && bs != null) {
+      if (String(d).localeCompare(bd) > 0) return;
+      if (d === bd && sh >= bs) return;
+    }
+    const full = (() => {
+      const s = (shiftList || []).find((x) => Number(x.id) === Number(sh));
+      return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
+    })();
+    for (const seg of occSegsFifo(v)) {
+      if (String(seg?.pjobcardno || "") !== jc) continue;
+      h += segFifoHours(seg, full);
+    }
+  });
+  return Math.max(0, Math.round((need - h) * 100) / 100);
+}
+
+function previousOccupiedJcNo(occupiedMap, machineKey, shiftList, dateKeys, targetDate, targetShift) {
+  const td = String(targetDate || "").slice(0, 10);
+  const ts = Number(targetShift);
+  const prefix = `${machineKey}:`;
+  /** Prefer full occupied timeline (not just visible week) so mid-gap add sees prior JC. */
+  const cells = [];
+  if (occupiedMap?.forEach) {
+    occupiedMap.forEach((v, key) => {
+      if (!String(key).startsWith(prefix)) return;
+      const parts = String(key).split(":");
+      const date = parts[1];
+      const shift = Number(parts[2]);
+      if (!date || !Number.isFinite(shift)) return;
+      cells.push({ date, shift, occ: v });
+    });
+  }
+  if (!cells.length && Array.isArray(dateKeys)) {
+    for (const date of dateKeys) {
+      for (const sh of shiftsForDate(shiftList, date)) {
+        cells.push({ date, shift: Number(sh.id), occ: occupiedMap?.get?.(`${machineKey}:${date}:${Number(sh.id)}`) });
+      }
+    }
+  }
+  cells.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
+  let last = "";
+  for (const cell of cells) {
+    if (cell.date === td && cell.shift === ts) return last;
+    if (String(cell.date).localeCompare(td) > 0) return last;
+    if (cell.date === td && cell.shift > ts) return last;
+    const segs = occSegsFifo(cell.occ);
+    for (let i = segs.length - 1; i >= 0; i -= 1) {
+      const jc = String(segs[i]?.pjobcardno || "").trim();
+      if (jc) {
+        last = jc;
+        break;
+      }
+    }
+  }
+  return last;
+}
+
+/** Which JC belongs on this date/shift (calendar walk — same rules as attributeFifoJcToOccupied). */
+export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift) {
+  const queue = planFifoQueue(cards, machineKey);
+  const shiftHrsOf = (n) => {
+    const s = (shiftList || []).find((x) => Number(x.id) === Number(n));
+    return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
+  };
+  const td = String(toDateKey(targetDate) || targetDate || "").slice(0, 10);
+  const ts = Number(targetShift);
+  if (!td || !Number.isFinite(ts)) return { card: queue[0] || null, gapBefore: false, remain: 0 };
+
+  let qi = 0;
+  let remain = 0;
+  const arm = () => {
+    while (qi < queue.length) {
+      const c = queue[qi];
+      const done = String(c?.status || "").toLowerCase() === "complete";
+      const need = jcRemainHours(c);
+      if (done || !(need > 0)) {
+        qi += 1;
+        continue;
+      }
+      remain = need;
+      break;
+    }
+  };
+  arm();
+
+  /** Consume only manpower cells BEFORE target (later days never reduce remain here). */
+  const prefix = `${machineKey}:`;
+  const before = [];
+  if (occupiedMap?.forEach) {
+    occupiedMap.forEach((v, key) => {
+      if (!String(key).startsWith(prefix)) return;
+      const parts = String(key).split(":");
+      const date = String(parts[1] || "").slice(0, 10);
+      const shift = Number(parts[2]);
+      if (!date || !Number.isFinite(shift)) return;
+      if (date === td && shift === ts) return;
+      if (date.localeCompare(td) > 0) return;
+      if (date === td && shift > ts) return;
+      before.push({ date, shift, occ: v });
+    });
+  }
+  before.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
+
+  let gapBefore = false;
+  /** Gaps in dateKeys between last before-cell and target (optional UX flag). */
+  if (Array.isArray(dateKeys) && dateKeys.length) {
+    for (const date of dateKeys) {
+      const dayShifts = shiftsForDate(shiftList, date);
+      for (const sh of dayShifts) {
+        const shift = Number(sh.id);
+        if (date === td && shift === ts) break;
+        if (String(date).localeCompare(td) > 0) break;
+        if (date === td && shift >= ts) break;
+        const has = before.some((c) => c.date === date && c.shift === shift);
+        if (!has && remain > 0.05) gapBefore = true;
+      }
+    }
+  }
+
+  for (const cell of before) {
+    const segs = occSegsFifo(cell.occ);
+    if (!segs.length) continue;
+    const full = shiftHrsOf(cell.shift);
+    /** Only JC-tagged hours — waste must not burn the next JC’s remain. */
+    let openHrs = 0;
+    for (const seg of segs) {
+      if (!String(seg?.pjobcardno || "").trim()) continue;
+      openHrs += segFifoHours(seg, full);
+    }
+    openHrs = Math.round(openHrs * 100) / 100;
+    while (openHrs > 0.05) {
       while (qi < queue.length && !(remain > 0.05)) {
         qi += 1;
         arm();
       }
-      const card = queue[qi] || null;
-      if (!card || !(remain > 0.05)) {
-        slot.seg.pjobcardno = "";
-        continue;
-      }
-      const jc = String(card.job_card_no || "").trim();
-      slot.seg.pjobcardno = jc;
-      if (!slot.parent.pjobcardno) slot.parent.pjobcardno = jc;
-      remain = Math.max(0, Math.round((remain - slot.hrs) * 100) / 100);
+      if (!(queue[qi] && remain > 0.05)) break;
+      const take = Math.min(openHrs, remain);
+      remain = Math.max(0, Math.round((remain - take) * 100) / 100);
+      openHrs = Math.max(0, Math.round((openHrs - take) * 100) / 100);
     }
   }
-  return out;
+
+  while (qi < queue.length && !(remain > 0.05)) {
+    qi += 1;
+    arm();
+  }
+  const card = queue[qi] && remain > 0.05 ? queue[qi] : null;
+  return { card, gapBefore, remain };
 }
 
 /** First shift slot after a job that used `shiftCount` shifts from (startDate, startShift). */
@@ -409,17 +860,21 @@ function estimateEndDate(startDate, startShift, shiftCount, shiftsPerDay = 1) {
 }
 
 /**
- * FIFO board rules (per machine column):
- * - At most one Running
- * - Hold → Start always allowed when nothing Running (resume)
- * - Pending/Planning → Start only if every card above is Complete (FIFO)
- * - Hold only while Running
- * - Complete while Running or Hold
+ * Board actions (per machine column) — first row only:
+ * - Start / Hold / Complete only on the top card (drag bottom → top, then act)
+ * - At most one Running · Pending = later stage locked
  */
 export function canFifoAction(card, columnCards, key) {
   if (!card || card.status === "Complete") return false;
-  const ordered = sortBoardColumn(columnCards || []);
+  const ordered = sortBoardColumn(columnCards || []).filter((c) => c.status !== "Complete");
+  const top = ordered[0];
+  const isTop = top && String(top.id) === String(card.id);
   const running = ordered.find((c) => c.status === "Running");
+
+  if (key === "extend") return card.status !== "Complete";
+
+  // Only the first row (top of queue) can Start / Hold / Complete.
+  if (!isTop) return false;
 
   if (key === "hold") return card.status === "Running";
   if (key === "complete") return card.status === "Running" || card.status === "Hold";
@@ -427,17 +882,31 @@ export function canFifoAction(card, columnCards, key) {
   if (key === "start") {
     if (card.status === "Running") return false;
     if (running) return false;
-    // Resume: Hold can Start whenever the machine is free
-    if (card.status === "Hold") return true;
-    // New start: only after all cards above are Complete
-    for (const c of ordered) {
-      if (String(c.id) === String(card.id)) return true;
-      if (c.status === "Complete") continue;
-      return false; // Hold / Pending / Planning still above — FIFO
-    }
-    return false;
+    if (card.status === "Pending") return false;
+    return card.status === "Planning" || card.status === "Hold";
   }
   return false;
+}
+
+/** Shifts currently covered (base est_shifts + extra from mp_end). */
+export function effectivePlanShiftCount(card, shiftsPerDay = 1) {
+  const base = Math.max(1, Math.floor(Number(card?.est_shifts) || 1));
+  const stored = card?.estimate_date ? String(card.estimate_date).slice(0, 10) : null;
+  if (!stored || !card?.date) return base;
+  for (let n = base; n <= base + 120; n++) {
+    const end = estimateEndDate(card.date, card.shift, n, shiftsPerDay);
+    if (end && end >= stored) return n;
+  }
+  return base;
+}
+
+/** +1 production shift on mp_end (prod_plan). */
+export async function extendPlanLineByShift(card, shiftsPerDay = 1) {
+  const n = effectivePlanShiftCount(card, shiftsPerDay) + 1;
+  const mp_end = estimateEndDate(card.date, card.shift, n, shiftsPerDay);
+  if (!mp_end) throw new Error("Cannot extend schedule.");
+  await updatePlanLineSchedule(card, card.date, mp_end);
+  return mp_end;
 }
 
 export function columnHasRunning(columnCards = []) {
@@ -587,7 +1056,7 @@ export async function fetchBoard() {
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(c);
   }
-  /** Position from FIFO board order (status + plan_start ASC) — not API DESC dump. */
+  /** Position from FIFO board order (status + jobcarddt ASC) — not API DESC dump. */
   const positioned = [];
   for (const list of grouped.values()) {
     sortBoardColumn(list.map((c) => ({ ...c, position: Number.NaN }))).forEach((c, i) => {
@@ -630,7 +1099,7 @@ export async function fetchCalendar() {
   return { cards, machines };
 }
 
-/** Start / Hold / Complete → prod_plan.status (+ actual_start / actual_end on backend). */
+/** Start / Hold / Complete → prod_plan.status (+ act_start / act_end on backend). */
 export async function updatePlanLineStatus(cardOrId, status) {
   const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
   const st = String(status || "").toLowerCase();
@@ -639,13 +1108,13 @@ export async function updatePlanLineStatus(cardOrId, status) {
   await planService.update(docno, { status: st });
 }
 
-/** Calendar / reorder → prod_plan.plan_start (and plan_end when provided). */
+/** Calendar / reorder → prod_plan.mp_start (and mp_end when provided). */
 export async function updatePlanLineSchedule(cardOrId, dateKey, planEnd = undefined) {
   const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
   const day = toDateKey(dateKey);
   if (!docno || !day) throw new Error("Invalid schedule.");
-  const body = { plan_start: day };
-  if (planEnd != null) body.plan_end = toDateKey(planEnd) || planEnd;
+  const body = { mp_start: day };
+  if (planEnd != null) body.mp_end = toDateKey(planEnd) || planEnd;
   await planService.update(docno, body);
 }
 
@@ -655,4 +1124,111 @@ export async function updatePlanLineMachine(cardOrId, toMachineId) {
   if (!docno) throw new Error("Invalid plan line.");
   const maccode = toMachineId == null || toMachineId === UNASSIGNED ? null : Number(toMachineId);
   await planService.update(docno, { maccode });
+}
+
+/** Manpower plan delete confirm — slot line (machine · date · shift), not JC. */
+export function shiftBookingDeleteLabel({ machineLabel, date, shiftCode, shift }) {
+  const d = formatDocDate(date) || String(date || "").slice(0, 10);
+  const sc = String(shiftCode || (shift != null ? shift : "") || "Shift").trim();
+  const mac = String(machineLabel || "Machine").trim();
+  return `${mac} · ${d} · ${sc}`;
+}
+
+/** Props spread onto shared DeleteModal (calendar × / drawer — clear manpower plan). */
+export const SHIFT_BOOKING_DELETE = {
+  entityLabel: "shift manpower",
+  nameKey: "name",
+  warningMessage:
+    "Only this machine · date · shift is cleared. Job cards stay on the board. Other days keep their manpower; calendar FIFO will refill from remaining slots.",
+};
+
+/**
+ * Always clear the whole cell (all operators on that machine/date/shift).
+ * Per-row id delete left half-operators and made 2 JCs look “broken”.
+ */
+export async function deletePlanShiftCell({ maccode, date, shift, skipRepack = false }) {
+  const res = await planService.deleteShiftOp({
+    maccode,
+    date,
+    shift: Number(shift) || 1,
+    skip_repack: Boolean(skipRepack),
+  });
+  if (res?.success === false) throw new Error(res?.message || "Remove failed");
+  return res;
+}
+
+/**
+ * After booking an earlier empty slot, FIFO pulls the next JC forward.
+ * Later cells with manpower but no JC left (need already met, no next JC)
+ * are removed so the old slot clears.
+ */
+export async function pruneOrphanManpowerAfterEarlierAdd({
+  maccode,
+  machineKey,
+  cards = [],
+  shiftList = [],
+  occupiedMap,
+  takes = [],
+  emp_code = "",
+  emp_name = "",
+}) {
+  if (!maccode || !machineKey || !takes.length || !occupiedMap) return 0;
+  const mac = String(machineKey);
+  const next = new Map();
+  occupiedMap.forEach((v, key) => {
+    const segs = Array.isArray(v?.segments) && v.segments.length ? v.segments : [v];
+    next.set(key, {
+      ...v,
+      segments: segs.map((s) => ({ ...s })),
+    });
+  });
+  for (const t of takes) {
+    const date = String(t.date || "").slice(0, 10);
+    const shift = Number(t.shift);
+    if (!date || !Number.isFinite(shift)) continue;
+    const key = `${mac}:${date}:${shift}`;
+    const seg = {
+      pjobcardno: "",
+      emp_code,
+      emp_name,
+      hours: Number(t.hours_used) > 0 ? Number(t.hours_used) : null,
+      id: null,
+    };
+    const cur = next.get(key);
+    if (cur?.segments) cur.segments.push(seg);
+    else next.set(key, { pjobcardno: "", emp_code, emp_name, hours: seg.hours, segments: [seg] });
+  }
+
+  const attributed = attributeFifoJcToOccupied(next, cards, shiftList);
+  const earliest = [...takes].sort(
+    (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
+  )[0];
+  const ad = String(earliest.date || "").slice(0, 10);
+  const as = Number(earliest.shift);
+  const savedKeys = new Set(takes.map((t) => `${mac}:${String(t.date).slice(0, 10)}:${Number(t.shift)}`));
+
+  let removed = 0;
+  const keys = [...attributed.keys()].filter((k) => String(k).startsWith(`${mac}:`));
+  keys.sort((a, b) => {
+    const pa = String(a).split(":");
+    const pb = String(b).split(":");
+    return String(pa[1]).localeCompare(String(pb[1])) || Number(pa[2]) - Number(pb[2]);
+  });
+
+  for (const key of keys) {
+    if (savedKeys.has(key)) continue;
+    const parts = String(key).split(":");
+    const d = parts[1];
+    const s = Number(parts[2]);
+    if (!(d > ad || (d === ad && s > as))) continue;
+    const occ = attributed.get(key);
+    const segs = Array.isArray(occ?.segments) && occ.segments.length ? occ.segments : occ ? [occ] : [];
+    if (!segs.length) continue;
+    const hasJc = segs.some((seg) => String(seg?.pjobcardno || "").trim());
+    if (hasJc) continue;
+    /** Orphan cleanup only — clear whole cell, do not slide others up. */
+    await deletePlanShiftCell({ maccode, date: d, shift: s, skipRepack: true });
+    removed += 1;
+  }
+  return removed;
 }
