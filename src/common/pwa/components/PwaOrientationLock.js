@@ -2,23 +2,13 @@
 
 import { useEffect } from "react";
 
+/** Portrait lock only in installed PWA; desktop/unsupported APIs stay silent. */
 export default function PwaOrientationLock() {
   useEffect(() => {
-    const lockOrientation = async () => {
-      try {
-        if (
-          window.matchMedia("(display-mode: standalone)").matches &&
-          screen.orientation?.lock
-        ) {
-          await screen.orientation.lock("portrait");
-          console.log("Orientation locked");
-        }
-      } catch (err) {
-        console.warn("Orientation lock failed:", err);
-      }
-    };
+    if (!window.matchMedia("(display-mode: standalone)").matches) return;
+    if (typeof screen?.orientation?.lock !== "function") return;
 
-    lockOrientation();
+    screen.orientation.lock("portrait").catch(() => {});
   }, []);
 
   return null;

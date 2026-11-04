@@ -31,7 +31,7 @@ import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
-import { selectUser } from "@/platform/store/slices/authSlice";
+import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
 import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, TOOLING_BADGE, jobCardPlanToolingKey } from "@/apps/production/modules/shortage/primeItem";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
@@ -42,6 +42,8 @@ import JobCardActivityDrawer from "@/apps/production/modules/jc/JobCardActivityD
 import { JOB_CARD_DRAWER_MAX_WIDTH, JOB_CARD_PLAN_RM_EMPTY_EDIT, JOB_CARD_PLAN_RM_EMPTY_VIEW, JOB_CARD_PLAN_TH, JOB_CARD_PLAN_TD, jobCardPlanColgroupWidths, jobCardPlanTableMinWidthClass } from "@/apps/production/modules/jc/jobCardUi.config";
 import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS, PROCESS_STATUS_BADGE, ProcessStatusChips, machineStatusRows, parseProcessPlan } from "@/apps/production/lib/constants/processStatus";
 import { fetchMaintainJobcardToolingRequired, toolingBlocksMaintainJobCardSave } from "@/apps/production/lib/helpers/maintainJobCardToolingConfig";
+import { issueRmSelectionMode } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
+import { buildRmOptions, fetchRmWireOptions, getRmWireById, getSuperAdminRowRmColor, rmListHasKey, rmOptionKey } from "@/apps/rmstore/lib/utils/issueRmWireSelect";
 /**
  * Production → Maintain Job Card — 2 tabs.
  *   Pending Shortage — Accept → New (rows with JC already created are hidden)
@@ -1766,6 +1768,11 @@ function MachineStatusCell({
 
 /** New / Edit body: loading / empty / editable table. RM Available from estimate (backend). */
 function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
+  const user = useSelector(selectUser);
+  const authRole = useSelector(selectRole);
+  // JC only uses process-mapped wires (not full RM master). SA/SP1 = all mapped; others = first locked.
+  const rmSelectionMode = issueRmSelectionMode(user, authRole) === "first" ? "first" : "mapped";
+
   if (stages === undefined) {
     return (
       <div className="px-4 py-6 flex items-center justify-center gap-2 text-[11px] text-slate-500">
@@ -1791,6 +1798,7 @@ function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, 
           showMachineStatus={showMachineStatus}
           tooling_approved={tooling_approved}
           tooling={tooling}
+          rmSelectionMode={rmSelectionMode}
         />
       ))}
     </PlanTable>
@@ -1840,18 +1848,39 @@ function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issue
   );
 }
 
-function StageRow({ stage, pick, disabled, onChange, estimate, estimateLoading, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
+function StageRow({
+  stage,
+  pick,
+  disabled,
+  onChange,
+  estimate,
+  estimateLoading,
+  issueQty,
+  showMachineStatus = false,
+  tooling_approved,
+  tooling,
+  rmSelectionMode = "first",
+}) {
   const process = stage.processes.find((p) => p.process_id === pick.process_id);
   const processOptions = stage.processes.map((p) => ({ id: p.process_id, label: p.process_name }));
   const machineOptions = (process?.machines || []).map((m) => ({
     id: m.machine_id,
     label: m.macno ? `${m.macname || m.name} (${m.macno})` : (m.macname || m.name),
   }));
-  const rmOptions = (process?.rm_items || []).map((r) => ({ id: r.rm_item_dcode, label: r.rm_item_code }));
+  const mappedRmItems = process?.rm_items || [];
+  const rmOpts = buildRmOptions(mappedRmItems, rmSelectionMode);
+  const selectedRmKey = (pick.rm_item_dcodes || [])[0];
+  const rmValue = rmListHasKey(rmOpts, selectedRmKey) ? String(selectedRmKey) : "";
+  const mappedRmOrder = mappedRmItems.map((m) => rmOptionKey(m));
   const hasRm = Boolean(process?.rm_wire);
+  const rmDisabled = disabled || !process || !rmOpts.length || rmSelectionMode === "first";
   const selectedMachines = (process?.machines || []).filter((m) =>
     (pick.machine_ids || []).map(Number).includes(Number(m.machine_id))
   );
+  const rmOptionColor = (item) => {
+    const idx = mappedRmOrder.indexOf(String(item?.id ?? ""));
+    return idx >= 0 ? getSuperAdminRowRmColor(idx) : null;
+  };
 
   return (
     <tr>
@@ -1880,15 +1909,41 @@ function StageRow({ stage, pick, disabled, onChange, estimate, estimateLoading, 
       </td>
       <td className={TD}>
         {hasRm ? (
-          // Priority-1 default; one wire only (switch wire1 ↔ wire2, never both).
-          <ListSelect
-            key={`r-${pick.process_id}`}
-            label="RM"
-            options={rmOptions}
-            value={(pick.rm_item_dcodes || [])[0]}
-            disabled={disabled}
-            onChange={(v) => onChange({ rm_item_dcodes: v == null ? [] : [v] })}
-          />
+          // Only process-mapped RMs (priority order). SA/SP1 can switch; others locked to first.
+          <div className="min-w-0">
+            <SearchableSelect
+              key={`r-${pick.process_id}-${rmSelectionMode}`}
+              value={rmValue}
+              onChange={(id) => {
+                if (rmSelectionMode === "first") return;
+                if (id == null || id === "") {
+                  onChange({ rm_item_dcodes: [] });
+                  return;
+                }
+                const picked = rmOpts.find((r) => rmOptionKey(r) === String(id));
+                const dcode = picked?.rm_item_dcode ?? id;
+                onChange({ rm_item_dcodes: dcode != null && dcode !== "" ? [dcode] : [] });
+              }}
+              fetchService={(params) => fetchRmWireOptions(rmOpts, params, { mappedItems: mappedRmItems })}
+              getByIdService={(id) => getRmWireById(rmOpts, id)}
+              dataKey="id"
+              labelKey="item_code"
+              subLabelKey="sub"
+              selectedLabelKey="item_code"
+              showDuplicateSubLabel
+              preserveApiOrder
+              usePortal
+              disabled={rmDisabled}
+              placeholder={rmOpts.length ? "Search RM wire…" : "No RM mapping"}
+              emptyMessage={rmOpts.length ? "No match" : "No RM mapping"}
+              heightClass="h-8"
+              getOptionStyle={(item) => {
+                const c = rmOptionColor(item);
+                return c ? { backgroundColor: c.soft, borderLeft: `3px solid ${c.accent}` } : undefined;
+              }}
+              getOptionClassName={(item) => (rmOptionColor(item) ? "font-semibold" : undefined)}
+            />
+          </div>
         ) : (
           <span className="text-[11px] text-slate-400">{JOB_CARD_PLAN_RM_EMPTY_EDIT}</span>
         )}
