@@ -72,10 +72,12 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const isFg = kind === "fg";
   const canAccess = useCanAccess();
   const canApprove = canAccess(c.module, "authorize").allowed;
-  const { isEdit, isView, isApprove, isForm, sopPermissionType, itemLocked } = useItemProcessDrawerMode(mode);
+  const { isEdit, isView, isApprove, isForm, sopPermissionType, itemLocked } = useItemProcessDrawerMode(mode === "clone" ? "add" : mode);
+  const isClone = mode === "clone";
   const PERMS = helperPerms(c.module, sopPermissionType);
 
   const sopAckRef = useRef(null);
+  const cloneStagesRef = useRef(null);
   const [itemDcode, setItemDcode] = useState(null);
   const [primeItemCode, setPrimeItemCode] = useState(null);
   const [primeStages, setPrimeStages] = useState([]);
@@ -83,23 +85,39 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [stages, setStages] = useState([]);
   const [connectingProcessId, setConnectingProcessId] = useState(null);
   const [connectingName, setConnectingName] = useState("");
+  const [primeConnectingId, setPrimeConnectingId] = useState(null);
   const [rmSelectable, setRmSelectable] = useState(null);
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
 
+  // Finish: prime (+ connecting) processes are reserved — cannot pick again.
+  const reservedIds = useMemo(() => {
+    if (!isFg) return [];
+    const ids = primeStages.flatMap((s) => asList(s.processIds));
+    if (primeConnectingId) ids.push(primeConnectingId);
+    return ids;
+  }, [isFg, primeStages, primeConnectingId]);
+
+  const applyPrimeMeta = (row, rm) => {
+    setPrimeItemCode(row?.prime_item_code || null);
+    setPrimeStages(asList(row?.[c.primeKey]?.stages).length ? stagesFromJson(row[c.primeKey], rm) : []);
+    setConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
+    const pcid = Number(row?.[c.primeKey]?.connecting_process_id);
+    setPrimeConnectingId(pcid > 0 ? pcid : null);
+  };
+
   const applyRow = (row) => {
     const rm = normalizeRmItems(row?.rm_items);
     setDefaultRm(rm);
     if (isFg) {
-      setPrimeItemCode(row?.prime_item_code || null);
-      setPrimeStages(asList(row?.[c.primeKey]?.stages).length ? stagesFromJson(row[c.primeKey], rm) : []);
+      applyPrimeMeta(row, rm);
       setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : [createNewStage()]);
-      setConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
     } else {
       setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : []);
       const cid = Number(row?.[c.planKey]?.connecting_process_id);
-      setConnectingProcessId(Number.isFinite(cid) && cid > 0 ? cid : null);
+      setConnectingProcessId(cid > 0 ? cid : null);
+      setPrimeConnectingId(null);
     }
   };
 
@@ -119,30 +137,74 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setStages([]);
       setConnectingProcessId(null);
       setConnectingName("");
+      setPrimeConnectingId(null);
       setDraftApproved(false);
+      cloneStagesRef.current = null;
       return;
     }
     if ((isEdit || isView || isApprove) && editData?.item_dcode != null) {
       setItemDcode(editData.item_dcode);
       applyRow(editData);
+      return;
     }
-  }, [open, isEdit, isView, isApprove, editData]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (isClone && editData) {
+      setItemDcode(null);
+      applyRow(editData);
+      cloneStagesRef.current = asList(editData?.[c.planKey]?.stages);
+      setDraftApproved(false);
+    }
+  }, [open, isEdit, isView, isApprove, isClone, editData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open || !isForm || isEdit || isApprove) return;
-    setDefaultRm([]);
-    setPrimeItemCode(null);
-    setPrimeStages([]);
-    setStages(itemDcode ? [createNewStage()] : []);
-    setConnectingProcessId(null);
-    setConnectingName("");
-    if (!itemDcode) return;
+    const seeded = isClone ? cloneStagesRef.current : null;
+
+    if (!itemDcode) {
+      if (!seeded) {
+        setDefaultRm([]);
+        setPrimeItemCode(null);
+        setPrimeStages([]);
+        setStages([]);
+        setConnectingProcessId(null);
+        setConnectingName("");
+        setPrimeConnectingId(null);
+      }
+      return;
+    }
+
+    if (!seeded) {
+      setDefaultRm([]);
+      setPrimeItemCode(null);
+      setPrimeStages([]);
+      setStages([createNewStage()]);
+      setConnectingProcessId(null);
+      setConnectingName("");
+      setPrimeConnectingId(null);
+    }
+
     let alive = true;
     (async () => {
       try {
         const res = await c.service.getByItem(itemDcode);
         const row = res?.data;
-        if (!alive || !row) return;
+        if (!alive) return;
+
+        if (seeded) {
+          // Clone: keep stages/machines; RM wire from the *target* item (force replace source RM).
+          const rm = normalizeRmItems(row?.rm_items);
+          setDefaultRm(rm);
+          if (isFg) applyPrimeMeta(row, rm);
+          const mapped = seeded.length ? stagesFromJson({ stages: seeded }) : [createNewStage()];
+          setStages(stampItemRmOnStages(mapped, rm, { force: true }));
+          if (!isFg) {
+            const cid = Number(editData?.[c.planKey]?.connecting_process_id);
+            setConnectingProcessId(cid > 0 ? cid : null);
+          }
+          if (row?.id) toast.info(c.existsToast);
+          return;
+        }
+
+        if (!row) return;
         const rm = normalizeRmItems(row.rm_items);
         setDefaultRm(rm);
         if (isFg) applyRow(row);
@@ -160,7 +222,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       }
     })();
     return () => { alive = false; };
-  }, [itemDcode, open, isForm, isEdit, isApprove, c, isFg]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [itemDcode, open, isForm, isEdit, isApprove, isClone, c, isFg]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async (statusOverride = null, actionKey = "save") => {
     if (!itemDcode) return toast.info(c.pickMsg);
@@ -171,15 +233,15 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     try {
       const res = await persistItemProcessPlan({
         service: c.service,
-        editData,
-        isEdit,
-        isApprove,
+        editData: isClone ? null : editData,
+        isEdit: isClone ? false : isEdit,
+        isApprove: isClone ? false : isApprove,
         itemDcode,
         stages,
         ...(isFg ? {} : { connectingProcessId }),
         statusOverride,
         draftApproved,
-        wasAuthorized: editData?.is_approved === true,
+        wasAuthorized: !isClone && editData?.is_approved === true,
         canApprove,
       });
       toast.success(res?.message || c.saveMsg);
@@ -275,13 +337,14 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                     accent={c.accent}
                     processSelectMode="tags"
                     processFilters={c.processFilters}
+                    reservedIds={reservedIds}
                     {...(isFg ? {} : { connectingId: connectingProcessId, onConnectingChange: setConnectingProcessId })}
                   />
                 </div>
               </>
             )}
             <ItemProcessApprovalPanel
-              showApproval={canApprove && mode === "add"}
+              showApproval={canApprove && (mode === "add" || isClone)}
               isApprove={isApprove}
               isEdit={isEdit}
               canApprove={canApprove}

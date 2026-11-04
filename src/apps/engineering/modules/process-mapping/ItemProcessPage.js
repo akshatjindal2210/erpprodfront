@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, Factory, RefreshCcw, Edit3, Trash2, Eye, CheckCircle } from "lucide-react";
+import { Plus, Factory, RefreshCcw, Edit3, Trash2, Eye, CheckCircle, Copy } from "lucide-react";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { toast } from "react-toastify";
 
@@ -170,6 +170,9 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
             actions={
               <>
                 <ActionButton module={MODULE} action="add" label="New" icon={Plus} onClick={openNewModal} className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0" />
+                <ActionButton module={MODULE} action="add" variant="outline" label="Clone" icon={Copy} disabled={!selected}
+                  onClick={() => selectedRecord && openModal("clone", selectedRecord)}
+                  className={btn} />
                 <ActionButton module={MODULE} action="view" variant="outline" label="View" icon={Eye} disabled={!selected} record={selectedRecord}
                   onClick={() => selectedRecord && openModal("view", selectedRecord)} className={btn} />
                 <ActionButton module={MODULE} action="edit" variant="outline" label="Edit" icon={Edit3} disabled={!selected} record={selectedRecord} onClick={openEditModal} className={btn} />

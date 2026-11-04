@@ -331,6 +331,14 @@ export function planFifoQueue(cards = [], machineId) {
   );
 }
 
+/**
+ * First day this plan line may run.
+ * Prefer sys_start (cascaded: stage 2 = after stage 1 end), then mp_start, then JC date.
+ */
+export function cardPlanStartDate(card) {
+  return toDateKey(card?.sys_start || card?.mp_start || card?.jobcarddt);
+}
+
 /** Est. hours for FIFO (same total as Maintain JC / plan API). */
 export function jcNeedHours(card) {
   const setup = Math.max(0, Number(card?.est_setup_seconds) || 0);
@@ -349,19 +357,25 @@ export function jcRemainHours(card) {
   return Math.max(0, Math.round((need - logged) * 100) / 100);
 }
 
-/** Earliest manpower plan date per JC from FIFO-attributed occupancy. */
+/**
+ * Earliest manpower date per machine + JC.
+ * Key = `${maccode}:${jc}` — Stage 1 / Stage 2 of same JC must not share one date.
+ */
 export function manpowerPlanDateByJc(occupiedMap) {
   const map = new Map();
   if (!occupiedMap?.forEach) return map;
   occupiedMap.forEach((v, key) => {
-    const d = String(key).split(":")[1] || "";
-    if (!d) return;
+    const parts = String(key).split(":");
+    const mac = parts[0] || "";
+    const d = parts[1] || "";
+    if (!mac || !d) return;
     const segs = Array.isArray(v?.segments) && v.segments.length ? v.segments : v ? [v] : [];
     for (const seg of segs) {
       const jc = String(seg?.pjobcardno || "").trim();
       if (!jc) continue;
-      const cur = map.get(jc);
-      if (!cur || d < cur) map.set(jc, d);
+      const k = `${mac}:${jc}`;
+      const cur = map.get(k);
+      if (!cur || d < cur) map.set(k, d);
     }
   });
   return map;
@@ -537,6 +551,10 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
         const card = queue[qi] || null;
         if (!card || !(remain > 0.05)) break;
 
+        /** Stage 2+ — no JC on days before previous stage ends (sys_start). */
+        const planStart = cardPlanStartDate(card);
+        if (planStart && String(cell.date) < planStart) break;
+
         let needAssign = Math.round(Math.min(cellLeft, remain) * 100) / 100;
         if (!(needAssign > 0.05)) break;
         const jc = String(card.job_card_no || "").trim();
@@ -606,6 +624,35 @@ export function cellBookedForJc(occupiedMap, machineKey, shiftList, date, shift,
     h += segFifoHours(seg, full);
   }
   return Math.round(h * 100) / 100;
+}
+
+/**
+ * True if this JC already has manpower on this machine before target cell.
+ * Used when setting_allow=false: only continue existing JC, never start new.
+ */
+export function jcHasPriorManpower(occupiedMap, machineKey, jcNo, beforeDate, beforeShift) {
+  const jc = String(jcNo || "").trim();
+  if (!jc || !occupiedMap?.forEach) return false;
+  const prefix = `${machineKey}:`;
+  const bd = String(beforeDate || "").slice(0, 10);
+  const bs = Number(beforeShift);
+  if (!bd || !Number.isFinite(bs)) return false;
+  let found = false;
+  occupiedMap.forEach((v, key) => {
+    if (found || !String(key).startsWith(prefix)) return;
+    const parts = String(key).split(":");
+    const d = parts[1];
+    const sh = Number(parts[2]);
+    if (String(d).localeCompare(bd) > 0) return;
+    if (d === bd && sh >= bs) return;
+    for (const seg of occSegsFifo(v)) {
+      if (String(seg?.pjobcardno || "").trim() === jc) {
+        found = true;
+        return;
+      }
+    }
+  });
+  return found;
 }
 
 /**
@@ -958,7 +1005,11 @@ async function loadMachines() {
     .filter((m) => m.id);
 }
 
-/** Machine ids allowed for this plan line's process (JC plan ∪ master macproccode). */
+/**
+ * Machines allowed for board DnD = Maintain JC picks for this process only.
+ * Do NOT union all Machine Master machines of the process — that lets a card
+ * move e.g. H-3 → H-1 and hours/shifts recalculate with the wrong rates.
+ */
 export function allowedMachineIdsForCard(card, machines = []) {
   const processId = Number(card?.processId);
   if (!Number.isFinite(processId) || processId <= 0) return new Set();
@@ -970,8 +1021,11 @@ export function allowedMachineIdsForCard(card, machines = []) {
       if (m?.machine_id != null) ids.add(String(m.machine_id));
     }
   }
-  for (const m of machines) {
-    if (Number(m.processId) === processId) ids.add(String(m.id));
+  /** Fallback only when JC has no machine pick yet for this process. */
+  if (!ids.size) {
+    for (const m of machines) {
+      if (Number(m.processId) === processId) ids.add(String(m.id));
+    }
   }
   return ids;
 }
@@ -1108,13 +1162,20 @@ export async function updatePlanLineStatus(cardOrId, status) {
   await planService.update(docno, { status: st });
 }
 
-/** Calendar / reorder → prod_plan.mp_start (and mp_end when provided). */
+/**
+ * Calendar / reorder → prod_plan.mp_start and/or mp_end.
+ * planEnd: omit = leave; date string = set; null = clear (hours not fully planned yet).
+ */
 export async function updatePlanLineSchedule(cardOrId, dateKey, planEnd = undefined) {
   const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
+  if (!docno) throw new Error("Invalid schedule.");
+  const body = {};
   const day = toDateKey(dateKey);
-  if (!docno || !day) throw new Error("Invalid schedule.");
-  const body = { mp_start: day };
-  if (planEnd != null) body.mp_end = toDateKey(planEnd) || planEnd;
+  if (day) body.mp_start = day;
+  if (planEnd !== undefined) {
+    body.mp_end = planEnd == null ? null : toDateKey(planEnd) || planEnd;
+  }
+  if (!Object.keys(body).length) throw new Error("Invalid schedule.");
   await planService.update(docno, body);
 }
 

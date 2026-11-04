@@ -27,10 +27,10 @@ const FLAG_FIELDS = [
   { key: "tooling", label: "Tooling" },
   { key: "fg", label: "FG" },
   { key: "prime", label: "Prime" },
-  { key: "rework", label: "Rework" },
-  { key: "inhouse", label: "Machine" },
-  { key: "multi_jc", label: "Multiple Machine" },
+  { key: "inhouse", label: "Inhouse" },
   { key: "jobwork", label: "Jobwork" },
+  { key: "multi_jc", label: "Multiple Machine" },
+  { key: "rework", label: "Rework" },
   { key: "connectivity", label: "Connectivity" },
 ];
 
@@ -47,6 +47,7 @@ const INITIAL_FORM = {
   inhouse: false,
   jobwork: false,
   connectivity: false,
+  is_active: true,
   deptname: "",
   approved: false,
 };
@@ -113,6 +114,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
           inhouse: !!editData.inhouse,
           jobwork: !!editData.jobwork,
           connectivity: !!editData.connectivity,
+          is_active: editData.is_active !== false,
           deptname: editData.deptname || editData.pattern || "",
           approved: isApprove ? (editData.approved ?? false) : false,
         });
@@ -197,6 +199,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
         inhouse: !!form.inhouse,
         jobwork: !!form.jobwork,
         connectivity: !!form.connectivity,
+        is_active: form.is_active !== false,
         deptname: form.deptname?.trim() || null,
         approved: finalApproved,
       };
@@ -377,6 +380,13 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
               </li>
             ))}
           </ul>
+        </div>
+
+        <div className="h-px bg-slate-100" />
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <span className="text-[11px] font-semibold text-slate-800">Active</span>
+          <ImsRoundToggle checked={form.is_active !== false} ariaLabel="Active" onChange={(v) => handleChange("is_active", v)} />
         </div>
 
         <div className="h-px bg-slate-100" />

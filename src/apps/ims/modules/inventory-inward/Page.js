@@ -450,10 +450,11 @@ export default function InwardPage() {
         </span>
       );
     }
+    /** Display only — backend value stays "TRAY LINKED". */
     if (s === STORE_IN_SOURCE.TRAY_LINKED) {
       return (
         <span className="px-2 py-0.5 text-[9px] font-black uppercase border bg-sky-50 text-sky-800 border-sky-200">
-          ● TRAY LINKED
+          ● TRAY
         </span>
       );
     }

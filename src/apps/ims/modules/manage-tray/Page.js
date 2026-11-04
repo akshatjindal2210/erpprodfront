@@ -387,7 +387,7 @@ export default function ManageTrayPage() {
 
   const listHeaders = useMemo(() => {
     const base = [
-      ["Packing No", "packing_number", (v) => <span className="font-bold text-[10px]">{v}</span>, { width: "110px", fixed: true }],
+      ["Packing No", "packing_number", (v) => <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight">{v || "—"}</span>, { width: "110px", fixed: true }],
       [
         "Status",
         "status",
@@ -428,7 +428,7 @@ export default function ManageTrayPage() {
 
   const ledgerHeaders = useMemo(
     () => [
-      ["Tray Code", "code", (v) => <span className="font-mono font-bold text-[10px]">{v || "—"}</span>, { width: "100px", fixed: true }],
+      ["Tray Code", "code", (v) => <span className="font-mono font-bold text-slate-800 text-[10px]">{v || "—"}</span>, { width: "100px", fixed: true }],
       ["Type", "type", (v) => <span className="text-[10px] font-bold uppercase text-slate-700">{v || "—"}</span>, { width: "60px" }],
       [
         "Pool",
@@ -438,7 +438,7 @@ export default function ManageTrayPage() {
         ),
         { width: "120px" },
       ],
-      ["Packing No", "packing_number", (v) => <span className="font-mono font-bold text-[10px]">{v || "—"}</span>, { width: "100px" }],
+      ["Packing No", "packing_number", (v) => <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight">{v || "—"}</span>, { width: "100px" }],
       ["Customer", "acc_name", cell, { width: "160px" }],
       ["Item", "item_code", cell, { width: "90px" }],
       ["Sticker", "box_no_uid", (v) => <span className="font-mono text-[10px] text-slate-600">{v || "—"}</span>, { width: "130px" }],

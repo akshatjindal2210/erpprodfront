@@ -25,6 +25,7 @@ import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common
 import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
 
 const MODULE = ENG_MODULES.MACHINE_MASTER;
+const DEFAULT_PARAMS = { pageSize: 1000, status: "all", active: "active", sortKey: "maccode", sortDir: "desc" };
 
 function formatDuration(seconds) {
   const s = Number(seconds);
@@ -37,7 +38,7 @@ function formatDuration(seconds) {
 export default function MachineMasterPage() {
   const [loading, setLoading] = useState(true);
   const [viewMode, handleViewMode] = useViewMode();
-  const [params, setParams] = useState({ pageSize: 1000, status: "all", sortKey: "maccode", sortDir: "desc" });
+  const [params, setParams] = useState(DEFAULT_PARAMS);
   const [tempSearch, setTempSearch] = useState("");
   const [allRows, setAllRows] = useState([]);
   const [displayLimit, setDisplayLimit] = useState(100);
@@ -74,15 +75,17 @@ export default function MachineMasterPage() {
   }, [params.pageSize, params.sortKey, params.sortDir, params.status]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
-  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status]);
+  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status, params.active]);
 
   const filteredRows = useMemo(() => {
     let data = allRows;
+    if (params.active === "active") data = data.filter((r) => r.is_active !== false);
+    else if (params.active === "inactive") data = data.filter((r) => r.is_active === false);
     if (String(tempSearch || "").trim()) {
-      data = applyClientSearch(allRows, tempSearch, { skipSort: !!params.sortKey });
+      data = applyClientSearch(data, tempSearch, { skipSort: !!params.sortKey });
     }
     return sortRowsByKey(data, params.sortKey, params.sortDir);
-  }, [allRows, tempSearch, params.sortKey, params.sortDir]);
+  }, [allRows, tempSearch, params.sortKey, params.sortDir, params.active]);
 
   const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
   const totalItems = filteredRows.length;
@@ -154,6 +157,11 @@ export default function MachineMasterPage() {
         {v ? "● AUTHORIZED" : "○ PENDING"}
       </span>
     ), { width: "120px" }],
+    ["Active", "is_active", (v) => (
+      <span className={`text-[10px] font-bold uppercase ${v !== false ? "text-emerald-700" : "text-slate-400"}`}>
+        {v !== false ? "Yes" : "No"}
+      </span>
+    ), { width: "80px", align: "center" }],
     ["Created By", "created_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
     ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
     ["Updated By", "updated_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
@@ -168,14 +176,25 @@ export default function MachineMasterPage() {
     headers: HEADERS,
   });
 
-  const extraFilters = useMemo(() => [{
-    label: "Status", key: "approvedStatus", value: params.status,
-    options: [
-      { label: "All Status", value: "all" },
-      { label: "Authorized", value: "approved" },
-      { label: "Pending", value: "pending" },
-    ],
-  }], [params.status]);
+  const extraFilters = useMemo(() => [
+    {
+      label: "Active", key: "activeStatus", value: params.active,
+      variant: "quick", preserveOrder: true,
+      options: [
+        { label: "All", value: "all" },
+        { label: "Active", value: "active" },
+        { label: "Inactive", value: "inactive" },
+      ],
+    },
+    {
+      label: "Status", key: "approvedStatus", value: params.status,
+      options: [
+        { label: "All Status", value: "all" },
+        { label: "Authorized", value: "approved" },
+        { label: "Pending", value: "pending" },
+      ],
+    },
+  ], [params.status, params.active]);
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -236,8 +255,12 @@ export default function MachineMasterPage() {
           <DateRangeFilter
             showDate={false}
             extraFilters={extraFilters}
-            onApply={(data) => setParams((p) => ({ ...p, status: data.approvedStatus || p.status }))}
-            onReset={() => { setTempSearch(""); setParams({ pageSize: 1000, status: "all", sortKey: "maccode", sortDir: "desc" }); }}
+            onApply={(data) => setParams((p) => ({
+              ...p,
+              ...(data.approvedStatus != null && data.approvedStatus !== "" ? { status: data.approvedStatus } : {}),
+              ...(data.activeStatus != null && data.activeStatus !== "" ? { active: data.activeStatus } : {}),
+            }))}
+            onReset={() => { setTempSearch(""); setParams(DEFAULT_PARAMS); }}
             searchValue={tempSearch}
             onSearchChange={setTempSearch}
             searchPlaceholder="Search number, name, process..."

@@ -1,5 +1,8 @@
 # Job Card Board (v5.1.0)
 
+> **Current full flow (prefer this):** [`production-planning-flow.md`](./production-planning-flow.md)  
+> JC → Plan → Manpower → Entry, formulas, columns, fetch/update/delete. Yeh file older snapshot hai.
+
 Production → **Maintain Job Card** → **Job Card Board**
 
 One page with two views: **Board** (machines) and **Calendar** (day × shift). Only **authorized** job cards with a saved process plan are shown.

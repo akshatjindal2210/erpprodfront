@@ -455,8 +455,8 @@ export default function MrnPortalPage() {
     approveBlockedMessage: "Select a Generate-status row to scan and approve stickers.",
     openDelete: openRemoveConfirm,
     canDeleteSelection: () =>
-      Boolean(canRemoveGeneratedStickers && selected && isMrnStickerGenerated(selectedRecord)),
-    deleteBlockedMessage: "Select an MRN with generated stickers to cancel them.",
+      Boolean(canRemoveGeneratedStickers && selected && (isMrnStickerGenerated(selectedRecord) || isMrnStickerDraft(selectedRecord))),
+    deleteBlockedMessage: "Select an MRN with generated stickers or a draft to cancel them.",
   });
 
   const handleRejectSuccess = useCallback(() => {
@@ -503,7 +503,9 @@ export default function MrnPortalPage() {
       toast.error("You do not have permission to remove stickers. Delete permission is required.");
       return;
     }
-    if (!selectedRecord || !isMrnStickerGenerated(selectedRecord)) return;
+    if (!selectedRecord || !(isMrnStickerGenerated(selectedRecord) || isMrnStickerDraft(selectedRecord))) {
+      return;
+    }
     const uid = selectedRecord.uid;
     if (!uid) {
       toast.error("Could not cancel the stickers because the MRN ID is missing.");
@@ -515,7 +517,7 @@ export default function MrnPortalPage() {
       const res = await mrnService.delete(uid);
       if (res?.success === false)
         throw new Error(res?.message || "Could not remove the stickers. Please try again.");
-      toast.success(res?.message || "Stickers removed.");
+      toast.success(res?.message || "Deleted.");
       setRemoveStickersConfirmOpen(false);
       setSelected(null);
       await fetchMrns();
@@ -714,7 +716,7 @@ export default function MrnPortalPage() {
                   </button>
                 ) : null}
 
-                {canRemoveGeneratedStickers && selected && isMrnStickerGenerated(selectedRecord) ? (
+                {canRemoveGeneratedStickers && selected && (isMrnStickerGenerated(selectedRecord) || isMrnStickerDraft(selectedRecord)) ? (
                   <button
                     type="button"
                     onClick={openDeleteModal}

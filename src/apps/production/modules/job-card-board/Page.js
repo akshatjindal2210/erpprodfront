@@ -144,9 +144,18 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, 
   const doneH = Math.max(0, Number(card.logged_hours) || 0);
   const doneLine = doneH > 0.05 && shiftHrs > 0 ? `${Math.round(doneH * 10) / 10}h / ${shiftHrs}h` : null;
   const estLabel = cardEstimateLabel(card, shiftsPerDay);
-  /** Manpower planned → green plan date; else black (not yet on calendar). */
-  const planDate = manpowerDate || card.date;
-  const planDateCls = manpowerDate ? "font-bold text-emerald-600" : "font-semibold text-slate-900";
+  /**
+   * PL. DT: this machine’s manpower, else cascaded sys/mp start.
+   * Never show a date before sys_start (Stage 2 after Stage 1 end).
+   */
+  const sysStart = card.sys_start ? String(card.sys_start).slice(0, 10) : null;
+  const rawPlan = manpowerDate || card.date || null;
+  const planDate =
+    rawPlan && sysStart && rawPlan < sysStart ? sysStart : rawPlan || sysStart;
+  const planDateCls =
+    manpowerDate && (!sysStart || manpowerDate >= sysStart)
+      ? "font-bold text-emerald-600"
+      : "font-semibold text-slate-900";
 
   if (dense) {
     return (
@@ -322,7 +331,9 @@ function MachineCol({ id, title, code, status, cards, canEdit, busyId, onOpen, o
                 dense={dense}
                 shiftsPerDay={shiftsPerDay}
                 hoursPerShift={hoursPerShift}
-                manpowerDate={manpowerByJc?.get?.(String(card.job_card_no)) || null}
+                manpowerDate={
+                  manpowerByJc?.get?.(`${card.machine_id ?? ""}:${String(card.job_card_no)}`) || null
+                }
               />
             ))
           )}
@@ -410,23 +421,29 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       /* ignore */
     }
   }, []);
-  const onFillWasteNext = useCallback(({ machineKey, date, shift }) => {
-    const d = String(date || "").slice(0, 10);
-    const s = Number(shift);
-    if (!machineKey || !d || !Number.isFinite(s)) return;
-    const key = `${machineKey}:${d}:${s}`;
-    setAllowNextKeys((prev) => {
-      if (prev.has(key)) return prev;
-      const n = new Set(prev);
-      n.add(key);
-      try {
-        sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
-      } catch {
-        /* ignore */
-      }
-      return n;
-    });
-  }, []);
+  const onFillWasteNext = useCallback(
+    ({ machineKey, date, shift }) => {
+      const d = String(date || "").slice(0, 10);
+      const s = Number(shift);
+      if (!machineKey || !d || !Number.isFinite(s)) return;
+      /** Next JC on same shift = setting — only when shift.setting_allow. */
+      const meta = (calShifts || []).find((x) => Number(x.id) === s);
+      if (!meta?.setting_allow) return;
+      const key = `${machineKey}:${d}:${s}`;
+      setAllowNextKeys((prev) => {
+        if (prev.has(key)) return prev;
+        const n = new Set(prev);
+        n.add(key);
+        try {
+          sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
+        } catch {
+          /* ignore */
+        }
+        return n;
+      });
+    },
+    [calShifts]
+  );
   /** × on 2nd+ JC in a cell — drop next only; keep manpower + first JC. */
   const onRevokeWasteNext = useCallback(({ machineKey, date, shift }) => {
     const d = String(date || "").slice(0, 10);

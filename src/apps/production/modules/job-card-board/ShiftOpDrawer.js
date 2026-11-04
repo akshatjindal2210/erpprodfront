@@ -7,7 +7,7 @@ import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import SelectField from "@/ui/common/forms/SelectField";
 import { planService } from "@/apps/production/lib/services/plan";
-import { columnQueue, planFifoQueue, toDateKey, updatePlanLineSchedule, SHIFT_HOURS, jcNeedHours, jcRemainHours, segFifoHours, cellBookedHours, fifoJcForSlot, jcForAddAtSlot, addRemainAtSlot, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, isShiftActiveOnDate, pruneOrphanManpowerAfterEarlierAdd } from "@/apps/production/modules/job-card-board/board";
+import { columnQueue, planFifoQueue, toDateKey, updatePlanLineSchedule, SHIFT_HOURS, jcNeedHours, jcRemainHours, segFifoHours, cellBookedHours, fifoJcForSlot, jcForAddAtSlot, addRemainAtSlot, jcHasPriorManpower, cardPlanStartDate, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, isShiftActiveOnDate, pruneOrphanManpowerAfterEarlierAdd } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { DrawerSection } from "@/apps/production/modules/shortage/primeItem";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
@@ -242,7 +242,8 @@ export default function ShiftOpDrawer({
   }, [occupiedMap, cards, machineKey, shiftList, weekDates, slot?.date, slot?.shift, slot?.fromWasteNext, slotFifo.card, fifoJc]);
   const selectedJc = editMode ? plannedCard || slotFifo.card || fifoJc : activeJcForAdd;
 
-  const minDate = toDateKey(selectedJc?.jobcarddt) || null;
+  /** Stage 2+ cannot plan before previous stage ends (sys_start). */
+  const minDate = cardPlanStartDate(selectedJc);
 
   const needForJcNo = (jcNo) => {
     if (!jcNo) return 0;
@@ -315,17 +316,14 @@ export default function ShiftOpDrawer({
     if (!card) return null;
     const total = jcNeedHours(card);
     const remainNeed = jcRemainHours(card);
-    let freeHrs;
-    let allocated;
-    if (fifoRemain != null && Number(fifoRemain) >= 0) {
-      freeHrs = Math.max(0, Math.round(Number(fifoRemain) * 10) / 10);
-      allocated = total > 0 ? Math.max(0, Math.round((total - freeHrs) * 10) / 10) : 0;
-    } else {
-      const booked = bookedHrs(card.job_card_no, null, beforeFocusOnly);
-      const logged = Math.max(0, Number(card?.logged_hours) || 0);
-      allocated = Math.round((logged + booked) * 10) / 10;
-      freeHrs = Math.max(0, Math.round((remainNeed - booked) * 10) / 10);
-    }
+    const booked = bookedHrs(card.job_card_no, null, beforeFocusOnly);
+    const logged = Math.max(0, Number(card?.logged_hours) || 0);
+    /** Allotted = already logged + calendar manpower (never total − free shortcut). */
+    const allocated = Math.round((logged + booked) * 10) / 10;
+    let freeHrs =
+      fifoRemain != null && Number(fifoRemain) >= 0
+        ? Math.max(0, Math.round(Number(fifoRemain) * 10) / 10)
+        : Math.max(0, Math.round((remainNeed - booked) * 10) / 10);
     return { ...card, _total: total, _allocated: allocated, _freeHrs: freeHrs };
   };
 
@@ -516,12 +514,36 @@ export default function ShiftOpDrawer({
     if ([...selected].some((k) => dateLocked(String(k).split(":")[0]))) {
       return toast.error("Cannot occupy past / before JC date.");
     }
+    if (slot?.fromWasteNext) {
+      const focusMeta = shiftList.find((s) => Number(s.id) === Number(slot.shift));
+      if (!focusMeta?.setting_allow) {
+        return toast.error("Setting off on this shift — cannot add next JC.");
+      }
+    }
     setSaving(true);
     try {
       const takes = slotTakes(selected, selectedJc?.job_card_no);
       if (!takes.length) {
         setSaving(false);
         return toast.error("No free hours left for this job card (need already met).");
+      }
+      /** Setting off → only continue a JC that already has manpower earlier (no new JC start). */
+      for (const t of takes) {
+        const meta = shiftList.find((s) => Number(s.id) === Number(t.shift));
+        if (meta?.setting_allow) continue;
+        const prior = jcHasPriorManpower(
+          occupiedMap,
+          machineKey,
+          selectedJc?.job_card_no,
+          t.date,
+          t.shift
+        );
+        if (!prior) {
+          setSaving(false);
+          return toast.error(
+            `Shift ${meta?.code || t.shift}: Setting off — only manpower for an existing JC (start new JC on Setting-allow shift).`
+          );
+        }
       }
       const slots = takes.map((t) => {
         const meta = shiftList.find((s) => Number(s.id) === Number(t.shift));
@@ -543,16 +565,57 @@ export default function ShiftOpDrawer({
       });
       if (res?.success === false) throw new Error(res?.message || "Save failed");
       /**
-       * Only the FIFO head may move mp_start to this slot.
-       * Never pull a later JC ahead of an unfinished earlier JC.
+       * mp_start = first manpower day.
+       * mp_end = only when this stage’s hours are fully planned (remain ≈ 0);
+       * partial plan → clear mp_end (not “ended” yet).
        */
-      if (selectedJc && slots[0]?.date) {
+      if (selectedJc && slots.length) {
         const q = planFifoQueue(cards, machineKey);
         const idx = q.findIndex((c) => String(c.job_card_no) === String(selectedJc.job_card_no));
         const priorOpen = idx > 0 && q.slice(0, idx).some((c) => !isJcFull(c, true));
-        if (!priorOpen) {
+        const sorted = [...slots].sort(
+          (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
+        );
+        const earliest = sorted[0];
+        const latest = sorted[sorted.length - 1];
+        const day = toDateKey(earliest?.date);
+        const endDay = toDateKey(latest?.date);
+        const stageMin = cardPlanStartDate(selectedJc);
+        if (day && stageMin && day < stageMin) {
+          setSaving(false);
+          return toast.error(`Stage starts ${stageMin} — manpower pehle nahi (previous stage end ke baad).`);
+        }
+        let nextStart = null;
+        if (!priorOpen && day) {
+          const hasEarlierMp = jcHasPriorManpower(
+            occupiedMap,
+            machineKey,
+            selectedJc.job_card_no,
+            earliest.date,
+            earliest.shift
+          );
+          const existingStart = toDateKey(selectedJc.mp_start);
+          if (!hasEarlierMp && (!existingStart || day < existingStart)) nextStart = day;
+        }
+        /** Remain before save minus hours just added. */
+        const remainBefore = addRemainForJc(selectedJc.job_card_no);
+        const remainAfter = Math.max(0, Math.round((remainBefore - addH) * 100) / 100);
+        const hoursComplete = remainAfter <= 0.05;
+        const existingEnd = toDateKey(selectedJc.mp_end);
+        let nextEnd;
+        if (hoursComplete && endDay) {
+          nextEnd = !existingEnd || endDay > existingEnd ? endDay : existingEnd;
+        } else {
+          /** Still hours left → no manpower end yet. */
+          nextEnd = null;
+        }
+        if (nextStart || nextEnd !== undefined) {
           try {
-            await updatePlanLineSchedule(selectedJc, slots[0].date);
+            await updatePlanLineSchedule(
+              selectedJc,
+              nextStart || toDateKey(selectedJc.mp_start) || day,
+              nextEnd
+            );
           } catch {
             /* optional */
           }

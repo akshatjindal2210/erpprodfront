@@ -23,7 +23,7 @@ import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common
 import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
 
 const MODULE = ENG_MODULES.PROCESS_MASTER;
-const DEFAULT_PARAMS = { pageSize: 1000, status: "all", sortKey: "proccode", sortDir: "desc" };
+const DEFAULT_PARAMS = { pageSize: 1000, status: "all", active: "active", sortKey: "proccode", sortDir: "desc" };
 
 /** "A > B > C" → parent path "A > B" (empty for a master). */
 const parentPath = (row) => String(row.path_label || "").split(" > ").slice(0, -1).join(" > ");
@@ -81,15 +81,17 @@ export default function ProcessMasterPage() {
   }, [params.pageSize, params.sortKey, params.sortDir, params.status]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
-  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status]);
+  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status, params.active]);
 
   const filteredRows = useMemo(() => {
     let data = allRows;
+    if (params.active === "active") data = data.filter((r) => r.is_active !== false);
+    else if (params.active === "inactive") data = data.filter((r) => r.is_active === false);
     if (String(tempSearch || "").trim()) {
-      data = applyClientSearch(allRows, tempSearch, { skipSort: !!params.sortKey });
+      data = applyClientSearch(data, tempSearch, { skipSort: !!params.sortKey });
     }
     return sortRowsByKey(data, params.sortKey, params.sortDir);
-  }, [allRows, tempSearch, params.sortKey, params.sortDir]);
+  }, [allRows, tempSearch, params.sortKey, params.sortDir, params.active]);
 
   const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
   const totalItems = filteredRows.length;
@@ -165,6 +167,11 @@ export default function ProcessMasterPage() {
         {v ? "● AUTHORIZED" : "○ PENDING"}
       </span>
     ), { width: "120px" }],
+    ["Active", "is_active", (v) => (
+      <span className={`text-[10px] font-bold uppercase ${v !== false ? "text-emerald-700" : "text-slate-400"}`}>
+        {v !== false ? "Yes" : "No"}
+      </span>
+    ), { width: "80px", align: "center" }],
     ["Created By", "created_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
     ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
     ["Updated By", "updated_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
@@ -179,14 +186,25 @@ export default function ProcessMasterPage() {
     headers: HEADERS,
   });
 
-  const extraFilters = useMemo(() => [{
-    label: "Status", key: "approvedStatus", value: params.status,
-    options: [
-      { label: "All Status", value: "all" },
-      { label: "Authorized", value: "approved" },
-      { label: "Pending", value: "pending" },
-    ],
-  }], [params.status]);
+  const extraFilters = useMemo(() => [
+    {
+      label: "Type", key: "activeStatus", value: params.active,
+      variant: "quick", preserveOrder: true,
+      options: [
+        { label: "All", value: "all" },
+        { label: "Active", value: "active" },
+        { label: "Inactive", value: "inactive" },
+      ],
+    },
+    {
+      label: "Status", key: "approvedStatus", value: params.status,
+      options: [
+        { label: "All Status", value: "all" },
+        { label: "Authorized", value: "approved" },
+        { label: "Pending", value: "pending" },
+      ],
+    },
+  ], [params.status, params.active]);
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -236,7 +254,11 @@ export default function ProcessMasterPage() {
           <DateRangeFilter
             showDate={false}
             extraFilters={extraFilters}
-            onApply={(data) => setParams((p) => ({ ...p, status: data.approvedStatus || p.status }))}
+            onApply={(data) => setParams((p) => ({
+              ...p,
+              ...(data.approvedStatus != null && data.approvedStatus !== "" ? { status: data.approvedStatus } : {}),
+              ...(data.activeStatus != null && data.activeStatus !== "" ? { active: data.activeStatus } : {}),
+            }))}
             onReset={() => { setTempSearch(""); setParams(DEFAULT_PARAMS); }}
             searchValue={tempSearch}
             onSearchChange={setTempSearch}

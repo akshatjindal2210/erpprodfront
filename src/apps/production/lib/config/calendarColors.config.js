@@ -1,12 +1,12 @@
-/** Job Card Calendar — simple blocks (use date + manpower) */
+/** Job Card Calendar — simple blocks */
 
 export const CARD = {
-  /** Manpower on day · shift — light block on dark grid */
+  /** Normal single-JC manpower (plan / run) */
   run: { bg: "#E5E7EB", text: "#111827", border: "#D1D5DB" },
-  /** JC start (first manpower slot) when est_setup > 0 + shift.setting_allow */
+  /** Blue: setup · JC start · multi JC on same shift */
   setup: { bg: "#2563EB", text: "#FFFFFF", border: "#1D4ED8" },
-  /** JC use date — solid black (white ring so it reads on dark bg) */
-  use: { bg: "#0A0A0A", text: "#FAFAFA", border: "#FAFAFA" },
+  /** @deprecated same as setup — kept for older imports */
+  use: { bg: "#2563EB", text: "#FFFFFF", border: "#1D4ED8" },
   /** Waste band (occupied cell leftover) */
   waste: { bg: "#1F1F1F", text: "#CBD5E1", border: "#525252" },
 };
@@ -39,11 +39,11 @@ export const C = {
   ring: "#818CF8",
 };
 
+/** Add · blue · manpower · waste · past */
 export const CALENDAR_LEGEND = [
-  { key: "empty", label: "Empty / add", swatch: C.muted, kind: "plus" },
-  { key: "use", label: "Use date", swatch: CARD.use.bg, kind: "bar" },
-  { key: "setup", label: "Setup", swatch: CARD.setup.bg, kind: "bar" },
+  { key: "empty", label: "Add", swatch: C.muted, kind: "plus" },
+  { key: "setup", label: "Setup / start / multi", swatch: CARD.setup.bg, kind: "bar" },
   { key: "manpower", label: "Manpower", swatch: CARD.run.bg, kind: "bar" },
-  { key: "waste", label: "Waste (+ next)", swatch: CARD.waste.bg, kind: "bar" },
-  { key: "past", label: "Past", swatch: C.bg2, kind: "block" },
+  { key: "waste", label: "Waste", swatch: CARD.waste.bg, kind: "bar" },
+  { key: "past", label: "Past", swatch: C.bg2, kind: "bar" },
 ];

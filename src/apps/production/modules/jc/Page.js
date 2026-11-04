@@ -1093,7 +1093,9 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
           nextPicks[step.stage_no] = {
             process_id: step.process_id ?? null,
             machine_ids: (step.machines || []).map((m) => m.machine_id),
-            rm_item_dcodes: (step.rm_items || []).map((r) => r.rm_item_dcode),
+            rm_item_dcodes: (step.rm_items || [])[0]?.rm_item_dcode != null
+              ? [(step.rm_items || [])[0].rm_item_dcode]
+              : [],
             machine_status,
           };
         }
@@ -1423,19 +1425,20 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
 }
 
 /**
- * Default pick for a process (prime process order from DB):
- *   machines — "Multiple Job Card" (multi_jc) ON → all its machines, else the first one
- *   RM       — the first one
+ * Default pick for a process:
+ *   M/C — always first machine; multi_jc ON → user can add more from the list
+ *   RM  — priority-1 wire only (one wire; wire1 OR wire2, never both)
  */
 function defaultsFor(process) {
-  const machineIds = process.machines.map((m) => m.machine_id);
-  const ids = process.multi_jc ? machineIds : machineIds.slice(0, 1);
+  const firstMac = process.machines?.[0]?.machine_id;
+  const ids = firstMac != null ? [firstMac] : [];
   const machine_status = {};
   for (const id of ids) machine_status[id] = "pending";
+  const firstRm = process.rm_items?.[0]?.rm_item_dcode; // array order = priority
   return {
     process_id: process.process_id,
     machine_ids: ids,
-    rm_item_dcodes: process.rm_items.map((r) => r.rm_item_dcode), // all RM, priority order as saved
+    rm_item_dcodes: firstRm != null ? [firstRm] : [],
     machine_status,
   };
 }
@@ -1860,7 +1863,7 @@ function StageRow({ stage, pick, disabled, onChange, estimate, estimateLoading, 
         }} />
       </td>
       <td className={TD}>
-        {/* Multiple Job Card ON → many machines, else one */}
+        {/* Default 1 machine. multi_jc ON → multi-select (add more); OFF → single only. */}
         <ListSelect
           key={`m-${pick.process_id}`}
           label="Machine"
@@ -1868,21 +1871,23 @@ function StageRow({ stage, pick, disabled, onChange, estimate, estimateLoading, 
           options={machineOptions}
           value={process?.multi_jc ? pick.machine_ids || [] : (pick.machine_ids || [])[0]}
           disabled={disabled || !process}
-          onChange={(v) => onChange({ machine_ids: Array.isArray(v) ? v : v == null ? [] : [v] })}
+          onChange={(v) => {
+            if (process?.multi_jc) onChange({ machine_ids: Array.isArray(v) ? v : v == null ? [] : [v] });
+            else onChange({ machine_ids: v == null ? [] : [v] });
+          }}
         />
         {process?.multi_jc ? <span className="mt-1 block text-[9px] font-bold uppercase text-indigo-600">Multiple job card</span> : null}
       </td>
       <td className={TD}>
         {hasRm ? (
-          // More than one RM → multi-select (all pre-selected, priority order), else single
+          // Priority-1 default; one wire only (switch wire1 ↔ wire2, never both).
           <ListSelect
             key={`r-${pick.process_id}`}
             label="RM"
-            multiple={rmOptions.length > 1}
             options={rmOptions}
-            value={rmOptions.length > 1 ? pick.rm_item_dcodes || [] : (pick.rm_item_dcodes || [])[0]}
+            value={(pick.rm_item_dcodes || [])[0]}
             disabled={disabled}
-            onChange={(v) => onChange({ rm_item_dcodes: Array.isArray(v) ? v : v == null ? [] : [v] })}
+            onChange={(v) => onChange({ rm_item_dcodes: v == null ? [] : [v] })}
           />
         ) : (
           <span className="text-[11px] text-slate-400">{JOB_CARD_PLAN_RM_EMPTY_EDIT}</span>

@@ -143,12 +143,7 @@ export function buildProcessPayload(stages, itemDcode) {
   };
 }
 
-/**
- * Compact stage → process → machine / RM editor.
- * `readOnly` = Prime preview (disabled).
- * A process picked in one stage is disabled in the other stages of the same block
- * (Finish may reuse Prime's processes — they are separate blocks).
- */
+/** Stage editor. Same process id once only — other stages, connecting, or `reservedIds` (prime → finish). */
 export default function ProcessStagesBlock({
   stages,
   onChange,
@@ -159,31 +154,37 @@ export default function ProcessStagesBlock({
   readOnly = false,
   accent = "indigo",
   emptyHint = null,
-  /** `compact` = "N selected"; `tags` = show each selected process name (default). */
   processSelectMode = "tags",
-  /** Extra helper filters — e.g. `{ prime: true }` or `{ fg: true }`. */
   processFilters = null,
   connectingId = null,
   onConnectingChange = null,
+  reservedIds = null,
 }) {
   const setStages = (next) => onChange(typeof next === "function" ? next(stages) : next);
-
   const connectingValue = Number(connectingId) > 0 ? Number(connectingId) : null;
+  const taken = new Set([
+    ...asList(reservedIds).map(String),
+    ...(connectingValue ? [String(connectingValue)] : []),
+    ...stages.flatMap((s) => asList(s.processIds).map(String)),
+  ]);
 
+  // Connecting: exactly 1 free option → auto-select; 2+ → user picks.
   useEffect(() => {
     if (readOnly || !onConnectingChange || connectingValue || !stages.some((s) => asList(s.processes).length)) return;
     let ok = true;
     processMasterService
-      .getViews({ page: 1, limit: 50, ...perms, filters: { approved: true, connectivity: true, ...(processFilters || {}) } })
+      .getViews({ page: 1, limit: 50, ...perms, filters: { approved: true, connectivity: true } })
       .then((res) => {
-        const list = asList(res?.data).filter((r) => Number(r?.proccode ?? r?.id) > 0);
-        if (ok && list.length === 1) onConnectingChange(Number(list[0].proccode ?? list[0].id));
+        const ids = asList(res?.data)
+          .map((r) => Number(r?.proccode ?? r?.id))
+          .filter((id) => id > 0 && !taken.has(String(id)));
+        if (ok && ids.length === 1) onConnectingChange(ids[0]);
       })
       .catch(() => {});
     return () => {
       ok = false;
     };
-  }, [connectingValue, readOnly, onConnectingChange, stages, perms, processFilters]);
+  }, [connectingValue, readOnly, onConnectingChange, stages, perms, reservedIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accentBorder = accent === "emerald" ? "border-emerald-200" : "border-indigo-200";
   const accentHead = accent === "emerald" ? "bg-emerald-50/60 border-emerald-100" : "bg-indigo-50/60 border-indigo-100";
@@ -257,15 +258,12 @@ export default function ProcessStagesBlock({
     );
   };
 
-  /** Disable processes used in another stage of this block; keep current stage selections enabled. */
-  const isProcessBlocked = (sIdx, item) => {
+  // Keep current picks enabled; block if already used elsewhere.
+  const blocked = (sIdx, item) => {
     const id = String(item?.proccode ?? item?.id);
-    if (stages[sIdx]?.processIds?.some((x) => String(x) === id)) return false;
-    for (let i = 0; i < stages.length; i++) {
-      if (i === sIdx) continue;
-      if (stages[i].processIds?.some((x) => String(x) === id)) return true;
-    }
-    return false;
+    if (sIdx >= 0 && asList(stages[sIdx]?.processIds).some((x) => String(x) === id)) return false;
+    if (sIdx < 0 && connectingValue && String(connectingValue) === id) return false;
+    return taken.has(id);
   };
 
   return (
@@ -329,8 +327,8 @@ export default function ProcessStagesBlock({
                 subLabelKey="path_label"
                 showDuplicateSubLabel
                 labelOnlyDisplay
-                isOptionDisabled={(item) => isProcessBlocked(sIdx, item)}
-                getOptionDisabledLabel={() => "In other stage"}
+                isOptionDisabled={(item) => blocked(sIdx, item)}
+                getOptionDisabledLabel={() => "Already used"}
               />
             </div>
 
@@ -445,6 +443,8 @@ export default function ProcessStagesBlock({
               subLabelKey="path_label"
               showDuplicateSubLabel
               labelOnlyDisplay
+              isOptionDisabled={(item) => blocked(-1, item)}
+              getOptionDisabledLabel={() => "Already used"}
             />
           </div>
         </div>

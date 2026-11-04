@@ -166,5 +166,6 @@ export function itemProcessDrawerTitle(kind, mode) {
   if (mode === "approve") return `Approve ${t.noun}`;
   if (mode === "view") return `View ${t.noun}`;
   if (mode === "edit") return `Edit ${t.noun}`;
+  if (mode === "clone") return `Clone ${t.noun}`;
   return t.new;
 }

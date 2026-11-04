@@ -59,6 +59,7 @@ export function mapPlanRowToBoardCard(r) {
     status: PROCESS_STATUS_LABELS[statusKey] || "Pending",
     date: planStart,
     shift,
+    stage_no: r.stage_no != null ? Number(r.stage_no) : null,
     /** prod_jc.jobcarddt — calendar: no occupy before this date on the machine */
     jobcarddt: r.jobcarddt ? String(r.jobcarddt).slice(0, 10) : null,
     est_shifts: estNum(r.est_shifts),
@@ -68,6 +69,8 @@ export function mapPlanRowToBoardCard(r) {
     /** Hours already in prod_entry (shift-end cron + hold). Drives FIFO remain. */
     logged_hours: Math.max(0, Number(r.logged_hours) || 0),
     estimate_date: planEnd,
+    mp_start: r.mp_start ? String(r.mp_start).slice(0, 10) : null,
+    mp_end: r.mp_end ? String(r.mp_end).slice(0, 10) : null,
     sys_start: r.sys_start ? String(r.sys_start).slice(0, 10) : null,
     sys_end: r.sys_end ? String(r.sys_end).slice(0, 10) : null,
     position: 0,

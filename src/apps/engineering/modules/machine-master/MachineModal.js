@@ -21,6 +21,25 @@ import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, 
 
 const ATTACH_ACCEPT = uploadAccept("eng_machine_master");
 
+const IMS_APPROVAL_TOGGLE =
+  "w-10 h-5.5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-emerald-400";
+
+function ImsRoundToggle({ checked, onChange, disabled = false, ariaLabel }) {
+  return (
+    <label className={`relative inline-flex items-center shrink-0 ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+      <input
+        type="checkbox"
+        checked={!!checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.checked)}
+        className="sr-only peer"
+      />
+      <div className={IMS_APPROVAL_TOGGLE} />
+    </label>
+  );
+}
+
 const FIELD_ORDER = ["macname", "macno", "macproccode", "cavity", "maccycletime_value", "setup_time_value"];
 const FIELD_INPUT_CLASS = "min-h-9 h-9 sm:h-[38px] text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 placeholder:opacity-100";
 
@@ -37,6 +56,7 @@ const INITIAL_FORM = {
   model: "",
   remark: "",
   industry_4_0: "",
+  is_active: true,
   approved: false,
 };
 
@@ -152,6 +172,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             model: row.model || "",
             remark: row.remark || "",
             industry_4_0: row.industry_4_0 || "",
+            is_active: row.is_active !== false,
             approved: isApprove ? (row.approved ?? false) : false,
           });
           setExistingAttachments(Array.isArray(row.attachments) ? row.attachments : []);
@@ -168,6 +189,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             model: editData.model || "",
             remark: editData.remark || "",
             industry_4_0: editData.industry_4_0 || "",
+            is_active: editData.is_active !== false,
             approved: isApprove ? (editData.approved ?? false) : false,
           });
           setExistingAttachments(Array.isArray(editData.attachments) ? editData.attachments : []);
@@ -185,6 +207,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
           model: editData.model || "",
           remark: editData.remark || "",
           industry_4_0: editData.industry_4_0 || "",
+          is_active: editData.is_active !== false,
         });
         setExistingAttachments([]);
       } else {
@@ -250,6 +273,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
       if (form.model) fd.append("model", form.model);
       if (form.remark) fd.append("remark", form.remark);
       fd.append("industry_4_0", String(form.industry_4_0 || "").trim());
+      fd.append("is_active", String(form.is_active !== false));
       fd.append("approved", String(!!finalApproved));
       if (removeAttachmentIds.length) {
         fd.append("remove_attachment_ids", JSON.stringify(removeAttachmentIds));
@@ -519,6 +543,13 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
 
         <div className="h-px bg-slate-100" />
 
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <span className="text-[11px] font-semibold text-slate-800">Active</span>
+          <ImsRoundToggle checked={form.is_active !== false} ariaLabel="Active" onChange={(v) => handleChange("is_active", v)} />
+        </div>
+
+        <div className="h-px bg-slate-100" />
+
         {showApproval ? (
           <div className={`p-3 rounded-xl border transition-all flex items-center justify-between ${form.approved ? "bg-emerald-600 border-emerald-700 shadow-sm" : "bg-slate-50 border-slate-200"}`}>
             <div className="flex items-center gap-3">
@@ -534,7 +565,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input type="checkbox" checked={!!form.approved} onChange={(e) => handleChange("approved", e.target.checked)} className="sr-only peer" />
-              <div className="w-10 h-5.5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-emerald-400" />
+              <div className={IMS_APPROVAL_TOGGLE} />
             </label>
           </div>
         ) : isApprove ? (

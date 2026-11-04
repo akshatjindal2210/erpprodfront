@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
@@ -342,13 +342,13 @@ function shiftFullHrs(shiftList, shiftNo) {
   return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
 }
 
-/** Earliest prod_jc.jobcarddt on this machine — dates before it are not selectable. */
+/** Earliest planable date on this machine (sys_start after prior stage, else jobcarddt). */
 function machineMinJobcarddt(cards, machineKey) {
   let min = null;
   for (const c of cards || []) {
     const mid = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
     if (mid !== String(machineKey)) continue;
-    const d = toDateKey(c.jobcarddt);
+    const d = toDateKey(c.sys_start || c.mp_start || c.jobcarddt);
     if (!d) continue;
     if (!min || d < min) min = d;
   }
@@ -380,9 +380,9 @@ function fmtMachineLabel(code, name) {
 }
 
 /**
- * Setup hours per cell (`${mac}:${date}:${sh}` → hours).
- * Allocates each JC's est_setup across its FIFO cells, chronologically,
- * on shifts where setting_allow is true. Rest of a cell = Run.
+ * Setup hours per cell (`${mac}:${date}:${sh}#${jc}` → hours).
+ * Only after JC Start (Running/Hold) — Planning manpower stays grey.
+ * Only on shifts with setting_allow=true; else whole cell = run.
  */
 function buildSetupHrsMap(occupiedMap, cards, shiftList) {
   const out = new Map();
@@ -390,13 +390,17 @@ function buildSetupHrsMap(occupiedMap, cards, shiftList) {
   const setupNeed = new Map();
   for (const c of cards || []) {
     const no = String(c.job_card_no || "").trim();
+    const st = String(c.status || "").toLowerCase();
+    /** Setup paints only after Start — not on Plan-only manpower. */
+    if (st !== "running" && st !== "hold") continue;
     const h = Math.max(0, Number(c.est_setup_seconds) || 0) / 3600;
     if (no && h > 0) setupNeed.set(no, h);
   }
   if (!setupNeed.size) return out;
+  /** Match Settings default: setting_allow off unless explicitly on. */
   const allowsSetup = (sh) => {
     const s = (shiftList || []).find((x) => Number(x.id) === Number(sh));
-    return !s || s.setting_allow == null ? true : !!s.setting_allow;
+    return !!s?.setting_allow;
   };
   const groups = new Map();
   occupiedMap.forEach((v, key) => {
@@ -437,6 +441,35 @@ function buildJcUsedHoursMap(occupiedMap, shiftList = []) {
       if (!jc) continue;
       const h = segFifoHours(seg, full);
       map.set(jc, Math.round(((map.get(jc) || 0) + h) * 100) / 100);
+    }
+  });
+  return map;
+}
+
+/**
+ * First calendar **column** (date + shift) this JC paints on a machine.
+ * Blue "JC start" = only that one cell — next shifts same day stay grey.
+ * Key = `${mac}:${jc}` → `${date}:${shift}`
+ */
+function buildJcFirstPaintCellMap(occupiedMap) {
+  const map = new Map();
+  if (!occupiedMap?.forEach) return map;
+  occupiedMap.forEach((v, key) => {
+    const [mac, date, shRaw] = String(key).split(":");
+    const sh = Number(shRaw);
+    if (!mac || !date || !Number.isFinite(sh)) return;
+    for (const seg of occSegs(v)) {
+      const jc = String(seg?.pjobcardno || "").trim();
+      if (!jc) continue;
+      const gk = `${mac}:${jc}`;
+      const cell = `${date}:${sh}`;
+      const prev = map.get(gk);
+      if (!prev) {
+        map.set(gk, cell);
+        continue;
+      }
+      const [pd, ps] = prev.split(":");
+      if (date < pd || (date === pd && sh < Number(ps))) map.set(gk, cell);
     }
   });
   return map;
@@ -496,11 +529,10 @@ function slotQty(card, runH, totalRunH) {
 
 /**
  * Simple calendar cell:
- * - Empty → + (locked if shift.setting_allow === false)
- * - First manpower with est_setup > 0 + setting_allow → BLUE setup (wins over use-date black)
- * - Use date (jobcarddt) without setup on that cell → black Use block
- * - Manpower run → grey JC block · done / plan / need
- * - Occupied cell with leftover hours → waste band, click → + next JC
+ * - Empty → + to plan manpower (always, if not past / before JC date)
+ * - setting_allow ON → new JC / next JC / setup OK
+ * - setting_allow OFF → only continue existing JC manpower (no new JC)
+ * - Blue → setup · JC start · multi JC · Grey → normal manpower
  */
 function ShiftCell({
   date,
@@ -509,9 +541,13 @@ function ShiftCell({
   machineKey,
   machineLabel,
   occupiedMap,
+  cards = [],
+  dateKeys = [],
+  shiftList = [],
   cardByJc = null,
   jcUsedMap = null,
   setupHrsMap = null,
+  jcFirstPaintCellMap = null,
   minJobcarddt,
   canAdd = false,
   isToday,
@@ -534,8 +570,8 @@ function ShiftCell({
   const occupied = segs.length > 0;
   const shiftHrs = Number(shiftMeta?.hours) > 0 ? Number(shiftMeta.hours) : SHIFT_HOURS;
   const shiftCode = shiftMeta?.code || shiftMeta?.short || `S${shift}`;
-  /** false → cannot start a new JC (setup/next) on this shift. */
-  const settingAllow = shiftMeta?.setting_allow !== false;
+  /** true only when Settings → shift has Setting allow on. Plan still OK when false. */
+  const settingAllow = !!shiftMeta?.setting_allow;
 
   const displayRows = [];
   for (let i = 0; i < segs.length; i += 1) {
@@ -553,19 +589,22 @@ function ShiftCell({
       const done = Math.max(0, Number(card?.logged_hours) || 0);
       const planned = Math.max(0, (Number(jcUsedMap?.get?.(jcKey)) || 0) - done);
       const setupH = Math.max(0, Number(setupHrsMap?.get?.(`${cellKey}#${jcKey}`)) || 0);
+      const cardSetupH = Math.max(0, Number(card?.est_setup_seconds) || 0) / 3600;
       row = {
         jcKey,
         jc: fmtJc(jcKey),
         hrs: 0,
         setupH,
+        cardSetupH,
         need,
         done,
         planned,
         item: card?.prime_item_code || card?.item_code || "",
         qty: Number(card?.qty) || 0,
         qtyTotal: Number(card?.qty_total) > 0 ? Number(card.qty_total) : Number(card?.qty) || 0,
-        totalRunH: Math.max(0.05, need - Math.max(0, Number(card?.est_setup_seconds) || 0) / 3600),
-        isUseDate: toDateKey(card?.jobcarddt) === date,
+        totalRunH: Math.max(0.05, need - cardSetupH),
+        /** JC start blue = first shift column only (not whole start day). */
+        isUseDate: jcFirstPaintCellMap?.get?.(`${machineKey}:${jcKey}`) === `${date}:${Number(shift)}`,
         isSetup: setupH > 0,
         ops: opsFromSeg(seg),
       };
@@ -585,11 +624,24 @@ function ShiftCell({
   const manpowerOnly = occupied && displayRows.length === 0;
   // Calendar shows JC only after manpower occupy — no auto “Use date” preview from jobcarddt.
   const runTone = CARD.run;
-  const setupTone = CARD.setup;
+  const blueTone = CARD.setup;
   const wasteTone = CARD.waste;
-  /** New manpower click on empty cell blocked when shift disallows setup. */
-  const canStartNew = canAdd && !locked && settingAllow;
-  const clickable = (!locked && (occupied || canStartNew)) || occupied;
+  const isMultiJc = displayRows.length > 1;
+  /**
+   * Empty cell: Setting allow → new JC OK.
+   * Setting off → only if a JC already started earlier on this machine (manpower continue).
+   */
+  const continuingJc =
+    !occupied && canAdd && !locked && !settingAllow
+      ? jcForAddAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, date, shift)
+      : null;
+  const canContinueOnly =
+    !!continuingJc &&
+    jcHasPriorManpower(occupiedMap, machineKey, continuingJc.job_card_no, date, shift);
+  const canPlanEmpty = canAdd && !locked && (settingAllow || canContinueOnly);
+  /** Next JC on leftover = setting — only when setting_allow. */
+  const canAddNextJc = canAdd && !locked && settingAllow;
+  const clickable = (!locked && (occupied || canPlanEmpty)) || occupied;
   const idleBg = locked ? C.bg2 : isToday ? TODAY_COLUMN.bodyBg : rowBg;
   const showDelete = Boolean(onRemoveSeg && !locked && occupied);
   const [tipPos, setTipPos] = useState(null);
@@ -597,8 +649,8 @@ function ShiftCell({
   const openPlan = (e, intent = "add", opts = {}) => {
     e?.stopPropagation?.();
     if (locked && !occupied) return;
-    /** New manpower blocked by shift.setting_allow (edit on existing still OK). */
-    if (intent === "add" && !occupied && !settingAllow) return;
+    if (!occupied && intent === "add" && !canPlanEmpty) return;
+    if (opts.fromWasteNext && !canAddNextJc) return;
     onPlanSlot?.({
       date,
       shift,
@@ -659,9 +711,11 @@ function ShiftCell({
                   color: runTone.text,
                   border: `1px solid ${runTone.border}`,
                 }}
+                title="Operator booked on this machine — no JC on this shift (stage not started yet, or clear with ×)"
               >
                 <p className="truncate text-[8px] font-black uppercase tracking-wide text-slate-500">{shiftCode}</p>
                 <p className="truncate text-[11px] font-black">Manpower</p>
+                <p className="truncate text-[8px] font-semibold text-slate-500">No JC yet</p>
                 <p className="truncate text-[9px] font-bold tabular-nums text-slate-600">{fmtH(shiftHrs)}</p>
                 {showDelete ? (
                   <button
@@ -679,24 +733,39 @@ function ShiftCell({
               </div>
             ) : null}
             {displayRows.map((row, ri) => {
-              // Setup blue first — use-date black must not hide first-slot setup.
               const isSetup = row.isSetup && settingAllow;
-              const isUse = row.isUseDate && !isSetup;
-              const t = isSetup ? setupTone : isUse ? CARD.use : runTone;
+              const isStart = row.isUseDate;
+              /** Blue: setup · JC start · multi JC — colour only; no "JC start" label. */
+              const isBlue = isSetup || isStart || isMultiJc;
+              const t = isBlue ? blueTone : runTone;
               const qtyLabel = fmtQty(row);
               const opsLabel = row.ops.map((o) => o.name).filter(Boolean).join(", ");
               const slotDetail = fmtSlotDetail(row.hrs, row.need);
               const allProgress = fmtProgress(row.done, row.planned, row.need);
-              const isStacked = displayRows.length > 1;
-              const showMeta = !isStacked || row.hrs >= Math.max(2.5, shiftHrs * 0.4);
-              const dimCls = isUse || isSetup ? "opacity-90" : "text-slate-600";
-              const dimClsSoft = isUse || isSetup ? "opacity-80" : "text-slate-500";
+              const showMeta = !isMultiJc || row.hrs >= Math.max(2.5, shiftHrs * 0.4);
+              const dimCls = isBlue ? "opacity-90" : "text-slate-600";
+              const dimClsSoft = isBlue ? "opacity-80" : "text-slate-500";
+              /** Face: always Setup + Run together when this cell has setup (colour = start). */
+              const setupShowH =
+                isSetup && row.setupH > 0.05
+                  ? row.setupH
+                  : isStart && row.cardSetupH > 0.05
+                    ? Math.min(row.cardSetupH, row.hrs || row.cardSetupH)
+                    : 0;
+              const runShowH =
+                setupShowH > 0.05
+                  ? Math.max(0, Math.round(((Number(row.hrs) || 0) - setupShowH) * 100) / 100)
+                  : 0;
+              const setupFace =
+                setupShowH > 0.05
+                  ? `Setup ${fmtH(setupShowH)} · Run ${fmtH(Math.max(0, runShowH))}`
+                  : "";
               return (
                 <div
                   key={row.jcKey || ri}
                   role={!locked ? "button" : undefined}
                   tabIndex={!locked ? 0 : undefined}
-                  title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${isSetup ? ` (Setup ${fmtH(row.setupH)}${row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""})` : ""}${allProgress ? `\nAll days ${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
+                  title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${setupFace ? ` · ${setupFace}` : ""}${allProgress ? `\nAll days ${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
                   className={`relative flex min-h-[2.5rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
                     showDelete ? "pr-5" : ""
                   } ${!locked ? "cursor-pointer hover:ring-2 hover:ring-indigo-400/80" : ""}`}
@@ -725,12 +794,10 @@ function ShiftCell({
                     <p className="shrink-0 text-[10px] font-black tabular-nums">{fmtH(row.hrs)}</p>
                   </div>
                   {row.item && showMeta ? (
-                    <p className={`truncate text-[9px] font-bold uppercase tracking-wide ${isUse || isSetup ? "opacity-90" : ""}`}>{row.item}</p>
+                    <p className={`truncate text-[9px] font-bold uppercase tracking-wide ${isBlue ? "opacity-90" : ""}`}>{row.item}</p>
                   ) : null}
-                  {isSetup && showMeta ? (
-                    <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">
-                      Setup {fmtH(row.setupH)}{row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""}
-                    </p>
+                  {setupFace && showMeta ? (
+                    <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">{setupFace}</p>
                   ) : null}
                   {slotDetail && showMeta ? (
                     <p className={`truncate text-[9px] font-bold tabular-nums ${dimCls}`}>{slotDetail}</p>
@@ -763,10 +830,10 @@ function ShiftCell({
             })}
             {freeHrs > 0.05 ? (
               <div
-                role={canStartNew ? "button" : undefined}
-                tabIndex={canStartNew ? 0 : -1}
+                role={canAddNextJc ? "button" : undefined}
+                tabIndex={canAddNextJc ? 0 : -1}
                 className={`relative flex min-h-[1.5rem] shrink-0 flex-col items-center justify-center rounded-md px-1 ${
-                  canStartNew ? "cursor-pointer hover:bg-slate-700/40" : "cursor-default"
+                  canAddNextJc ? "cursor-pointer hover:bg-slate-700/40" : "cursor-default"
                 }`}
                 style={{
                   flex: "0 0 auto",
@@ -774,32 +841,34 @@ function ShiftCell({
                   backgroundColor: wasteTone.bg,
                   color: wasteTone.text,
                   border: `1px dashed ${wasteTone.border}`,
-                  opacity: canStartNew ? 1 : 0.75,
+                  opacity: canAddNextJc ? 1 : 0.75,
                 }}
                 title={
-                  canStartNew
-                    ? `Waste ${fmtH(freeHrs)} — click + to add next JC manpower`
-                    : settingAllow
-                      ? `Waste ${fmtH(freeHrs)}`
-                      : `Waste ${fmtH(freeHrs)} — setup not allowed on ${shiftCode}`
+                  canAddNextJc
+                    ? `Waste ${fmtH(freeHrs)} — click to put next JC in these hours (Setting allow)`
+                    : !settingAllow
+                      ? `Waste ${fmtH(freeHrs)} — Setting off on ${shiftCode}, next JC nahi`
+                      : `Waste ${fmtH(freeHrs)}`
                 }
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!canStartNew) return;
+                  if (!canAddNextJc) return;
+                  /** Enable next JC on leftover hours first → both cards show (blue multi). */
+                  onFillWasteNext?.({ machineKey, date, shift: Number(shift) });
                   openPlan(e, "add", { fromWasteNext: true });
                 }}
                 onKeyDown={(e) => {
-                  if (!canStartNew) return;
+                  if (!canAddNextJc) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.stopPropagation();
+                    onFillWasteNext?.({ machineKey, date, shift: Number(shift) });
                     openPlan(e, "add", { fromWasteNext: true });
                   }
                 }}
               >
                 <span className="text-[9px] font-black tabular-nums leading-none">{fmtH(freeHrs)}</span>
                 <span className="text-[7px] font-bold uppercase leading-none tracking-wide">waste</span>
-                {canStartNew ? <span className="mt-0.5 text-[10px] font-bold leading-none">+ next</span> : null}
-                {!settingAllow ? <span className="mt-0.5 text-[7px] font-semibold uppercase leading-none">lock</span> : null}
+                {canAddNextJc ? <span className="mt-0.5 text-[10px] font-bold leading-none">+ next</span> : null}
               </div>
             ) : null}
           </div>
@@ -828,7 +897,23 @@ function ShiftCell({
                   ) : null}
                   {displayRows.map((row, ri) => {
                     const isSetup = row.isSetup && settingAllow;
+                    const isStart = row.isUseDate;
+                    const isBlue = isSetup || isStart || isMultiJc;
                     const qtyLabel = fmtQty(row);
+                    const setupShowH =
+                      isSetup && row.setupH > 0.05
+                        ? row.setupH
+                        : isStart && row.cardSetupH > 0.05
+                          ? Math.min(row.cardSetupH, row.hrs || row.cardSetupH)
+                          : 0;
+                    const runShowH =
+                      setupShowH > 0.05
+                        ? Math.max(0, Math.round(((Number(row.hrs) || 0) - setupShowH) * 100) / 100)
+                        : 0;
+                    const tipWhy =
+                      setupShowH > 0.05
+                        ? `Setup ${fmtH(setupShowH)} · Run ${fmtH(Math.max(0, runShowH))}`
+                        : `This shift ${fmtH(row.hrs)}`;
                     return (
                       <div key={row.jcKey} className={ri ? "mt-1.5 border-t border-slate-100 pt-1.5" : ""}>
                         <div className="flex items-baseline justify-between gap-2">
@@ -846,11 +931,9 @@ function ShiftCell({
                         ) : null}
                         <p
                           className="text-[10px] font-semibold"
-                          style={{ color: isSetup ? CARD.setup.bg : "#334155" }}
+                          style={{ color: isBlue ? CARD.setup.bg : "#334155" }}
                         >
-                          {isSetup
-                            ? `Setup ${fmtH(row.setupH)}${row.runH > 0.05 ? ` · Run ${fmtH(row.runH)}` : ""}`
-                            : `This shift ${fmtH(row.hrs)}`}
+                          {tipWhy}
                         </p>
                         {(() => {
                           const line = fmtSlotDetail(row.hrs, row.need);
@@ -871,7 +954,7 @@ function ShiftCell({
                     <div className="mt-1.5 border-t border-slate-100 pt-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[11px] font-bold uppercase text-slate-500">
-                          {settingAllow ? "Waste · + next" : "Waste · locked"}
+                          {canAddNextJc ? "Waste · + next" : !settingAllow ? "Waste · setting off" : "Waste"}
                         </span>
                         <span className="text-[11px] font-bold tabular-nums text-slate-600">{fmtH(freeHrs)}</span>
                       </div>
@@ -882,20 +965,25 @@ function ShiftCell({
               )
             : null}
         </>
-      ) : locked ? null : !settingAllow ? (
-        <span
-          className="flex h-6 items-center justify-center rounded px-1 text-[8px] font-black uppercase tracking-wider"
-          style={{ color: C.muted, border: `1px dashed ${C.line}` }}
-          title={`Setup not allowed on ${shiftCode}`}
-        >
-          lock
-        </span>
-      ) : (
+      ) : locked ? null : canPlanEmpty ? (
         <span
           className="flex h-7 w-7 items-center justify-center rounded text-[16px] font-medium"
           style={{ color: C.muted }}
+          title={
+            settingAllow
+              ? `Plan / new JC on ${shiftCode}`
+              : `Manpower only on ${shiftCode} (Setting off — continue existing JC)`
+          }
         >
           +
+        </span>
+      ) : (
+        <span
+          className="flex h-7 w-7 items-center justify-center rounded text-[10px] font-bold uppercase tracking-wide"
+          style={{ color: C.muted, opacity: 0.45 }}
+          title={`Setting off on ${shiftCode} — cannot add new JC (manpower only after JC started earlier)`}
+        >
+          —
         </span>
       )}
     </div>
@@ -1024,6 +1112,7 @@ export default function JobCardReportCalendar({
     () => buildJcUsedHoursMap(occupiedMap, shiftList),
     [occupiedMap, shiftList]
   );
+  const jcFirstPaintCellMap = useMemo(() => buildJcFirstPaintCellMap(occupiedMap), [occupiedMap]);
   const setupHrsMap = useMemo(
     () => buildSetupHrsMap(occupiedMap, cards, shiftList),
     [occupiedMap, cards, shiftList]
@@ -1550,9 +1639,13 @@ export default function JobCardReportCalendar({
                                 machineKey={mac.machineKey}
                                 machineLabel={fmtMachineLabel(mac.code, mac.name)}
                                 occupiedMap={occupiedMap}
+                                cards={cards}
+                                dateKeys={dateKeys}
+                                shiftList={shiftList}
                                 cardByJc={cardByJc}
                                 jcUsedMap={jcUsedMap}
                                 setupHrsMap={setupHrsMap}
+                                jcFirstPaintCellMap={jcFirstPaintCellMap}
                                 minJobcarddt={minJcDt}
                                 canAdd={canAdd}
                                 isToday={ymd === today}
@@ -1605,7 +1698,7 @@ export default function JobCardReportCalendar({
                   className="h-2.5 w-4 rounded-sm"
                   style={{
                     backgroundColor: item.swatch,
-                    boxShadow: item.key === "use" ? "inset 0 0 0 1px #FAFAFA" : undefined,
+                    boxShadow: undefined,
                   }}
                 />
               )}
