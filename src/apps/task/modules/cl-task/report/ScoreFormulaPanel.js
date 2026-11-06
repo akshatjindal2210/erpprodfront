@@ -9,11 +9,17 @@ function round1(n) {
   return Math.round(Number(n) * 10) / 10;
 }
 
+/** Average only days present in map (backend already omits Sunday / holiday). */
 function periodFromDayMap(dayPctByDate, dateCols = []) {
-  if (!dateCols.length) return null;
+  if (!dateCols.length || !dayPctByDate) return null;
   let sum = 0;
-  for (const ymd of dateCols) sum += Number(dayPctByDate?.[ymd]) || 0;
-  return round1(sum / dateCols.length);
+  let n = 0;
+  for (const ymd of dateCols) {
+    if (!Object.prototype.hasOwnProperty.call(dayPctByDate, ymd)) continue;
+    sum += Number(dayPctByDate[ymd]) || 0;
+    n += 1;
+  }
+  return n ? round1(sum / n) : null;
 }
 
 /** Average of visible users' period (from backend day maps). */

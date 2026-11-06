@@ -321,16 +321,24 @@ export default function CoilFinderDetailsSection({ coil }) {
         sub="Print QC report"
         actions={
           <>
-            <button
-              type="button"
-              disabled={printDisabled}
-              onClick={() => void handlePrintReport()}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-slate-700 border border-slate-200 rounded-md bg-white hover:bg-slate-50 disabled:opacity-50"
-              title="Print QC report"
-            >
-              {printBusy ? <Loader2 size={11} className="animate-spin" /> : <Printer size={11} />}
-              Print QC
-            </button>
+            <span className="relative inline-flex p-[1.5px] overflow-hidden rounded-md shrink-0">
+              <span
+                aria-hidden
+                // className="pointer-events-none absolute inset-[-60%] animate-spin [animation-duration:2.8s] bg-[conic-gradient(from_0deg,#059669_0%,#a7f3d0_28%,transparent_55%,#059669_100%)]" // Green For future use (pass)
+                className="pointer-events-none absolute inset-[-60%] animate-spin [animation-duration:2.8s] bg-[conic-gradient(from_0deg,#dc2626_0%,#fecaca_28%,transparent_55%,#dc2626_100%)]"
+              />
+              <button
+                type="button"
+                disabled={printDisabled}
+                onClick={() => void handlePrintReport()}
+                title="Print QC report"
+                // className="relative z-[1] inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase rounded-[5px] bg-emerald-50 text-emerald-700 disabled:opacity-50"  // Green For future use (pass)
+                className="relative z-[1] inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase rounded-[5px] bg-rose-50 text-rose-700 disabled:opacity-50"
+              >
+                {printBusy ? <Loader2 size={11} className="animate-spin" /> : <Printer size={11} />}
+                Print QC
+              </button>
+            </span>
           </>
         }
       >

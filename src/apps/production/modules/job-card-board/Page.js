@@ -387,81 +387,13 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   /** Calendar manpower map: `${maccode}:${date}:${shift}` → emp/hrs (JC attached live). */
   const [occupiedMap, setOccupiedMap] = useState(() => new Map());
   /**
-   * Cells where user clicked waste (+) to place the next JC on leftover hours.
-   * Default FIFO keeps leftover as waste — never auto mid-shift next.
+   * Next JC on leftover = FIFO calc when THIS day+shift has setting_allow
+   * (never JC-level). Threshold = MIN_NEXT_JC_HOURS in board.js (change 0/1/2 there).
+   * No session / extra table — manpower date+shift already stored; hours from plan remain.
+   * Waste "+ next" click only opens the manpower drawer.
    */
-  const [allowNextKeys, setAllowNextKeys] = useState(() => {
-    try {
-      const raw = sessionStorage.getItem("production.cal.allowNextJc");
-      const arr = raw ? JSON.parse(raw) : [];
-      return new Set(Array.isArray(arr) ? arr.map(String) : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const persistAllowNext = useCallback((next) => {
-    setAllowNextKeys(next);
-    try {
-      sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...next]));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  useEffect(() => {
-    /**
-     * Migration: older UI enabled next-JC preview before save.
-     * Clear legacy transient keys once so unsaved previews do not persist.
-     */
-    try {
-      if (sessionStorage.getItem("production.cal.allowNextJc.v2") === "1") return;
-      sessionStorage.setItem("production.cal.allowNextJc.v2", "1");
-      sessionStorage.removeItem("production.cal.allowNextJc");
-      setAllowNextKeys(new Set());
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  const onFillWasteNext = useCallback(
-    ({ machineKey, date, shift }) => {
-      const d = String(date || "").slice(0, 10);
-      const s = Number(shift);
-      if (!machineKey || !d || !Number.isFinite(s)) return;
-      /** Next JC on same shift = setting — only when shift.setting_allow. */
-      const meta = (calShifts || []).find((x) => Number(x.id) === s);
-      if (!meta?.setting_allow) return;
-      const key = `${machineKey}:${d}:${s}`;
-      setAllowNextKeys((prev) => {
-        if (prev.has(key)) return prev;
-        const n = new Set(prev);
-        n.add(key);
-        try {
-          sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
-        } catch {
-          /* ignore */
-        }
-        return n;
-      });
-    },
-    [calShifts]
-  );
-  /** × on 2nd+ JC in a cell — drop next only; keep manpower + first JC. */
-  const onRevokeWasteNext = useCallback(({ machineKey, date, shift }) => {
-    const d = String(date || "").slice(0, 10);
-    const s = Number(shift);
-    if (!machineKey || !d || !Number.isFinite(s)) return;
-    const key = `${machineKey}:${d}:${s}`;
-    setAllowNextKeys((prev) => {
-      if (!prev.has(key)) return prev;
-      const n = new Set(prev);
-      n.delete(key);
-      try {
-        sessionStorage.setItem("production.cal.allowNextJc", JSON.stringify([...n]));
-      } catch {
-        /* ignore */
-      }
-      return n;
-    });
-  }, []);
+  const onFillWasteNext = useCallback(() => {}, []);
+  const onRevokeWasteNext = useCallback(() => {}, []);
   const shiftsPerDay = Math.max(1, calShifts.length);
   const hoursPerShift = useMemo(() => {
     if (!calShifts.length) return SHIFT_HOURS;
@@ -470,8 +402,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   }, [calShifts]);
 
   const liveOccupiedMap = useMemo(
-    () => attributeFifoJcToOccupied(occupiedMap, cards, calShifts, { allowNextKeys }),
-    [occupiedMap, cards, calShifts, allowNextKeys]
+    () => attributeFifoJcToOccupied(occupiedMap, cards, calShifts),
+    [occupiedMap, cards, calShifts]
   );
   const boardRef = useRef(null);
 
@@ -500,7 +432,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       const rows = Array.isArray(res?.data) ? res.data : [];
       const next = new Map();
       for (const r of rows) {
-        /** Compact: m d s i e n h q — JC attached live from board FIFO. */
+        /** Compact: m d s i e n — JC attached live from board FIFO. */
         const mac = r.m ?? r.maccode;
         const d = String(r.d || r.plan_date || r.pdate || "").slice(0, 10);
         const shiftNo = Number(r.s ?? r.shift_no ?? r.shift);
@@ -647,18 +579,11 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   );
 
   const onShiftRemoved = useCallback(async () => {
-    if (shiftRemove?.machineKey && shiftRemove?.date != null && shiftRemove?.shift != null) {
-      const key = `${shiftRemove.machineKey}:${String(shiftRemove.date).slice(0, 10)}:${Number(shiftRemove.shift)}`;
-      if (allowNextKeys.has(key)) {
-        const n = new Set(allowNextKeys);
-        n.delete(key);
-        persistAllowNext(n);
-      }
-    }
+    /** DB deleteShiftOp clears allow_next for the cell; reload refreshes keys. */
+    await load({ silent: true });
     if (occupancyFrom && occupancyTo) await reloadOccupancy(occupancyFrom, occupancyTo);
-    load();
     setShiftRemove(null);
-  }, [shiftRemove, allowNextKeys, persistAllowNext, occupancyFrom, occupancyTo, reloadOccupancy, load]);
+  }, [occupancyFrom, occupancyTo, reloadOccupancy, load]);
 
   useEffect(() => {
     if (!occupancyFrom || !occupancyTo) {
@@ -996,18 +921,12 @@ export default function JobCardBoardPage({ initialView = "board" }) {
           canEdit={canEdit && !planSlot?.viewOnly}
           canDelete={canDelete && !planSlot?.viewOnly}
           onClose={() => setPlanSlot(null)}
-          onSaved={(meta) => {
-            if (meta?.fromWasteNext && meta?.machineKey && meta?.date && Number.isFinite(Number(meta?.shift))) {
-              onFillWasteNext({
-                machineKey: meta.machineKey,
-                date: meta.date,
-                shift: Number(meta.shift),
-              });
-            }
+          onSaved={async () => {
+            /** Load plan lines first, then occupancy — avoids painting a cell the DB no longer has. */
+            await load({ silent: true });
             if (occupancyFrom && occupancyTo) {
-              reloadOccupancy(occupancyFrom, occupancyTo);
+              await reloadOccupancy(occupancyFrom, occupancyTo);
             }
-            load();
           }}
         />
       ) : null}

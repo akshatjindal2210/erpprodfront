@@ -519,16 +519,23 @@ export default function ClTaskReportPage() {
     }
     /**
      * Score % = average of visible users' period %.
-     * Prefer average of backend day_pct_by_date over visible date columns
-     * (so Users / From–To filters update without Search).
+     * Only days present in backend day_pct_by_date (Sunday / holiday already excluded).
      */
     const periodParts = [];
     for (const u of filteredUsers) {
       const cols = visibleDateColumns || [];
       if (cols.length && u.day_pct_by_date && typeof u.day_pct_by_date === "object") {
         let sum = 0;
-        for (const ymd of cols) sum += Number(u.day_pct_by_date[ymd]) || 0;
-        periodParts.push(Math.round((sum / cols.length) * 10) / 10);
+        let n = 0;
+        for (const ymd of cols) {
+          if (!Object.prototype.hasOwnProperty.call(u.day_pct_by_date, ymd)) continue;
+          sum += Number(u.day_pct_by_date[ymd]) || 0;
+          n += 1;
+        }
+        if (n) periodParts.push(Math.round((sum / n) * 10) / 10);
+        else if (u.period_score_pct != null && Number.isFinite(Number(u.period_score_pct))) {
+          periodParts.push(Number(u.period_score_pct));
+        }
       } else if (u.period_score_pct != null && Number.isFinite(Number(u.period_score_pct))) {
         periodParts.push(Number(u.period_score_pct));
       }
@@ -662,6 +669,7 @@ export default function ClTaskReportPage() {
           dateFrom={clientFrom || rangeFrom}
           dateTo={clientTo || rangeTo}
           dateColumns={visibleDateColumns}
+          holidayDates={data?.holiday_dates || []}
           loading={loading}
           onSelectTask={setSelectedTask}
         />

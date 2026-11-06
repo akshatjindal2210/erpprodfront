@@ -147,6 +147,12 @@ export default function MachineMasterPage() {
     ["Setup Time", "setup_time", (v) => (
       <span className="font-black text-slate-700 text-[11px]">{formatDuration(v)}</span>
     ), { width: "100px", align: "center", copyValue: (row) => formatDuration(row.setup_time) }],
+    ["Plan %", "plan_pct", (v) => (
+      <span className="font-black text-slate-700 text-[11px] tabular-nums">{v ?? 80}</span>
+    ), { width: "80px", align: "center" }],
+    ["Prod %", "prod_pct", (v) => (
+      <span className="font-black text-slate-700 text-[11px] tabular-nums">{v ?? 80}</span>
+    ), { width: "80px", align: "center" }],
     ["Make", "make", (v) => <span className="text-[10px] text-slate-500 uppercase">{v || "—"}</span>, { width: "110px" }],
     ["Model", "model", (v) => <span className="text-[10px] text-slate-500 uppercase">{v || "—"}</span>, { width: "110px" }],
     ["Industry 4.0", "industry_4_0", (v) => (

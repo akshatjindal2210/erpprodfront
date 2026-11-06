@@ -24,20 +24,20 @@ export function useSyncAuthSession() {
   useEffect(() => {
     if (userId) {
       setSessionReady(true);
-      return;
+      return undefined;
     }
 
     const isLoginPage = pathname === "/login" || pathname?.startsWith("/login/");
     if (isLoginPage) {
       setSessionReady(true);
-      return;
+      return undefined;
     }
 
     // After intentional/forced logout — cookie already cleared; do not call /me.
     if (typeof window !== "undefined" && sessionStorage.getItem("imp_skip_auth_sync") === "1") {
       sessionStorage.removeItem("imp_skip_auth_sync");
       setSessionReady(true);
-      return;
+      return undefined;
     }
 
     let active = true;

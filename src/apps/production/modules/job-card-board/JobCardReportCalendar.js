@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
@@ -382,7 +382,8 @@ function fmtMachineLabel(code, name) {
 /**
  * Setup hours per cell (`${mac}:${date}:${sh}#${jc}` → hours).
  * Only after JC Start (Running/Hold) — Planning manpower stays grey.
- * Only on shifts with setting_allow=true; else whole cell = run.
+ * Setup band only on day+shift cells with setting_allow (never JC-level flag).
+ * Else whole cell = run. Setup hours themselves still come from JC est_setup.
  */
 function buildSetupHrsMap(occupiedMap, cards, shiftList) {
   const out = new Map();
@@ -397,15 +398,15 @@ function buildSetupHrsMap(occupiedMap, cards, shiftList) {
     if (no && h > 0) setupNeed.set(no, h);
   }
   if (!setupNeed.size) return out;
-  /** Match Settings default: setting_allow off unless explicitly on. */
-  const allowsSetup = (sh) => {
+  /** Day+shift: setting_allow + active that calendar day. */
+  const allowsSetup = (date, sh) => {
     const s = (shiftList || []).find((x) => Number(x.id) === Number(sh));
-    return !!s?.setting_allow;
+    return !!s?.setting_allow && isShiftActiveOnDate(s, date);
   };
   const groups = new Map();
   occupiedMap.forEach((v, key) => {
     const [mac, date, sh] = String(key).split(":");
-    if (!mac || !date || !allowsSetup(sh)) return;
+    if (!mac || !date || !allowsSetup(date, sh)) return;
     const full = shiftFullHrs(shiftList, sh);
     for (const seg of occSegs(v)) {
       const jc = String(seg?.pjobcardno || "").trim();
@@ -570,8 +571,8 @@ function ShiftCell({
   const occupied = segs.length > 0;
   const shiftHrs = Number(shiftMeta?.hours) > 0 ? Number(shiftMeta.hours) : SHIFT_HOURS;
   const shiftCode = shiftMeta?.code || shiftMeta?.short || `S${shift}`;
-  /** true only when Settings → shift has Setting allow on. Plan still OK when false. */
-  const settingAllow = !!shiftMeta?.setting_allow;
+  /** Day+shift level (mst shifts.setting_allow) — never JC-level. Plan still OK when false. */
+  const settingAllow = !!shiftMeta?.setting_allow && isShiftActiveOnDate(shiftMeta, date);
 
   const displayRows = [];
   for (let i = 0; i < segs.length; i += 1) {
@@ -619,6 +620,11 @@ function ShiftCell({
     r.slotQty = slotQty(cardByJc?.get?.(r.jcKey) || null, r.runH, r.totalRunH);
   }
 
+  /**
+   * Waste hours on this cell (display):
+   *   freeHrs = max(0, shiftHrs − sum(JC fifo hours on cell))
+   * Example: shift 10h, JC slices 5.4h → waste 4.6h ("4.6h WASTE + next" when setting_allow).
+   */
   const jcHrsTotal = Math.round(displayRows.reduce((a, r) => a + (Number(r.hrs) || 0), 0) * 100) / 100;
   const freeHrs = occupied ? Math.max(0, Math.round((shiftHrs - jcHrsTotal) * 100) / 100) : 0;
   const manpowerOnly = occupied && displayRows.length === 0;
@@ -639,7 +645,7 @@ function ShiftCell({
     !!continuingJc &&
     jcHasPriorManpower(occupiedMap, machineKey, continuingJc.job_card_no, date, shift);
   const canPlanEmpty = canAdd && !locked && (settingAllow || canContinueOnly);
-  /** Next JC on leftover = setting — only when setting_allow. */
+  /** Next JC on leftover — only when THIS day+shift has setting_allow. */
   const canAddNextJc = canAdd && !locked && settingAllow;
   const clickable = (!locked && (occupied || canPlanEmpty)) || occupied;
   const idleBg = locked ? C.bg2 : isToday ? TODAY_COLUMN.bodyBg : rowBg;
@@ -742,7 +748,7 @@ function ShiftCell({
               const opsLabel = row.ops.map((o) => o.name).filter(Boolean).join(", ");
               const slotDetail = fmtSlotDetail(row.hrs, row.need);
               const allProgress = fmtProgress(row.done, row.planned, row.need);
-              const showMeta = !isMultiJc || row.hrs >= Math.max(2.5, shiftHrs * 0.4);
+              /** Multi-JC: always show item / hours / ops / qty on every slice (even 2.2h). */
               const dimCls = isBlue ? "opacity-90" : "text-slate-600";
               const dimClsSoft = isBlue ? "opacity-80" : "text-slate-500";
               /** Face: always Setup + Run together when this cell has setup (colour = start). */
@@ -766,11 +772,11 @@ function ShiftCell({
                   role={!locked ? "button" : undefined}
                   tabIndex={!locked ? 0 : undefined}
                   title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${setupFace ? ` · ${setupFace}` : ""}${allProgress ? `\nAll days ${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
-                  className={`relative flex min-h-[2.5rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
+                  className={`relative flex min-h-[3.25rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
                     showDelete ? "pr-5" : ""
                   } ${!locked ? "cursor-pointer hover:ring-2 hover:ring-indigo-400/80" : ""}`}
                   style={{
-                    /** Equal split for every JC — same proper detail on every card. */
+                    /** Equal share so every multi-JC card has room for full details. */
                     flex: "1 1 0",
                     backgroundColor: t.bg,
                     color: t.text,
@@ -793,17 +799,17 @@ function ShiftCell({
                     <p className="min-w-0 truncate font-mono text-[11px] font-black tracking-tight">{row.jc}</p>
                     <p className="shrink-0 text-[10px] font-black tabular-nums">{fmtH(row.hrs)}</p>
                   </div>
-                  {row.item && showMeta ? (
+                  {row.item ? (
                     <p className={`truncate text-[9px] font-bold uppercase tracking-wide ${isBlue ? "opacity-90" : ""}`}>{row.item}</p>
                   ) : null}
-                  {setupFace && showMeta ? (
+                  {setupFace ? (
                     <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">{setupFace}</p>
                   ) : null}
-                  {slotDetail && showMeta ? (
+                  {slotDetail ? (
                     <p className={`truncate text-[9px] font-bold tabular-nums ${dimCls}`}>{slotDetail}</p>
                   ) : null}
-                  {opsLabel && showMeta ? <p className={`truncate text-[8px] font-medium capitalize ${dimClsSoft}`}>{opsLabel}</p> : null}
-                  {qtyLabel && showMeta ? <p className={`truncate text-[8px] font-bold tabular-nums ${dimClsSoft}`}>Qty {qtyLabel}</p> : null}
+                  {opsLabel ? <p className={`truncate text-[8px] font-medium capitalize ${dimClsSoft}`}>{opsLabel}</p> : null}
+                  {qtyLabel ? <p className={`truncate text-[8px] font-bold tabular-nums ${dimClsSoft}`}>Qty {qtyLabel}</p> : null}
                   {showDelete ? (
                     <button
                       type="button"

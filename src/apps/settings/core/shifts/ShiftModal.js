@@ -12,7 +12,9 @@ import OverlayModal from "@/ui/primitives/OverlayModal";
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 
-export default function ShiftModal({ open, onClose, onSuccess, editData }) {
+export default function ShiftModal({ open, onClose, onSuccess, editData, mode = "add" }) {
+  const isEdit = mode === "edit";
+  const isClone = mode === "clone";
   const [loading, setLoading] = useState(false);
   useEscapeKey(onClose, open);
   const [form, setForm] = useState({
@@ -25,9 +27,10 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
   });
 
   useEffect(() => {
-    if (editData) {
+    if (editData && (isEdit || isClone)) {
       setForm({
-        code: editData.code || "",
+        /** Clone → blank code (must be unique); keep times / days / flags. */
+        code: isClone ? "" : editData.code || "",
         start_time: shiftTimeToInputValue(editData.start_time),
         end_time: shiftTimeToInputValue(editData.end_time),
         lunch: !!editData.lunch,
@@ -44,7 +47,7 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
         active_days: ALL_DAYS,
       });
     }
-  }, [editData, open]);
+  }, [editData, open, isEdit, isClone]);
 
   if (!open) return null;
 
@@ -70,10 +73,10 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
         setting_allow: !!form.setting_allow,
         active_days: [...form.active_days].sort((a, b) => a - b),
       };
-      const res = editData
+      const res = isEdit
         ? await shiftService.update(editData.id, body)
         : await shiftService.create(body);
-      toast.success(res?.message || "Saved");
+      toast.success(res?.message || (isClone ? "Cloned" : "Saved"));
       onSuccess();
       onClose();
     } catch (err) {
@@ -97,7 +100,7 @@ export default function ShiftModal({ open, onClose, onSuccess, editData }) {
               <Clock size={16} className="text-white" />
             </div>
             <h3 className="text-sm font-black uppercase tracking-tight text-slate-800">
-              {editData ? "Edit Shift" : "New Shift"}
+              {isClone ? "Clone Shift" : isEdit ? "Edit Shift" : "New Shift"}
             </h3>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600">

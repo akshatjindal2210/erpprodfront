@@ -16,6 +16,7 @@ Daily Prod (stickers) → Boxes → Store In → Forwarding Note (reserve) → S
 
 | Screen                     | File                                                   |
 |----------------------------|--------------------------------------------------------|
+| **Formulas** (shortage / auto deviation / packing / audit / …) | [../formula.md](../formula.md) Section 2 |
 | Dashboard                  | [dashboard.md](./dashboard.md)                         |
 | **Internal API (all apps)** | [internal-api-imsdata.md](./internal-api-imsdata.md)  |
 | Product Master             | [product-master.md](./product-master.md)               |

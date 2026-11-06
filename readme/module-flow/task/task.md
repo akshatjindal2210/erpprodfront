@@ -12,6 +12,7 @@ Task / CL / red-ticket app. Deletes are **HARD** (no `is_deleted` on Task tables
 
 | Screen          | File                                       |
 |-----------------|--------------------------------------------|
+| **Formulas** (CL Score %) | [../formula.md](../formula.md) Section 6 |
 | Dashboard       | [dashboard.md](./dashboard.md)             |
 | Tasks           | [tasks.md](./tasks.md)                     |
 | Reports         | [reports.md](./reports.md)                 |

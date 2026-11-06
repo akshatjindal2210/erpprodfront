@@ -9,6 +9,11 @@ import { appConfigService } from "@/apps/settings/lib/services/appConfigService"
 
 export const SELECT_H = "h-8";
 
+/** Default MC → "All" sentinel (saved as flag, not every machine id). */
+export const ALL_MC_ID = "all";
+export const isAllMcPick = (machines) => asList(machines).some((m) => String(m?.machine_id ?? m).toLowerCase() === ALL_MC_ID);
+export const allMcOption = () => ({ machine_id: ALL_MC_ID, machine_label: "All" });
+
 const RM_CONFIG_KEY = "prime_item_rm_wire_selectable";
 
 /** App config `prime_item_rm_wire_selectable`: true → RM dropdown; false / null → prime item's RM shown locked. */
@@ -89,16 +94,24 @@ export function stagesFromJson(processJson, itemRm = null) {
   const stages = asList(processJson?.stages);
   if (!stages.length) return [createNewStage()];
   const mapped = stages.map((st) => {
-    const processes = asList(st.processes).map((p) => ({
-      process_id: p.process_id,
-      process_name: p.process_name || `Process ${p.process_id}`,
-      ...processFlags(p), // Process Master flags, live (rm_wire false → no RM items)
-      machines: asList(p.machines).map((m) => ({
-        machine_id: m.machine_id,
-        machine_label: m.machine_label || `Machine ${m.machine_id}`,
-      })),
-      rm_items: normalizeRmItems(p.rm_items),
-    }));
+    const processes = asList(st.processes).map((p) => {
+      const flags = processFlags(p);
+      const listed = asList(p.machines);
+      const allMc = p.all_mc === true || (flags.default_mc === true && flags.inhouse === true && !listed.length);
+      return {
+        process_id: p.process_id,
+        process_name: p.process_name || `Process ${p.process_id}`,
+        ...flags,
+        all_mc: allMc,
+        machines: allMc
+          ? [allMcOption()]
+          : listed.map((m) => ({
+              machine_id: m.machine_id,
+              machine_label: m.machine_label || `Machine ${m.machine_id}`,
+            })),
+        rm_items: normalizeRmItems(p.rm_items),
+      };
+    });
     return {
       key: `stage-${++uid}`,
       processIds: processes.map((p) => p.process_id),
@@ -112,6 +125,28 @@ export function stagesFromJson(processJson, itemRm = null) {
 /** Process Master "Machine" (inhouse) ON → machines required; OFF → skip (FG / Prime only). */
 function needsMachines(p) {
   return p?.inhouse !== false;
+}
+
+/** Shared chip shell — matches SearchableSelect "Already used" size. */
+const PROCESS_FLAG_CHIP =
+  "px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide border";
+
+/** Inhouse / Jobwork badges for process dropdown options (Process Master flags). */
+function processFlagBadges(item) {
+  const badges = [];
+  if (item?.inhouse === true) {
+    badges.push({
+      label: "IH",
+      className: `${PROCESS_FLAG_CHIP} bg-emerald-100 text-emerald-800 border-emerald-300`,
+    });
+  }
+  if (item?.jobwork === true) {
+    badges.push({
+      label: "JW",
+      className: `${PROCESS_FLAG_CHIP} bg-amber-100 text-amber-800 border-amber-300`,
+    });
+  }
+  return badges;
 }
 
 /** First problem in the stages (toast text), else null. */
@@ -130,15 +165,19 @@ export function buildProcessPayload(stages, itemDcode) {
     item_dcode: itemDcode,
     stages: stages.map((stage, sIdx) => ({
       stage_no: sIdx + 1,
-      processes: stage.processes.map((p, pIdx) => ({
-        process_id: p.process_id,
-        process_name: p.process_name,
-        process_order: pIdx + 1,
-        // Machine OFF in Process Master → empty (same as RM wire OFF → no RM)
-        machines: needsMachines(p) ? asList(p.machines) : [],
-        // Respect user unselect — do not re-inject Item RM Master defaults on save
-        rm_items: p.rm_wire === false ? [] : asList(p.rm_items),
-      })),
+      processes: stage.processes.map((p, pIdx) => {
+        const allMc = needsMachines(p) && (p.all_mc === true || isAllMcPick(p.machines));
+        return {
+          process_id: p.process_id,
+          process_name: p.process_name,
+          process_order: pIdx + 1,
+          all_mc: allMc,
+          // All → no machine ids; Machine OFF → empty
+          machines: !needsMachines(p) || allMc ? [] : asList(p.machines),
+          // Respect user unselect — do not re-inject Item RM Master defaults on save
+          rm_items: p.rm_wire === false ? [] : asList(p.rm_items),
+        };
+      }),
     })),
   };
 }
@@ -218,12 +257,15 @@ export default function ProcessStagesBlock({
             return { ...existing, process_name: name };
           }
           // Flags come from Process Master (helper row). RM wire OFF → this process gets no RM items.
+          // Default MC ON → start with All (saved as flag, not every machine id).
           const flags = row ? processFlags(row) : {};
+          const defaultMc = flags.default_mc === true;
           return {
             process_id: id,
             process_name: name,
             ...flags,
-            machines: [],
+            all_mc: defaultMc,
+            machines: defaultMc ? [allMcOption()] : [],
             rm_items: flags.rm_wire === false ? [] : normalizeRmItems(defaultRm),
           };
         });
@@ -329,6 +371,7 @@ export default function ProcessStagesBlock({
                 labelOnlyDisplay
                 isOptionDisabled={(item) => blocked(sIdx, item)}
                 getOptionDisabledLabel={() => "Already used"}
+                getOptionBadges={processFlagBadges}
               />
             </div>
 
@@ -352,13 +395,45 @@ export default function ProcessStagesBlock({
                     accentBadge={accentBadge}
                     onRemove={() => handleRemoveProcess(sIdx, pIdx)}
                     onUpdateMachines={(ids, rows) => {
-                      updateProcessData(
-                        sIdx,
-                        pIdx,
-                        "machines",
-                        mapOptions(ids, rows, proc.machines, "machine_id", "machine_label", (r, id) =>
-                          r?.label || r?.name || `Machine ${id}`
-                        )
+                      const list = asList(ids);
+                      const hasAll = list.some((id) => String(id).toLowerCase() === ALL_MC_ID);
+                      const prevAll = isAllMcPick(proc.machines);
+                      let nextMachines;
+                      if (proc.default_mc && hasAll) {
+                        // All exclusive: fresh All (or All alone) → only All; else drop All keep specifics
+                        nextMachines =
+                          !prevAll || list.length === 1
+                            ? [allMcOption()]
+                            : mapOptions(
+                                list.filter((id) => String(id).toLowerCase() !== ALL_MC_ID),
+                                rows,
+                                proc.machines,
+                                "machine_id",
+                                "machine_label",
+                                (r, id) => r?.label || r?.name || `Machine ${id}`
+                              );
+                      } else {
+                        nextMachines = mapOptions(
+                          list.filter((id) => String(id).toLowerCase() !== ALL_MC_ID),
+                          rows,
+                          proc.machines,
+                          "machine_id",
+                          "machine_label",
+                          (r, id) => r?.label || r?.name || `Machine ${id}`
+                        );
+                      }
+                      setStages((prev) =>
+                        prev.map((stage, i) => {
+                          if (i !== sIdx) return stage;
+                          return {
+                            ...stage,
+                            processes: stage.processes.map((pr, j) =>
+                              j === pIdx
+                                ? { ...pr, machines: nextMachines, all_mc: isAllMcPick(nextMachines) }
+                                : pr
+                            ),
+                          };
+                        })
                       );
                     }}
                     onUpdateRm={(ids, rows) => {
@@ -445,6 +520,7 @@ export default function ProcessStagesBlock({
               labelOnlyDisplay
               isOptionDisabled={(item) => blocked(-1, item)}
               getOptionDisabledLabel={() => "Already used"}
+              getOptionBadges={processFlagBadges}
             />
           </div>
         </div>
@@ -505,10 +581,27 @@ function ProcessRow({
             value={proc.machines.map((m) => m.machine_id)}
             placeholder="Machines…"
             onChange={onUpdateMachines}
-            fetchService={(params) =>
-              machineMasterService.getViews({ ...params, ...perms, filters: { macproccode: proc.process_id } })
-            }
+            fetchService={async (params) => {
+              const res = await machineMasterService.getViews({
+                ...params,
+                ...perms,
+                filters: { macproccode: proc.process_id },
+              });
+              // Default MC → pin All at top (saved as flag; no machine ids)
+              if (!proc.default_mc) return res;
+              const page = Number(params?.page ?? 1);
+              const q = String(params?.search ?? params?.q ?? "").trim().toLowerCase();
+              const allRow = { maccode: ALL_MC_ID, label: "All", name: "All" };
+              if (page > 1) return res;
+              if (q && q !== ALL_MC_ID && !"all".startsWith(q)) return res;
+              const data = asList(res?.data ?? res);
+              return {
+                ...(res && typeof res === "object" && !Array.isArray(res) ? res : { data }),
+                data: [allRow, ...data.filter((r) => String(r?.maccode) !== ALL_MC_ID)],
+              };
+            }}
             getByIdService={async (id) => {
+              if (String(id).toLowerCase() === ALL_MC_ID) return { maccode: ALL_MC_ID, label: "All", name: "All" };
               const res = await machineMasterService.getViewById(id, perms);
               const row = res?.data ?? res ?? null;
               if (row) return row;

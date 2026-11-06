@@ -58,6 +58,11 @@ export const ENDPOINTS = {
   ENTRY: {
     LIST: "/production/entry/list",
     GET: "/production/entry/get",
+    SHIFTS: "/production/entry/shifts",
+    JC_PLAN: "/production/entry/jc-plan",
+    JCS_BY_MACHINE: "/production/entry/jcs-by-machine",
+    SHIFT_OPS: "/production/entry/shift-ops",
+    EMPLOYEES: "/production/entry/employees",
     CREATE: "/production/entry/create",
     UPDATE: "/production/entry/update",
     DELETE: "/production/entry/delete",

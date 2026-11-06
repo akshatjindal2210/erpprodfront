@@ -27,6 +27,16 @@ export function shiftsForDate(shifts, ymd) {
 /** Board / Calendar permission module (not Maintain Job Card). */
 export const PLANNING_MODULE = "production_planning";
 export { SHIFT_HOURS, isValidShift };
+/**
+ * Min leftover hours on a day/shift cell before FIFO starts the next JC
+ * (only when that day+shift has setting_allow — never JC-level).
+ * Change here later: 0 / 1 / 2 …
+ *   0 → any leftover > ~0.05h takes next JC
+ *   1 → default (skip sub-hour float crumbs)
+ *   2 → only fill next JC if leftover ≥ 2h
+ * Docs: frontend/readme/module-flow/formula.md Section 3.3
+ */
+export const MIN_NEXT_JC_HOURS = 1;
 export const RANGE_MODES = [
   { id: "week", label: "Week" },
   { id: "month", label: "Month" },
@@ -274,10 +284,10 @@ function cmpJcNo(a, b) {
   return String(a.job_card_no || "").localeCompare(String(b.job_card_no || ""));
 }
 
-/** Same-machine queue = mp_start (PL.DT) ASC, then shift, then JC no. */
+/** Same-machine queue = plan start (date/mp_start/sys_start) ASC, then shift, then JC no. */
 function cmpJcFifo(a, b) {
-  const da = String(a.date || "").slice(0, 10);
-  const db = String(b.date || "").slice(0, 10);
+  const da = String(a.date || a.mp_start || a.sys_start || a.jobcarddt || "").slice(0, 10);
+  const db = String(b.date || b.mp_start || b.sys_start || b.jobcarddt || "").slice(0, 10);
   if (da && db && da !== db) return da.localeCompare(db);
   if (da && !db) return -1;
   if (!da && db) return 1;
@@ -464,17 +474,45 @@ export function resolveCardShiftStats(card, hoursPerShift = SHIFT_HOURS) {
 
 /**
  * Manpower rows have no JC — attach live board FIFO JC by consuming hours
- * chronologically per machine.
- * One JC per cell by default; leftover hours stay waste.
- * Next JC on the same cell only when opts.allowNextKeys has `${mac}:${date}:${shift}`
- * (user clicked waste +). Orphans (queue empty) stay untagged.
+ * chronologically per machine (plan queue + jcRemainHours). No session / extra table.
+ *
+ * Per occupied cell (prod_plan_manpower date+shift already exists):
+ *   shiftHrs = Settings shift.hours
+ *   remain   = plan need − logged  (carried across cells on this machine)
+ *   paint    = min(cellLeft, remain, sliceLeft)   // never exceed cellLeft
+ *   wasteHrs = max(0, shiftHrs − sum painted JC hours)
+ *
+ * First JC always takes as much as it can (min(cell, remain)).
+ * Next JC on leftover only when (DAY + SHIFT level — never JC-level setting):
+ *   1) first JC remain hit ~0 mid-cell (calc), AND
+ *   2) THIS cell’s date+shift has Settings setting_allow ON (and shift active that day), AND
+ *   3) leftover >= MIN_NEXT_H (skip only tiny float crumbs; 2h+ always fills next)
+ *
+ * Example A — that day/shift setting_allow OFF:
+ *   JC-A remain 4h, shift 10h → A=4h, waste=6h.
+ *
+ * Example B — that day/shift setting_allow ON, A finishes mid-cell:
+ *   JC-A remain 4h, JC-B remain 8h, shift 10h
+ *   → A=4h + B=6h on same card; B still needs 2h later.
+ *
+ * Example C — 07/11 leftover 2.2h, setting_allow ON:
+ *   JC-A remain 7.9h → A=7.9h + B=2.1h (same cell; sum clamped to shift 10h).
  */
 export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [], opts = {}) {
   if (!occupiedMap?.size) return occupiedMap || new Map();
-  const allowNextKeys = opts.allowNextKeys instanceof Set ? opts.allowNextKeys : null;
+  const MIN_NEXT_H = Number(MIN_NEXT_JC_HOURS) >= 0 ? Number(MIN_NEXT_JC_HOURS) : 1;
   const shiftHrsOf = (n) => {
     const s = (shiftList || []).find((x) => Number(x.id) === Number(n));
     return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
+  };
+  /**
+   * Setting allow = day + shift (mst shifts.setting_allow + active_days).
+   * Never JC-level — same rule for every JC on that cell.
+   */
+  const cellAllowsNext = (date, shiftNo) => {
+    const s = (shiftList || []).find((x) => Number(x.id) === Number(shiftNo));
+    if (!s?.setting_allow) return false;
+    return isShiftActiveOnDate(s, date);
   };
   const out = new Map();
   occupiedMap.forEach((v, key) => {
@@ -482,7 +520,8 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
     out.set(key, {
       ...v,
       pjobcardno: "",
-      segments: segs.map((s) => ({ ...s, pjobcardno: "", fifoHours: null })),
+      /** Clear hours — manpower has no stored hrs; FIFO owns slice hours. */
+      segments: segs.map((s) => ({ ...s, pjobcardno: "", fifoHours: null, hours: null })),
     });
   });
 
@@ -555,20 +594,25 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
         const planStart = cardPlanStartDate(card);
         if (planStart && String(cell.date) < planStart) break;
 
-        let needAssign = Math.round(Math.min(cellLeft, remain) * 100) / 100;
-        if (!(needAssign > 0.05)) break;
         const jc = String(card.job_card_no || "").trim();
         /**
-         * One JC per shift cell only — leftover stays waste.
-         * Second JC only after user clicks waste (+) → allowNextKeys.
+         * Next JC only after current remain is done mid-cell (calc),
+         * THIS date+shift has setting_allow (not JC-level),
+         * and leftover ≥ MIN_NEXT_JC_HOURS (board.js top — change 0/1/2 there).
          */
-        const cellKey = `${mac}:${cell.date}:${cell.shift}`;
-        if (firstJc && jc !== firstJc && !allowNextKeys?.has(cellKey)) break;
+        if (firstJc && jc !== firstJc) {
+          if (!cellAllowsNext(cell.date, cell.shift)) break;
+          if (cellLeft < MIN_NEXT_H) break;
+        }
         if (!firstJc) firstJc = jc;
 
+        let needAssign = Math.round(Math.min(cellLeft, remain) * 100) / 100;
+        if (!(needAssign > 0.05)) break;
+
         for (const sl of slices) {
-          if (!(needAssign > 0.05) || !(sl.left > 0.05)) continue;
-          const use = Math.round(Math.min(sl.left, needAssign) * 100) / 100;
+          if (!(needAssign > 0.05) || !(sl.left > 0.05) || !(cellLeft > 0.05)) continue;
+          /** Clamp to cellLeft so A+B never exceeds shift hours (no 7.9+2.2=10.1). */
+          const use = Math.round(Math.min(sl.left, needAssign, cellLeft) * 100) / 100;
           if (!(use > 0.05)) continue;
           outSegs.push({
             ...sl.seg,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { Calendar } from "lucide-react";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 
 function displayDate(iso) {
@@ -40,17 +41,18 @@ export default function DocDatePicker({
 
   return (
     <div
-      className={`relative flex min-w-0 items-center ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${boxClassName}`}
+      className={`relative flex min-w-0 items-center gap-1.5 ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${boxClassName}`}
       onClick={() => !disabled && openPicker(inputRef)}
       title={title}
     >
       <span
-        className={`pointer-events-none block w-full min-w-0 truncate text-[11px] font-bold uppercase ${
-          hasValue ? "text-slate-600" : "text-slate-400"
+        className={`pointer-events-none block min-w-0 flex-1 truncate text-xs sm:text-[11px] leading-normal tabular-nums ${
+          hasValue ? "text-slate-900" : "text-slate-500"
         }`}
       >
         {shown}
       </span>
+      <Calendar size={14} strokeWidth={1.75} className="pointer-events-none shrink-0 text-slate-400" aria-hidden />
       <input
         ref={inputRef}
         type="date"

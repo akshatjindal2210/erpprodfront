@@ -120,10 +120,22 @@ export const useSocket = (userId) => {
     let lastVisibilityRefreshAt = 0;
 
     const onPermissionsUpdated = (data) => {
-      const currentUser = userRef.current;
-      if (!currentUser?.id) return;
-      if (data?.user_id != null && Number(data.user_id) !== Number(currentUser.id)) return;
-      void refreshRef.current(true);
+      const u = userRef.current;
+      if (!u?.id) return;
+      if (data?.user_id != null && Number(data.user_id) !== Number(u.id)) return;
+      // Socket payload has perms → apply now. Else fall back to /me (e.g. module_status_updated).
+      if (!Array.isArray(data?.permissions) && data?.app_access == null) {
+        void refreshRef.current(true);
+        return;
+      }
+      dispatch(
+        setCredentials(
+          buildCredentialsFromMe(
+            { ...u, ...data, type: data?.type ?? u.type },
+            { ...u, permissions: permissionsRef.current, app_access: appAccessRef.current }
+          )
+        )
+      );
     };
 
     const onConnect = () => {

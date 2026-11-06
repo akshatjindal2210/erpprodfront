@@ -9,9 +9,9 @@ import { inProcessRequestService } from "@/apps/rmstore/lib/services/inProcessRe
 import { rmRejectionService } from "@/apps/rmstore/lib/services/rmRejection";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import Drawer from "@/ui/primitives/Drawer";
+import ActionButton from "@/ui/primitives/ActionButton";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
-import ActionButton from "@/ui/primitives/ActionButton";
 import FilePreviewLink from "@/ui/common/system/FilePreviewLink";
 import { uploadUrl } from "@/lib/documents";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
@@ -387,16 +387,24 @@ function resolveIprQcChecks(detail, fallback) {
 function PrintQcButton({ printCoilUid, printing, onPrint }) {
   if (!printCoilUid) return null;
   return (
-    <ActionButton
-      module="rm_rejection"
-      action="view"
-      variant="outline"
-      label={printing ? "…" : "Print QC"}
-      icon={Printer}
-      onClick={onPrint}
-      disabled={printing}
-      className="rounded-none h-8 bg-white text-[10px] font-bold uppercase px-3 border-slate-300 shadow-none shrink-0"
-    />
+    <span className="relative inline-flex p-[1.5px] overflow-hidden rounded-sm shrink-0">
+      <span
+        aria-hidden
+        // className="pointer-events-none absolute inset-[-60%] animate-spin [animation-duration:2.8s] bg-[conic-gradient(from_0deg,#059669_0%,#a7f3d0_28%,transparent_55%,#059669_100%)]"  // Green For future use (pass)
+        className="pointer-events-none absolute inset-[-60%] animate-spin [animation-duration:2.8s] bg-[conic-gradient(from_0deg,#dc2626_0%,#fecaca_28%,transparent_55%,#dc2626_100%)]"
+      />
+      <ActionButton
+        module="rm_rejection"
+        action="view"
+        variant="outline"
+        label={printing ? "…" : "Print QC"}
+        icon={Printer}
+        onClick={onPrint}
+        disabled={printing}
+        // className="relative z-[1] rounded-none h-8 text-[10px] font-bold uppercase px-3 shadow-none !bg-emerald-50 !border-0 !text-emerald-700"  // Green for future use (pass)
+        className="relative z-[1] rounded-none h-8 text-[10px] font-bold uppercase px-3 shadow-none !bg-rose-50 !border-0 !text-rose-700"
+      />
+    </span>
   );
 }
 

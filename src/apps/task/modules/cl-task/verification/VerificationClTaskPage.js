@@ -135,7 +135,7 @@ export default function VerificationClTaskPage() {
         limit: params.pageSize,
         sortBy: "submitted_at",
         order: "ASC",
-        status: "all",
+        status: statusFilter || "all",
         ...(appliedSearch ? { search: appliedSearch } : {}),
         ...(selectedDepartment ? { department_id: selectedDepartment } : {}),
         ...(selectedDesignation ? { designation_id: selectedDesignation } : {}),
@@ -154,7 +154,7 @@ export default function VerificationClTaskPage() {
     } finally {
       setLoading(false);
     }
-  }, [canView, params.pageSize, appliedSearch, selectedDepartment, selectedDesignation, selectedPerson]);
+  }, [canView, params.pageSize, statusFilter, appliedSearch, selectedDepartment, selectedDesignation, selectedPerson]);
 
   useEffect(() => {
     fetchTasks();

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, RefreshCcw, Clock, Edit3, Trash2 } from "lucide-react";
+import { Plus, RefreshCcw, Clock, Edit3, Trash2, Copy } from "lucide-react";
 import { toast } from "react-toastify";
 import { useSelector } from "react-redux";
 import { useRouter } from "next/navigation";
@@ -65,6 +65,7 @@ export default function ShiftsPage() {
   const [busyId, setBusyId] = useState(null);
   const [selected, setSelected] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState("add"); // add | edit | clone
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
   const [sortKey, setSortKey] = useState("code");
@@ -104,11 +105,20 @@ export default function ShiftsPage() {
 
   const openAdd = useCallback(() => {
     setEditItem(null);
+    setModalMode("add");
     setModalOpen(true);
   }, []);
 
   const openEdit = useCallback((row) => {
     setEditItem(row || selectedRow);
+    setModalMode("edit");
+    setModalOpen(true);
+  }, [selectedRow]);
+
+  const openClone = useCallback(() => {
+    if (!selectedRow) return;
+    setEditItem(selectedRow);
+    setModalMode("clone");
     setModalOpen(true);
   }, [selectedRow]);
 
@@ -218,6 +228,16 @@ export default function ShiftsPage() {
               />
               <ActionButton
                 module="shifts"
+                action="add"
+                variant="outline"
+                label="Clone"
+                icon={Copy}
+                disabled={selected === null}
+                onClick={openClone}
+                className="rounded-none h-9 bg-white text-[11px] font-bold uppercase tracking-wider px-4 border-slate-300 shrink-0 shadow-none"
+              />
+              <ActionButton
+                module="shifts"
                 action="edit"
                 variant="outline"
                 label="Edit"
@@ -291,9 +311,11 @@ export default function ShiftsPage() {
       {modalOpen && (
         <ShiftModal
           open={modalOpen}
+          mode={modalMode}
           onClose={() => {
             setModalOpen(false);
             setEditItem(null);
+            setModalMode("add");
           }}
           onSuccess={fetchShifts}
           editData={editItem}

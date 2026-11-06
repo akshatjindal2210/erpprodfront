@@ -113,6 +113,7 @@ function ModuleCard({ mod, perms, getVideo, getSop, getNotify, onVideoClick, onS
       <div className="flex items-center justify-between mb-4">
         <div className="flex flex-col min-w-0">
           <span className="font-bold text-slate-800 text-[11px] md:text-xs uppercase tracking-tight truncate">{mod.label || mod.name}</span>
+          <span className="text-[10px] text-slate-400 font-medium truncate">{APP_TYPE_LABELS[mod.app_type] ?? mod.app_type}</span>
         </div>
         <span className={`px-2 py-0.5 rounded-none text-[9px] font-bold uppercase tracking-wider border shrink-0 ${
           mod.is_active ? "bg-emerald-50 text-emerald-600 border-emerald-200" : "bg-slate-50 text-slate-400 border-slate-200"
@@ -525,6 +526,7 @@ export default function TrainingPage() {
     ["Module Details", "label", (v, row) => (
       <div className="flex flex-col py-1">
         <span className="font-bold text-slate-800 text-[11px] md:text-xs uppercase tracking-tight">{v}</span>
+        <span className="text-[10px] text-slate-400 font-medium">{APP_TYPE_LABELS[row.app_type] ?? row.app_type}</span>
         {/* <span className="text-[10px] text-slate-400 font-medium italic">{row.name}</span> */}
       </div>
     ), { width: "200px", wrap: true }],

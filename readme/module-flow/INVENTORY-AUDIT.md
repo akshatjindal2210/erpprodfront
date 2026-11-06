@@ -1,5 +1,9 @@
 # Inventory Audit (IMS + RM Store)
 
+**↑ Formulas:** [formula.md](./formula.md) Section 7
+
+---
+
 Shared physical inventory audit for **finished goods (boxes)** in IMS and **raw material (coils)** in RM Store. Both apps use the **same PostgreSQL tables**; behaviour differs only by `app_type` and snapshot source (box vs coil).
 
 | App      | UI route                         | Permission              | Stock unit |

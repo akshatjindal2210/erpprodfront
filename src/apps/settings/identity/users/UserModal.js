@@ -1409,6 +1409,24 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
             </div>
           )}
 
+          {form.type === "admin" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className={formFieldLabelCls}>
+                  Attribute <span className="text-slate-400 font-normal">(optional)</span>
+                </label>
+                <CreatableMultiSelect
+                  dataField="attributes"
+                  value={form.attributes}
+                  onChange={(next) => setForm((prev) => ({ ...prev, attributes: next }))}
+                  fetchService={fetchAttributes}
+                  placeholder="Search or type a new attribute (e.g. Sales Person)"
+                  disabled={!canEditUserForm}
+                />
+              </div>
+            </div>
+          )}
+
           
           </div>
 

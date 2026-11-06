@@ -117,7 +117,7 @@ function normalizeStateKind(raw) {
   return null;
 }
 
-function resolveDayState(task, ymd, today, score) {
+function resolveDayState(task, ymd, today, score, holidaySet = null) {
   if (!ymd) return "none";
 
   const isFrequent = String(task?.task_type || "").toLowerCase() === "frequently";
@@ -126,7 +126,7 @@ function resolveDayState(task, ymd, today, score) {
   const start = toYmdClient(task?.startDate) || toYmdClient(task?.scheduled_date);
   if (start && ymd < start) return "none";
 
-  if (!shouldShowTaskDayCell(task, ymd, today)) return "none";
+  if (!shouldShowTaskDayCell(task, ymd, today, holidaySet)) return "none";
 
   const applyRedIfNeeded = (kind) => {
     if (task?.is_red_flag && (kind === "done" || Number(score) > 0)) return "red";
@@ -259,6 +259,8 @@ export default function ReportBookingCalendar({
   dateTo,
   /** Backend-owned day list (`data.date_columns`). Preferred over client From–To. */
   dateColumns = null,
+  /** YYYY-MM-DD holidays from report API — blank cells + excluded from % average. */
+  holidayDates = [],
   loading = false,
   onSelectTask,
 }) {
@@ -266,6 +268,10 @@ export default function ReportBookingCalendar({
   const scrollRef = useRef(null);
   const [labelW, setLabelW] = useState(LABEL_W_DEFAULT);
   const resizingRef = useRef(false);
+  const holidaySet = useMemo(
+    () => new Set((holidayDates || []).map((d) => toYmdClient(d)).filter(Boolean)),
+    [holidayDates],
+  );
 
   const startLabelResize = useCallback(
     (e) => {
@@ -402,15 +408,23 @@ export default function ReportBookingCalendar({
     }));
   }, [users, days]);
 
-  /** Period badge: avg of backend day_pct over visible columns (falls back to period_score_pct). */
+  /** Period badge: avg only days present in backend day_pct (skips Sunday / holiday). */
   const userPeriodPctByPerson = useMemo(() => {
     const out = new Map();
     for (const u of users || []) {
       const pid = Number(u.person_id) || u.person_id;
       if (dateCols.length && u.day_pct_by_date && typeof u.day_pct_by_date === "object") {
         let sum = 0;
-        for (const ymd of dateCols) sum += Number(u.day_pct_by_date[ymd]) || 0;
-        out.set(pid, Math.round((sum / dateCols.length) * 10) / 10);
+        let n = 0;
+        for (const ymd of dateCols) {
+          if (!Object.prototype.hasOwnProperty.call(u.day_pct_by_date, ymd)) continue;
+          sum += Number(u.day_pct_by_date[ymd]) || 0;
+          n += 1;
+        }
+        if (n) out.set(pid, Math.round((sum / n) * 10) / 10);
+        else if (u.period_score_pct != null && Number.isFinite(Number(u.period_score_pct))) {
+          out.set(pid, Number(u.period_score_pct));
+        }
       } else if (u.period_score_pct != null && Number.isFinite(Number(u.period_score_pct))) {
         out.set(pid, Number(u.period_score_pct));
       }
@@ -424,10 +438,13 @@ export default function ReportBookingCalendar({
     if (list.length) {
       for (const ymd of dateCols) {
         let sum = 0;
+        let n = 0;
         for (const u of list) {
-          sum += Number(u.day_pct_by_date?.[ymd]) || 0;
+          if (!u.day_pct_by_date || !Object.prototype.hasOwnProperty.call(u.day_pct_by_date, ymd)) continue;
+          sum += Number(u.day_pct_by_date[ymd]) || 0;
+          n += 1;
         }
-        map.set(ymd, Math.round((sum / list.length) * 10) / 10);
+        if (n) map.set(ymd, Math.round((sum / n) * 10) / 10);
       }
       return map;
     }
@@ -750,7 +767,7 @@ export default function ReportBookingCalendar({
                           const matched = cellMatched(task, ymd);
                           const score = matched ? resolveCellScore(task, ymd, today) : 0;
                           const kind = matched
-                            ? resolveDayState(task, ymd, today, score)
+                            ? resolveDayState(task, ymd, today, score, holidaySet)
                             : "none";
                           const label = formatCellLabel(kind, score);
                           const stateLabel = SCORE_CELL_TONES[kind]?.label || kind;

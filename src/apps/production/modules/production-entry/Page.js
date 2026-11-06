@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dayjs from "dayjs";
 import { Plus, Edit3, Trash2, RefreshCcw, ClipboardPen } from "lucide-react";
 import { toast } from "react-toastify";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
-import { formatDateTime } from "@/platform/utils/core/utilHelper";
+import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import DataTable from "@/ui/primitives/DataTable";
 import ActionButton from "@/ui/primitives/ActionButton";
@@ -17,37 +18,50 @@ import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
+import { auditPair } from "@/platform/utils/list/auditListUi";
 import { entryService } from "@/apps/production/lib/services/entry";
 import EntryModal from "./EntryModal";
 
 const MODULE = "production_entry";
 const BTN = "rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0";
 
+/** Inclusive window: today and previous (days-1). days <= 0 → no min. */
+function viewDateBounds(days) {
+  const max = dayjs().format("YYYY-MM-DD");
+  const d = Number(days);
+  return { minDate: d > 0 ? dayjs().subtract(d - 1, "day").format("YYYY-MM-DD") : "", maxDate: max };
+}
+
+const DEPT_LABEL = { 0: "Production", 1: "Job Work" };
+
+const cell = (v, cls = "") => (
+  <span className={`text-[11px] text-slate-700 truncate block ${cls}`.trim()}>{v || "—"}</span>
+);
+const num = (v) => cell(v == null || v === "" ? "" : String(v), "tabular-nums");
 const HEADERS = [
-  ["Doc", "docno", (v) => <span className="font-mono text-indigo-600 font-bold text-[10px]">{v}</span>, { width: "80px", fixed: true }],
-  ["Date", "docdt", (v) => <span className="text-[11px] font-bold text-slate-800">{String(v || "").slice(0, 10) || "—"}</span>, { width: "100px" }],
-  ["Shift", "shift", (v) => <span className="text-[11px] font-bold">{v ?? "—"}</span>, { width: "60px", align: "center" }],
-  ["JC", "jc", (v) => <span className="font-bold text-slate-800 uppercase text-[11px]">{v || "—"}</span>, { width: "120px" }],
-  ["Machine", "machine_name", (v, row) => (
-    <div className="flex flex-col leading-tight py-0.5">
-      <span className="text-[11px] font-bold text-slate-800">{v || "—"}</span>
-      <span className="text-[9px] text-slate-400">#{row.machine}{row.machine_no ? ` · ${row.machine_no}` : ""}</span>
-    </div>
-  ), { width: "160px", copyValue: (r) => `${r.machine_name || ""} (${r.machine})` }],
-  ["Cavity", "cavity", (v) => <span className="text-[10px] tabular-nums">{v ?? "—"}</span>, { width: "70px" }],
-  ["Cycle", "cycle", (v) => <span className="text-[10px] tabular-nums">{v ?? "—"}</span>, { width: "70px" }],
-  ["Prd Qty", "prd_qty", (v) => <span className="font-bold text-[11px] tabular-nums">{v ?? "—"}</span>, { width: "80px" }],
-  ["Rej Qty", "rej_qty", (v) => <span className="text-[10px] tabular-nums">{v ?? "—"}</span>, { width: "80px" }],
-  ["Operator", "operator", (v) => <span className="text-[10px] text-slate-600 truncate block max-w-[140px]">{v || "—"}</span>, { width: "140px" }],
-  ["By", "created_by", (v) => (
-    <span className={`text-[9px] font-black uppercase ${String(v || "").toLowerCase() === "system" ? "text-indigo-600" : "text-slate-500"}`}>
-      {v || "—"}
-    </span>
-  ), { width: "90px" }],
-  ["Created", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "140px" }],
+  ["Doc", "docno", (v) => <span className="font-mono text-indigo-600 font-bold text-[11px]">{v}</span>, { width: "70px", fixed: true }],
+  ["Dept", "dept", (v) => cell(DEPT_LABEL[Number(v)] || String(v ?? "")), { width: "100px" }],
+  ["Date", "docdt", (v) => cell(String(v || "").slice(0, 10), "tabular-nums"), { width: "100px" }],
+  ["Shift", "shift_name", (v, row) => cell(v || (Number(row?.shift) >= 1 ? String(row.shift) : "")), { width: "70px", copyValue: (r) => r.shift_name || String(r.shift ?? "—") }],
+  ["JC", "jc", (v) => cell(v, "font-bold uppercase text-slate-800"), { width: "110px" }],
+  ["Machine", "machine_name", (v) => cell(v), { width: "120px", copyValue: (r) => r.machine_name || String(r.machine ?? "—") }],
+  ["Cavity", "cavity", num, { width: "70px" }],
+  ["Cycle", "cycle", num, { width: "70px" }],
+  ["Target", "target_qty", num, { width: "80px" }],
+  ["Prd Qty", "prd_qty", num, { width: "80px" }],
+  ["Loose", "loose_qty", num, { width: "70px" }],
+  ["Rej Qty", "rej_qty", num, { width: "80px" }],
+  ["OK Qty", "ok_qty", num, { width: "80px" }],
+  ["Operator", "operator", (v) => cell(v), { width: "140px" }],
+  ["QC", "qc_person", (v) => cell(v), { width: "120px" }],
+  ["Remark", "remark", (v) => cell(v), { width: "180px" }],
+  ...auditPair("Created", "created_by", "created_at"),
+  ...auditPair("Updated", "updated_by", "updated_at", { hideUnlessNameKey: "updated_by" }),
 ];
 
 export default function ProductionEntryPage() {
+  const canAccess = useCanAccess();
+  const dateBounds = useMemo(() => viewDateBounds(canAccess(MODULE, "view").days), [canAccess]);
   const [loading, setLoading] = useState(true);
   const [viewMode, handleViewMode] = useViewMode();
   const [params, setParams] = useState({ from_date: "", to_date: "", sortKey: "docdt", sortDir: "desc" });
@@ -59,6 +73,22 @@ export default function ProductionEntryPage() {
   const [modalMode, setModalMode] = useState("add");
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
+
+  /** Keep From/To inside view-days window when permission days apply. */
+  useEffect(() => {
+    const { minDate, maxDate } = dateBounds;
+    if (!minDate && !maxDate) return;
+    setParams((p) => {
+      let from_date = p.from_date || "";
+      let to_date = p.to_date || "";
+      if (minDate && from_date && from_date < minDate) from_date = minDate;
+      if (maxDate && from_date && from_date > maxDate) from_date = maxDate;
+      if (minDate && to_date && to_date < minDate) to_date = minDate;
+      if (maxDate && to_date && to_date > maxDate) to_date = maxDate;
+      if (from_date === p.from_date && to_date === p.to_date) return p;
+      return { ...p, from_date, to_date };
+    });
+  }, [dateBounds]);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -141,11 +171,18 @@ export default function ProductionEntryPage() {
           <DateRangeFilter
             fromDate={params.from_date}
             toDate={params.to_date}
-            onApply={(data) => setParams((p) => ({
-              ...p,
-              from_date: data.fromDate || "",
-              to_date: data.toDate || "",
-            }))}
+            minDate={dateBounds.minDate || undefined}
+            maxDate={dateBounds.maxDate || undefined}
+            onApply={(data) => {
+              const { minDate, maxDate } = dateBounds;
+              let from_date = data.fromDate || "";
+              let to_date = data.toDate || "";
+              if (minDate && from_date && from_date < minDate) from_date = minDate;
+              if (maxDate && from_date && from_date > maxDate) from_date = maxDate;
+              if (minDate && to_date && to_date < minDate) to_date = minDate;
+              if (maxDate && to_date && to_date > maxDate) to_date = maxDate;
+              setParams((p) => ({ ...p, from_date, to_date }));
+            }}
             onReset={() => {
               setTempSearch("");
               setParams({ from_date: "", to_date: "", sortKey: "docdt", sortDir: "desc" });

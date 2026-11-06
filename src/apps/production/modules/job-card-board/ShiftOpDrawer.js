@@ -515,9 +515,10 @@ export default function ShiftOpDrawer({
       return toast.error("Cannot occupy past / before JC date.");
     }
     if (slot?.fromWasteNext) {
+      /** Day+shift level — not JC. */
       const focusMeta = shiftList.find((s) => Number(s.id) === Number(slot.shift));
-      if (!focusMeta?.setting_allow) {
-        return toast.error("Setting off on this shift — cannot add next JC.");
+      if (!focusMeta?.setting_allow || !isShiftActiveOnDate(focusMeta, slot.date)) {
+        return toast.error("Setting off on this day/shift — cannot add next JC.");
       }
     }
     setSaving(true);
@@ -527,10 +528,11 @@ export default function ShiftOpDrawer({
         setSaving(false);
         return toast.error("No free hours left for this job card (need already met).");
       }
-      /** Setting off → only continue a JC that already has manpower earlier (no new JC start). */
+      /** Setting off on that day+shift → only continue a JC that already has manpower earlier. */
       for (const t of takes) {
         const meta = shiftList.find((s) => Number(s.id) === Number(t.shift));
-        if (meta?.setting_allow) continue;
+        const allow = !!meta?.setting_allow && isShiftActiveOnDate(meta, t.date);
+        if (allow) continue;
         const prior = jcHasPriorManpower(
           occupiedMap,
           machineKey,
@@ -541,7 +543,7 @@ export default function ShiftOpDrawer({
         if (!prior) {
           setSaving(false);
           return toast.error(
-            `Shift ${meta?.code || t.shift}: Setting off — only manpower for an existing JC (start new JC on Setting-allow shift).`
+            `Day/shift ${meta?.code || t.shift}: Setting off — only manpower for an existing JC (start new JC on Setting-allow day/shift).`
           );
         }
       }
@@ -555,6 +557,25 @@ export default function ShiftOpDrawer({
         };
       });
 
+      /**
+       * mp_start = first manpower day.
+       * mp_end = only when this stage’s hours are fully planned (remain ≈ 0);
+       * partial plan → clear mp_end (not “ended” yet).
+       */
+      const sorted = [...slots].sort(
+        (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
+      );
+      const earliest = sorted[0];
+      const latest = sorted[sorted.length - 1];
+      const day = toDateKey(earliest?.date);
+      const endDay = toDateKey(latest?.date);
+      const stageMin = cardPlanStartDate(selectedJc);
+      /** Gate before INSERT — otherwise save + later cascade left stale calendar cells. */
+      if (day && stageMin && day < stageMin) {
+        setSaving(false);
+        return toast.error(`Stage starts ${stageMin} — manpower pehle nahi (previous stage end ke baad).`);
+      }
+
       const jcLive = String(selectedJc.job_card_no);
       const addH = takes.reduce((n, t) => n + t.hours_used, 0);
       const res = await planService.saveShiftOp({
@@ -564,27 +585,10 @@ export default function ShiftOpDrawer({
         slots,
       });
       if (res?.success === false) throw new Error(res?.message || "Save failed");
-      /**
-       * mp_start = first manpower day.
-       * mp_end = only when this stage’s hours are fully planned (remain ≈ 0);
-       * partial plan → clear mp_end (not “ended” yet).
-       */
       if (selectedJc && slots.length) {
         const q = planFifoQueue(cards, machineKey);
         const idx = q.findIndex((c) => String(c.job_card_no) === String(selectedJc.job_card_no));
         const priorOpen = idx > 0 && q.slice(0, idx).some((c) => !isJcFull(c, true));
-        const sorted = [...slots].sort(
-          (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
-        );
-        const earliest = sorted[0];
-        const latest = sorted[sorted.length - 1];
-        const day = toDateKey(earliest?.date);
-        const endDay = toDateKey(latest?.date);
-        const stageMin = cardPlanStartDate(selectedJc);
-        if (day && stageMin && day < stageMin) {
-          setSaving(false);
-          return toast.error(`Stage starts ${stageMin} — manpower pehle nahi (previous stage end ke baad).`);
-        }
         let nextStart = null;
         if (!priorOpen && day) {
           const hasEarlierMp = jcHasPriorManpower(
@@ -677,7 +681,6 @@ export default function ShiftOpDrawer({
       multiple
       showTags
       maxVisibleTags={4}
-      label="Operator"
       value={empCodes}
       onChange={(_ids, rows) => {
         const list = Array.isArray(rows) ? rows : [];

@@ -35,8 +35,8 @@ const ACCENT = {
 
 const OPTIONS = [
   { id: "assign", title: "Assign", description: "Scan box, then tray. Repeat in one session.", icon: Link2, accent: "sky", hint: "Scan box, then tray" },
-  { id: "reassign", title: "Reassign", description: "Move a sticker onto another tray.", icon: ArrowRightLeft, accent: "indigo", hint: "Scan sticker, then new tray" },
-  { id: "receive", title: "Receive", description: "Scan a tray that was sent to a customer.", icon: Inbox, accent: "emerald", hint: "Customer tray only" },
+  { id: "reassign", title: "Reassign", description: "Scan sticker → new tray. Queue many, then submit.", icon: ArrowRightLeft, accent: "indigo", hint: "Scan sticker, then new tray" },
+  { id: "receive", title: "Receive", description: "Scan many customer trays (same or mixed). One submit.", icon: Inbox, accent: "emerald", hint: "Scan trays, then submit" },
   // { id: "pending", title: "Pending", description: "Search a packing and start linking.", icon: Clock, accent: "yellow", hint: "Search packing, then start" },
 ];
 
@@ -179,7 +179,11 @@ export default function ManageTrayStartModal({ open, onClose, onStartPending, on
           </div>
         </div>
       ) : (
-        <div className={`animate-in fade-in duration-300 ${action === "assign" ? "flex flex-col flex-1 min-h-0" : ""}`}>
+        <div
+          className={`animate-in fade-in duration-300 ${
+            action === "assign" || action === "receive" || action === "reassign" ? "flex flex-col flex-1 min-h-0" : ""
+          }`}
+        >
           {action === "receive" && (
             <ManageTrayReceiveModal embedded open onClose={finish} onSuccess={onDone} onBind={setBind} />
           )}

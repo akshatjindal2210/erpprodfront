@@ -73,9 +73,11 @@ export default function ProcessMappingView({
                           </span>
                         </td>
                         <td className="px-3 py-2 align-top text-[11px] text-slate-600">
-                          {machines.length
-                            ? machines.map((m) => m.machine_label || `Machine ${m.machine_id}`).join(", ")
-                            : "—"}
+                          {proc.all_mc
+                            ? "All"
+                            : machines.length
+                              ? machines.map((m) => m.machine_label || `Machine ${m.machine_id}`).join(", ")
+                              : "—"}
                         </td>
                         <td className="px-3 py-2 align-top text-[11px] text-slate-600">
                           {rms.length ? rms.map((r) => r.rm_item_code).join(", ") : "—"}

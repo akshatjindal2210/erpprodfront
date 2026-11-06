@@ -1428,12 +1428,12 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
 
 /**
  * Default pick for a process:
- *   M/C — always first machine; multi_jc ON → user can add more from the list
+ *   M/C — first machine; default_mc ON → all mapped machines; multi_jc ON → user can add more
  *   RM  — priority-1 wire only (one wire; wire1 OR wire2, never both)
  */
 function defaultsFor(process) {
-  const firstMac = process.machines?.[0]?.machine_id;
-  const ids = firstMac != null ? [firstMac] : [];
+  const allMacIds = (process.machines || []).map((m) => m.machine_id).filter((id) => id != null);
+  const ids = process.default_mc === true ? allMacIds : allMacIds.slice(0, 1);
   const machine_status = {};
   for (const id of ids) machine_status[id] = "pending";
   const firstRm = process.rm_items?.[0]?.rm_item_dcode; // array order = priority
@@ -1882,6 +1882,13 @@ function StageRow({
     return idx >= 0 ? getSuperAdminRowRmColor(idx) : null;
   };
 
+  // Pick empty but mapped RM exists → auto first wire (once; no loop after pick fills).
+  useEffect(() => {
+    if (disabled || !rmOpts.length || rmListHasKey(rmOpts, selectedRmKey)) return;
+    onChange({ rm_item_dcodes: [rmOpts[0].rm_item_dcode ?? rmOpts[0].id] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, pick.process_id, rmOpts.length, selectedRmKey]);
+
   return (
     <tr>
       <StageNo no={stage.stage_no} />
@@ -1892,20 +1899,26 @@ function StageRow({
         }} />
       </td>
       <td className={TD}>
-        {/* Default 1 machine. multi_jc ON → multi-select (add more); OFF → single only. */}
+        {/* Default 1 machine (or all if default_mc). multi_jc / default_mc → multi-select. */}
         <ListSelect
           key={`m-${pick.process_id}`}
           label="Machine"
-          multiple={Boolean(process?.multi_jc)}
+          multiple={Boolean(process?.multi_jc || process?.default_mc)}
           options={machineOptions}
-          value={process?.multi_jc ? pick.machine_ids || [] : (pick.machine_ids || [])[0]}
+          value={
+            process?.multi_jc || process?.default_mc
+              ? pick.machine_ids || []
+              : (pick.machine_ids || [])[0]
+          }
           disabled={disabled || !process}
           onChange={(v) => {
-            if (process?.multi_jc) onChange({ machine_ids: Array.isArray(v) ? v : v == null ? [] : [v] });
-            else onChange({ machine_ids: v == null ? [] : [v] });
+            if (process?.multi_jc || process?.default_mc) {
+              onChange({ machine_ids: Array.isArray(v) ? v : v == null ? [] : [v] });
+            } else onChange({ machine_ids: v == null ? [] : [v] });
           }}
         />
         {process?.multi_jc ? <span className="mt-1 block text-[9px] font-bold uppercase text-indigo-600">Multiple job card</span> : null}
+        {process?.default_mc ? <span className="mt-1 block text-[9px] font-bold uppercase text-emerald-600">Default all MC</span> : null}
       </td>
       <td className={TD}>
         {hasRm ? (

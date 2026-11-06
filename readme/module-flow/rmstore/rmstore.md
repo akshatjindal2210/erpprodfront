@@ -2,6 +2,8 @@
 
 Coil is the stock unit. QC is compulsory for Issue. Store In (rack) is not.
 
+**Formulas:** [../formula.md](../formula.md) Section 4
+
 |               |                              |
 |---------------|------------------------------|
 | UI            | `/rmstore/dashboard/`        |

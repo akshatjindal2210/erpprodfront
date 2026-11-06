@@ -4,6 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
+| [v5.2.5.md](./v5.2.5.md) | Engineering Clone · Admin Attribute · Training · HRMS Live Attendance · **live permission socket** · Production Entry · Manage Tray · JC Calendar + list filters · CL holiday |
 | [v5.2.4.md](./v5.2.4.md) | **Production Planning** Board top-row FIFO · date reorder · Calendar only after manpower · `prod_entry` · stage unlock · + Tray/RM/Invoice items |
 | [v5.2.3.md](./v5.2.3.md) | **Module notification templates** — Clone · Conditions value API (DISTINCT) · Training + Module Templates UI |
 | [v5.2.2.md](./v5.2.2.md) | **Production Planning** Board FIFO / process–M/C DnD · Planning Table · Est. time file map · Complete hide |

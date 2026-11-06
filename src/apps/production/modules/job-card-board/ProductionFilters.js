@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
+import { LIST_FILTER_TYPES } from "@/ui/common/filters";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 
 /** URL sentinel: every checkbox unchecked (show nothing). All selected → omit param. */
@@ -141,7 +142,7 @@ export default function ProductionFilters({
     }
     if (processOptions.length) {
       list.push({
-        type: "checkboxGroup",
+        type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,
         key: "processIncludes",
         label: "Process",
         variant: "quick",
@@ -153,7 +154,7 @@ export default function ProductionFilters({
     }
     if (machineOptions.length) {
       list.push({
-        type: "checkboxGroup",
+        type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,
         key: "machineIncludes",
         label: "Machine",
         variant: "quick",
@@ -165,7 +166,7 @@ export default function ProductionFilters({
     }
     if (showShiftFilter && shiftOptions.length) {
       list.push({
-        type: "checkboxGroup",
+        type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,
         key: "shiftIncludes",
         label: "Shift",
         variant: "quick",

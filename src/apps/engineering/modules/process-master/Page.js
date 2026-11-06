@@ -30,14 +30,17 @@ const parentPath = (row) => String(row.path_label || "").split(" > ").slice(0, -
 
 /** Same keys as backend PROCESS_FLAGS — list/export only; modal has full labels. */
 const PROCESS_FLAG_LABELS = [
-  { key: "multi_jc", label: "Multi JC" },
   { key: "rm_wire", label: "Wire" },
   { key: "tooling", label: "Tool" },
   { key: "fg", label: "FG" },
   { key: "prime", label: "Prime" },
-  { key: "rework", label: "Rework" },
   { key: "inhouse", label: "Inhouse" },
   { key: "jobwork", label: "Jobwork" },
+  { key: "multi_jc", label: "Multi JC" },
+  { key: "rework", label: "Rework" },
+  { key: "connectivity", label: "Connectivity" },
+  { key: "default_mc", label: "Default MC" },
+  { key: "bd_map", label: "BD Map" },
 ];
 
 const flagsCopyText = (row) =>
@@ -156,9 +159,6 @@ export default function ProcessMasterPage() {
         </div>
       );
     }, { width: "220px", wrap: true, sortable: false, copyValue: flagsCopyText }],
-    ["Connectivity", "connectivity", (v) => (
-      <span className={`text-[10px] font-bold uppercase ${v ? "text-emerald-700" : "text-slate-400"}`}>{v ? "Yes" : "No"}</span>
-    ), { width: "110px", align: "center" }],
     ["Department", "deptname", (v) => (
       <span className="text-[10px] text-slate-600 truncate block" title={v || ""}>{v || "—"}</span>
     ), { width: "160px" }],

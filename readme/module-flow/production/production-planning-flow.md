@@ -2,6 +2,8 @@
 
 Future kaam ke liye: **kis page pe kya**, **formula kahan**, **DB column ka matlab**, **fetch / update / delete** kaise chalta hai.
 
+**All formulas (Production = Section 3):** [../formula.md](../formula.md)
+
 **Permissions**
 
 | Area | Module |
@@ -206,21 +208,37 @@ Extra cleanup:
 
 ### FIFO (`attributeFifoJcToOccupied`)
 
+> **Full formulas + examples + file paths:** [../formula.md](../formula.md) Section 3
+
 1. Machine ke occupied cells date/shift ASC.
 2. Queue = plan order (Complete last; PL.DT / JC no).
 3. Har cell pe `jcRemainHours = need − logged_hours` consume.
-4. Default **ek JC per cell**; leftover = **waste**.
-5. Doosra JC waste pe tabhi jab user **waste + next** (aur `setting_allow`).
+4. Pehla JC remain tak paint; leftover = **waste** by default.
+5. Doosra JC usi cell pe tabhi jab **us day+shift** pe `setting_allow` ON aur leftover ≥ `MIN_NEXT_JC_HOURS` (default 1) — **JC-level setting nahi**, no session.
 6. **`cell.date < cardPlanStartDate(card)`** → us JC ko mat lagao (Stage 2 pehle nahi).
 
 `cardPlanStartDate` = `sys_start || mp_start || jobcarddt`.
 
-### Settings → Shift `setting_allow`
+### Waste hours + next JC (calc only — no session / extra table)
 
-| Flag | Calendar |
+```
+shiftHrs = Settings shift.hours
+remain   = plan need − logged (FIFO JC)
+paint    = min(cellLeft, remain, sliceLeft)   // clamp ≤ shiftHrs
+wasteHrs = max(0, shiftHrs − sum painted)
+```
+
+**Example:** shift 10h, JC-A remain 4h, `setting_allow` ON, JC-B remain 8h  
+→ **A=4h + B=6h** same card. OFF → A=4h, waste=6h.
+
+Threshold: `board.js` → `MIN_NEXT_JC_HOURS` (change `0`/`1`/`2` wahan).
+
+### Settings → Shift `setting_allow` (day + shift, not JC)
+
+| Flag on that day/shift | Calendar |
 |------|----------|
-| **ON** | Naya JC / waste next JC / setup (blue) OK |
-| **OFF** | Sirf **continue** existing JC manpower; naya JC / next JC nahi; setup paint nahi |
+| **ON** | Naya JC / leftover pe next JC / setup (blue) OK |
+| **OFF** | Sirf **continue** existing JC manpower; naya / next JC nahi; setup paint nahi |
 
 ### Colours (legend)
 

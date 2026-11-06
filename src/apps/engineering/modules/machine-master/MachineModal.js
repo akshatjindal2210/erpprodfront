@@ -52,6 +52,8 @@ const INITIAL_FORM = {
   maccycletime_unit: "sec",
   setup_time_value: 0,
   setup_time_unit: "sec",
+  plan_pct: 80,
+  prod_pct: 80,
   make: "",
   model: "",
   remark: "",
@@ -168,6 +170,8 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             macproccode: row.macproccode || null,
             cavity: row.cavity ?? "",
             ...timeFormValues(row),
+            plan_pct: row.plan_pct ?? 80,
+            prod_pct: row.prod_pct ?? 80,
             make: row.make || "",
             model: row.model || "",
             remark: row.remark || "",
@@ -185,6 +189,8 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             macproccode: editData.macproccode || null,
             cavity: editData.cavity ?? "",
             ...timeFormValues(editData),
+            plan_pct: editData.plan_pct ?? 80,
+            prod_pct: editData.prod_pct ?? 80,
             make: editData.make || "",
             model: editData.model || "",
             remark: editData.remark || "",
@@ -203,6 +209,8 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
           macproccode: editData.macproccode || null,
           cavity: editData.cavity ?? "",
           ...timeFormValues(editData),
+          plan_pct: editData.plan_pct ?? 80,
+          prod_pct: editData.prod_pct ?? 80,
           make: editData.make || "",
           model: editData.model || "",
           remark: editData.remark || "",
@@ -240,6 +248,10 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
     if (!form.macproccode) e.macproccode = "Process is required";
     if (form.maccycletime_value === "" || Number(form.maccycletime_value) < 0) e.maccycletime_value = "Enter valid duration";
     if (form.setup_time_value !== "" && Number(form.setup_time_value) < 0) e.setup_time_value = "Enter valid setup time";
+    const plan = form.plan_pct === "" ? 80 : Number(form.plan_pct);
+    const prod = form.prod_pct === "" ? 80 : Number(form.prod_pct);
+    if (!Number.isFinite(plan) || plan < 0 || plan > 100) e.plan_pct = "0–100";
+    if (!Number.isFinite(prod) || prod < 0 || prod > 100) e.prod_pct = "0–100";
     return e;
   };
 
@@ -269,6 +281,8 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
       fd.append("maccycletime_unit", form.maccycletime_unit);
       fd.append("setup_time_value", String(form.setup_time_value === "" ? 0 : form.setup_time_value));
       fd.append("setup_time_unit", form.setup_time_unit);
+      fd.append("plan_pct", String(form.plan_pct === "" || form.plan_pct == null ? 80 : form.plan_pct));
+      fd.append("prod_pct", String(form.prod_pct === "" || form.prod_pct == null ? 80 : form.prod_pct));
       if (form.make) fd.append("make", form.make);
       if (form.model) fd.append("model", form.model);
       if (form.remark) fd.append("remark", form.remark);
@@ -431,6 +445,35 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
           <div className="space-y-1">
             <FormLabel>Model</FormLabel>
             <input value={form.model} onChange={(e) => handleChange("model", e.target.value)} className={`${OK_INPUT} ${FIELD_INPUT_CLASS}`} />
+          </div>
+          
+          <div className="space-y-1">
+            <FormLabel>Plan %</FormLabel>
+            <input
+              data-field="plan_pct"
+              type="number"
+              min={0}
+              max={100}
+              value={form.plan_pct}
+              onChange={(e) => handleChange("plan_pct", e.target.value)}
+              placeholder="80"
+              className={`${errors.plan_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+            />
+            {errors.plan_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.plan_pct}</p>}
+          </div>
+          <div className="space-y-1">
+            <FormLabel>Production %</FormLabel>
+            <input
+              data-field="prod_pct"
+              type="number"
+              min={0}
+              max={100}
+              value={form.prod_pct}
+              onChange={(e) => handleChange("prod_pct", e.target.value)}
+              placeholder="80"
+              className={`${errors.prod_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+            />
+            {errors.prod_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.prod_pct}</p>}
           </div>
 
           <div className="md:col-span-2">

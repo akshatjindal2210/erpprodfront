@@ -46,9 +46,14 @@ export const useCanAccess = () => {
     if (!perm || isModuleDeactivated(perm.module_is_active)) return NO_ACCESS;
 
     // 6. Action Permission Check
+    // Days: view→can_view_days, edit→can_edit_days; add has no column → use can_view_days.
+    const daysRaw =
+      action === "add"
+        ? perm.can_add_days ?? perm.can_view_days
+        : perm[`can_${action}_days`];
     return {
       allowed: normalizeAppAccessFlag(perm[`can_${action}`]),
-      days: parseInt(perm[`can_${action}_days`] || 0, 10),
+      days: parseInt(daysRaw || 0, 10),
     };
   }, [role, permissions, appAccess]);
 

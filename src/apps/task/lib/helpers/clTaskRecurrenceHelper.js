@@ -49,6 +49,7 @@ export function isClOccurrenceDay(recurrence_type, data = {}, ymd = null, option
   const day = toYmd(ymd);
   if (!day) return false;
 
+  if (options.holidaySet?.has?.(day)) return false;
   if (!includeSunday && isSundayYmd(day)) return false;
 
   const weekdays = parseRecurrenceArray(data.recurrence_weekdays);
@@ -80,7 +81,7 @@ export function isClOccurrenceDay(recurrence_type, data = {}, ymd = null, option
   return true;
 }
 
-export function isFrequentTaskOccurrenceDay(task, ymd) {
+export function isFrequentTaskOccurrenceDay(task, ymd, holidaySet = null) {
   if (String(task?.task_type || "").toLowerCase() !== "frequently") return false;
   return isClOccurrenceDay(
     task.recurrence_type || "daily",
@@ -90,7 +91,7 @@ export function isFrequentTaskOccurrenceDay(task, ymd) {
       recurrence_year_dates: task.recurrence_year_dates,
     },
     ymd,
-    { includeSunday: task.include_sunday === true },
+    { includeSunday: task.include_sunday === true, holidaySet },
   );
 }
 
@@ -105,7 +106,7 @@ export function taskHasStoredDay(task, ymd) {
 }
 
 /** Report grid: frequently tasks on schedule only; open tasks only when filled that day. */
-export function shouldShowTaskDayCell(task, ymd, today = null) {
+export function shouldShowTaskDayCell(task, ymd, today = null, holidaySet = null) {
   if (!ymd || !task) return false;
   const type = String(task.task_type || "").toLowerCase();
   if (type === "open") return taskHasStoredDay(task, ymd);
@@ -116,7 +117,7 @@ export function shouldShowTaskDayCell(task, ymd, today = null) {
         ? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
         : "");
     if (t && ymd > t) return false;
-    return isFrequentTaskOccurrenceDay(task, ymd);
+    return isFrequentTaskOccurrenceDay(task, ymd, holidaySet);
   }
   return false;
 }

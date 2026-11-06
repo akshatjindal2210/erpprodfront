@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { RotateCcw, Send, SlidersHorizontal } from "lucide-react";
 import FilterDateInput from "@/ui/common/date/FilterDateInput";
 import ListPageSearchField, { listPageFilterLabelClass, LIST_PAGE_FILTER_VALUE_CLASS, LIST_PAGE_FILTER_FIELD_WRAP_CLASS, LIST_PAGE_FILTER_ACTION_BTN_CLASS, listPageFilterBoxClass } from "@/ui/common/list/ListPageSearchField";
-import CheckboxDropdownFilter from "@/ui/common/list/CheckboxDropdownFilter";
+import { CheckboxMultiFilter, TriggerSearchMultiFilter, LIST_FILTER_TYPES } from "@/ui/common/filters";
 import { useMobileFilterStrip } from "@/ui/common/list/ListPageFilterStrip";
 import { sortFilterOptionsAsc } from "@/platform/utils/form/sortSelectOptions";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
@@ -28,7 +28,10 @@ function isFilterValueActive(v) {
 
 function isCheckboxGroupActive(value, options = []) {
   if (!value || typeof value !== "object") return false;
-  return options.some((opt) => value[opt.value] === false);
+  return options.some((opt) => {
+    const k = String(opt.value);
+    return value[opt.value] === false || value[k] === false;
+  });
 }
 
 function resolveExtraFilterVariant(filter, { showInstantExtras = false } = {}) {
@@ -47,8 +50,7 @@ function StaticSearchableFilter({
 }) {
   const options = useMemo(() => {
     const raw = Array.isArray(filter.options) ? filter.options : [];
-    const sorted = filter.preserveOrder ? raw : sortFilterOptionsAsc(raw);
-    return sorted.map((opt) => {
+    const mapOpt = (opt) => {
       if (isAllFilterOption(opt)) {
         return {
           label: opt.label,
@@ -61,7 +63,12 @@ function StaticSearchableFilter({
         value: String(opt.value),
         rawValue: opt.value,
       };
-    });
+    };
+    /** Keep "All Users" / "All …" pinned at top — never sort into the middle. */
+    const allRaw = raw.filter((opt) => isAllFilterOption(opt));
+    const restRaw = raw.filter((opt) => !isAllFilterOption(opt));
+    const rest = filter.preserveOrder ? restRaw : sortFilterOptionsAsc(restRaw);
+    return [...allRaw.map(mapOpt), ...rest.map(mapOpt)];
   }, [filter.options, filter.preserveOrder]);
 
   const selectValue = useMemo(() => {
@@ -79,9 +86,15 @@ function StaticSearchableFilter({
   const fetchService = useCallback(
     async ({ search = "", page = 1, limit = 50 } = {}) => {
       const q = String(search || "").trim().toLowerCase();
-      const filtered = q
-        ? options.filter((opt) => String(opt?.label ?? "").toLowerCase().includes(q))
-        : options;
+      const allOpt = options.find((opt) => opt.value === FILTER_ALL_ID);
+      const rest = options.filter((opt) => opt.value !== FILTER_ALL_ID);
+      const matchedRest = q
+        ? rest.filter((opt) => String(opt?.label ?? "").toLowerCase().includes(q))
+        : rest;
+      /** All … stays first when search is empty or label still matches. */
+      const keepAll =
+        allOpt && (!q || String(allOpt.label ?? "").toLowerCase().includes(q)) ? [allOpt] : [];
+      const filtered = [...keepAll, ...matchedRest];
       const start = Math.max(0, (Number(page) - 1) * Number(limit || 50));
       const slice = filtered.slice(start, start + Number(limit || 50));
       return { data: slice, total: filtered.length };
@@ -229,7 +242,9 @@ export default function DateRangeFilter({
   const extraFilterCount = primaryFilters.length + secondaryFilters.length;
   const isExtraFilterActive = (f) => {
     const v = localExtras[f.key] ?? f.value;
-    if (f.type === "checkboxGroup") return isCheckboxGroupActive(v, f.options);
+    if (f.type === LIST_FILTER_TYPES.CHECKBOX_MULTI || f.type === LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI) {
+      return isCheckboxGroupActive(v, f.options);
+    }
     return isFilterValueActive(v);
   };
 
@@ -364,7 +379,8 @@ export default function DateRangeFilter({
   const filtersAfterDate = primaryFilters.filter((f) => !beforeDateKeys.has(f.key));
 
   const renderExtraFilter = (filter, index, { stacked = false } = {}) =>
-    filter.type === "checkboxGroup" ? (
+    filter.type === LIST_FILTER_TYPES.CHECKBOX_MULTI ||
+    filter.type === LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI ? (
       <div
         key={index}
         className={`${LIST_PAGE_FILTER_FIELD_WRAP_CLASS} ${
@@ -373,16 +389,30 @@ export default function DateRangeFilter({
             : filter.className || "md:min-w-[11rem] md:max-w-[13rem]"
         }`.trim()}
       >
-        <CheckboxDropdownFilter
-          label={filter.label}
-          options={filter.options}
-          value={localExtras[filter.key] ?? filter.value ?? {}}
-          allLabel={filter.allLabel}
-          variant={getExtraFilterVariant(filter)}
-          disabled={Boolean(filter.disabled)}
-          stacked={stacked}
-          onChange={(v) => applyExtraValue(filter, v)}
-        />
+        {filter.type === LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI ? (
+          <TriggerSearchMultiFilter
+            label={filter.label}
+            options={filter.options}
+            value={localExtras[filter.key] ?? filter.value ?? {}}
+            allLabel={filter.allLabel}
+            searchPlaceholder={filter.searchPlaceholder || "Search…"}
+            variant={getExtraFilterVariant(filter)}
+            disabled={Boolean(filter.disabled)}
+            stacked={stacked}
+            onChange={(v) => applyExtraValue(filter, v)}
+          />
+        ) : (
+          <CheckboxMultiFilter
+            label={filter.label}
+            options={filter.options}
+            value={localExtras[filter.key] ?? filter.value ?? {}}
+            allLabel={filter.allLabel}
+            variant={getExtraFilterVariant(filter)}
+            disabled={Boolean(filter.disabled)}
+            stacked={stacked}
+            onChange={(v) => applyExtraValue(filter, v)}
+          />
+        )}
       </div>
     ) : filter.type === "text" ? (
       <div key={index} className={stacked ? "w-full min-w-0" : "min-w-0"}>

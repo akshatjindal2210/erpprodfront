@@ -4,6 +4,7 @@ import dayjs from "dayjs";
  * HRMS attendance UI — display only.
  * ALL formulas → backend/.../attendanceCommon.js (computeAttendanceDerived).
  * Live Add/Edit hours → POST /hrms/attendance/calc
+ * Docs: frontend/readme/module-flow/formula.md Section 5
  */
 
 /** Lunch deduct */
@@ -13,9 +14,9 @@ export const LUNCH_DEFAULT_MINUTES = 30;
 export const LUNCH_AUTO_HOURS = 4;
 export const LUNCH_AUTO_MINUTES = LUNCH_AUTO_HOURS * 60;
 
-/** ≥ this → Shift B */
+/** ≥ this → Shift B (keep in sync with BE attendanceCommon.js) */
 export const NIGHT_SHIFT_FROM = "17:00";
-/** Night Out cutoff */
+/** Default night Out when missing; early same-day ignore (BE) */
 export const NIGHT_SHIFT_END = "08:00";
 
 /** Day codes */
@@ -65,9 +66,10 @@ function nextYmd(date) {
   return d ? dayjs(d).add(1, "day").format("YYYY-MM-DD") : "";
 }
 
+/** Out max = next day before next night start (NIGHT_SHIFT_FROM). Shift A same-day enforced on BE save. */
 export function outMaxDateTime(date) {
   const n = nextYmd(ymd(date));
-  return n ? `${n}T${NIGHT_SHIFT_END}` : "";
+  return n ? `${n}T${NIGHT_SHIFT_FROM}` : "";
 }
 
 /* ── Time parse / format ─────────────────────────────────── */
@@ -128,8 +130,8 @@ export function normalizeInDateTime(value, date) {
 
 /**
  * Out ≥ In.
- * Same-day morning Out before In → bump to next day if ≤ cutoff hour.
- * Never later than next day cutoff hour.
+ * Same-day Out before In → bump to next day if before NIGHT_SHIFT_FROM.
+ * Never later than next day NIGHT_SHIFT_FROM.
  */
 export function normalizeOutDateTime(value, date, inValue = "") {
   const d = ymd(date);
@@ -139,9 +141,9 @@ export function normalizeOutDateTime(value, date, inValue = "") {
 
   const maxOut = outMaxDateTime(d);
   const inDt = toDateTimeInput(inValue, d) || normalizeInDateTime(inValue, d) || "";
-  const cutoffMins = minutesOfHHmm(NIGHT_SHIFT_END);
+  const cutoffMins = minutesOfHHmm(NIGHT_SHIFT_FROM);
   const tMins = minutesOfHHmm(t);
-  const morningOk = tMins != null && cutoffMins != null && tMins <= cutoffMins;
+  const morningOk = tMins != null && cutoffMins != null && tMins < cutoffMins;
 
   let part = String(value || "").slice(0, 10);
   if (part !== d && part !== n) {
@@ -175,7 +177,7 @@ export function dateRangeForIn(date) {
   return d ? { min: `${d}T00:00`, max: `${d}T23:59` } : { min: "", max: "" };
 }
 
-/** Out picker: min = In (or day start), max = next day cutoff. */
+/** Out picker: min = In (or day start), max = next day NIGHT_SHIFT_FROM. */
 export function dateRangeForOut(date, inValue = "") {
   const d = ymd(date);
   if (!d) return { min: "", max: "" };

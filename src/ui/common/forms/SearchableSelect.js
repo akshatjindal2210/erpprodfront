@@ -7,9 +7,24 @@ import { listPageFilterLabelClass, LIST_PAGE_FILTER_VALUE_CLASS, listPageFilterB
 import { sortSelectRowsAsc } from "@/platform/utils/form/sortSelectOptions";
 
 const PAGE_SIZE = 50;
+/** Default chip next to an option label (e.g. "Already used"). */
+const OPTION_CHIP_CLASS =
+  "px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide bg-slate-200 text-slate-600 border border-slate-300";
 
 function toSearchText(value) {
   return String(value ?? "");
+}
+
+/** Normalize getOptionBadges() → [{ label, className }]. */
+function normalizeOptionBadges(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .map((b) => {
+      const label = String(b?.label ?? "").trim();
+      if (!label) return null;
+      const className = String(b?.className || "").trim();
+      return { label, className: className || OPTION_CHIP_CLASS };
+    })
+    .filter(Boolean);
 }
 
 function getDisplayLabel(item, labelKey) {
@@ -92,6 +107,11 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
   isOptionDisabled,
   /** Optional short label when an option is disabled (e.g. "Selected", "Saved"). */
   getOptionDisabledLabel,
+  /**
+   * Extra chips on an option row (shown before the disabled label).
+   * Return `[{ label, className? }, …]` — missing className uses the muted chip style.
+   */
+  getOptionBadges,
   /**
    * Pre-resolved option when value is known but getByIdService may not find it
    * (e.g. supplier prefilled from ERP MRN before ledger master sync).
@@ -590,6 +610,7 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
     const optionFg = optionStyle?.color || undefined;
     const optionDisabled = typeof isOptionDisabled === "function" ? Boolean(isOptionDisabled(item)) : false;
     const disabledLabel = optionDisabled && typeof getOptionDisabledLabel === "function" ? String(getOptionDisabledLabel(item) || "").trim() : "";
+    const optionBadges = typeof getOptionBadges === "function" ? normalizeOptionBadges(getOptionBadges(item)) : [];
 
     return (
       <li
@@ -614,18 +635,21 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
         } ${extraOptionClass}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <span
-            className={`${rowTitleClass} ${optionDisabled ? "text-slate-500" : ""}`}
-            style={!optionDisabled && optionFg ? { color: optionFg } : undefined}
-          >
-            {rowLabel}
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            {disabledLabel ? (
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide bg-slate-200 text-slate-600 border border-slate-300">
-                {disabledLabel}
+          <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`${rowTitleClass} ${optionDisabled ? "text-slate-500" : ""}`}
+              style={!optionDisabled && optionFg ? { color: optionFg } : undefined}
+            >
+              {rowLabel}
+            </span>
+            {optionBadges.map((b) => (
+              <span key={b.label} className={`shrink-0 ${b.className}`}>
+                {b.label}
               </span>
-            ) : null}
+            ))}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {disabledLabel ? <span className={OPTION_CHIP_CLASS}>{disabledLabel}</span> : null}
             {(item.box_count ?? item.location_coil_count) != null && (
               <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] sm:text-xs font-bold border border-slate-200">
                 {item.box_count != null ? `${item.box_count} Boxes` : `${item.location_coil_count} Coils`}
@@ -967,7 +991,7 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
         className={`w-full min-w-0 ${triggerShellClass} ${triggerRadius} flex items-center gap-1.5 sm:gap-2 ${
           multiTagsMode ? "overflow-visible" : "overflow-hidden"
         } ${
-          disabled ? 'bg-slate-50 cursor-not-allowed opacity-75 border-slate-200' : 
+          disabled ? 'bg-slate-100 text-slate-600 cursor-not-allowed opacity-100 border-slate-200' : 
           open ? 'border-slate-500 shadow-sm cursor-text' : 
           error ? 'border-rose-400 ring-rose-50 ring-1 cursor-text' : 
           'hover:border-slate-400 cursor-text'
