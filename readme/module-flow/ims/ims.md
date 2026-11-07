@@ -41,6 +41,7 @@ Daily Prod (stickers) → Boxes → Store In → Forwarding Note (reserve) → S
 | Activity Logs              | [activity-logs.md](./activity-logs.md)                 |
 | Box Transaction Logs       | [box-transaction-logs.md](./box-transaction-logs.md)   |
 | Sticker Download Logs      | [sticker-download-logs.md](./sticker-download-logs.md) |
+| **QR sticker scan** (public URL vs panel value) | [../qr-sticker-scan-flow.md](../qr-sticker-scan-flow.md) |
 
 | Module                        | Delete                                       |
 |-------------------------------|----------------------------------------------|

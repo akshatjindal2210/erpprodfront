@@ -10,4 +10,5 @@
 | Admin Console | [admin-console/](./admin-console/admin-console.md) |
 | Hard delete  | [hard-delete.md](./hard-delete.md)                 |
 | Inventory Audit (IMS + RM) | [INVENTORY-AUDIT.md](./INVENTORY-AUDIT.md) |
+| **QR sticker scan** (print → panel value / outside URL) | [qr-sticker-scan-flow.md](./qr-sticker-scan-flow.md) |
 | **Internal API** | [ims/internal-api-imsdata.md](./ims/internal-api-imsdata.md) — whole app `requestedData` map |

@@ -101,14 +101,20 @@ export function getCellPlainText(item, header, rowIndex) {
   return formatExportCellValue(value);
 }
 
-/** Raw cell value for Excel — keeps numbers as numbers so SUM works. */
+/** Raw cell value for Excel — keeps numbers as numbers so SUM works.
+ *  Plain numeric strings are finalized in tableExport.finishXlsxCell.
+ */
 export function getCellXlsxValue(item, header, rowIndex) {
   if (!header || !item) return "";
   const [, key, , options] = header;
   const value = item[key];
 
   if (options?.exportType === "number" || options?.xlsxNumber) {
-    const n = Number(value);
+    const source = typeof options?.copyValue === "function" ? options.copyValue(item, value, rowIndex) : value;
+    if (source == null || source === "" || source === "—") {
+      return typeof options?.copyValue === "function" ? "" : 0;
+    }
+    const n = Number(String(source).replace(/,/g, "").trim());
     return Number.isFinite(n) ? n : 0;
   }
   if (typeof value === "number" && Number.isFinite(value)) return value;

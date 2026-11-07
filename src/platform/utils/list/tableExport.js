@@ -29,11 +29,27 @@ const XLSX_DATE_FORMAT = "dd/mm/yyyy";
 const XLSX_NUMBER_FORMAT = "#,##0";
 const XLSX_DECIMAL_FORMAT = "#,##0.00####";
 
+/** Parse "1250" / "1,250.5" → number; otherwise null.
+ *  Leaves non-numeric text, %, ranges, and leading-zero codes ("0123") as text.
+ */
+function parsePlainNumber(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return null;
+  const s = value.trim();
+  if (!s || s === "—") return null;
+  if (!/^-?\d{1,3}(,\d{3})*(\.\d+)?$|^-?\d+(\.\d+)?$/.test(s)) return null;
+  const cleaned = s.replace(/,/g, "");
+  // Keep codes with leading zeros as text (Excel Number would drop them).
+  if (/^-?0\d+/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
 function asXlsxNumber(value) {
-  const n = Number(value);
-  const v = Number.isFinite(n) ? n : 0;
+  const parsed = parsePlainNumber(value);
+  const v = parsed != null ? parsed : 0;
   // Whole numbers stay "1,250"; decimals keep their digits ("12.75") instead of rounding.
-  return { value: v, format: Number.isInteger(v) ? XLSX_NUMBER_FORMAT : XLSX_DECIMAL_FORMAT };
+  return { type: Number, value: v, format: Number.isInteger(v) ? XLSX_NUMBER_FORMAT : XLSX_DECIMAL_FORMAT };
 }
 
 function finishXlsxCell(value) {
@@ -41,6 +57,10 @@ function finishXlsxCell(value) {
     return formatDocDate(value) || "";
   }
   if (typeof value === "number" && Number.isFinite(value)) {
+    return asXlsxNumber(value);
+  }
+  // Postgres numeric often arrives as string — write as Excel Number so SUM works.
+  if (parsePlainNumber(value) != null) {
     return asXlsxNumber(value);
   }
   return value;
@@ -61,8 +81,7 @@ function cellXlsxValue(row, column, rowIndex) {
   const raw = column.key != null ? row?.[column.key] : undefined;
 
   if (column.type === "number") {
-    const n = Number(raw);
-    return asXlsxNumber(Number.isFinite(n) ? n : 0);
+    return asXlsxNumber(raw);
   }
   if (column.type === "date") {
     if (!raw) return "";
@@ -100,8 +119,16 @@ function downloadBlob(blob, filename) {
 }
 
 function normalizeXlsxCellValue(value) {
-  if (value != null && typeof value === "object" && "value" in value) return value;
+  if (value != null && typeof value === "object" && "value" in value) {
+    if (typeof value.value === "number" && Number.isFinite(value.value)) {
+      return value.type ? value : { ...value, type: Number };
+    }
+    const n = parsePlainNumber(value.value);
+    if (n != null) return { ...asXlsxNumber(n), ...value, type: Number, value: n };
+    return value;
+  }
   if (typeof value === "number" && Number.isFinite(value)) return asXlsxNumber(value);
+  if (parsePlainNumber(value) != null) return asXlsxNumber(value);
   return value ?? "";
 }
 
@@ -123,12 +150,17 @@ function applyRowStyles(rows, rowStyles) {
   });
 }
 
+/** Ensure every cell is write-excel-file ready (numbers stay numeric for Excel SUM). */
+function normalizeSheetRows(rows) {
+  return (rows || []).map((row) => (row || []).map((cell) => normalizeXlsxCellValue(cell)));
+}
+
 /** Download a single- or multi-sheet .xlsx file in the browser. */
 export async function downloadXlsxFile({ sheets, filename }) {
   const payload = (sheets || []).map((sheet) => ({
     sheet: String(sheet.name || "Sheet").slice(0, 31),
     dateFormat: XLSX_DATE_FORMAT,
-    data: applyRowStyles(sheet.rows || [], sheet.rowStyles),
+    data: normalizeSheetRows(applyRowStyles(sheet.rows || [], sheet.rowStyles)),
   }));
 
   if (!payload.length) throw new Error("No sheet data to export.");
