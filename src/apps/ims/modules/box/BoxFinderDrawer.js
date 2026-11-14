@@ -7,7 +7,10 @@ import Snackbar from "@/ui/primitives/Snackbar";
 import { locationService } from "@/apps/ims/lib/services/location";
 import { boxService } from "@/apps/ims/lib/services/box";
 import { SCAN_SNACK_MSG, useScanSnackbarActions } from "@/platform/utils/global";
-import { extractBoxCode, boxNoUidDisplayLabel } from "@/apps/ims/lib/helpers/qrScan";
+import { extractBoxCode, boxNoUidDisplayLabel, detectQrType } from "@/apps/ims/lib/helpers/qrScan";
+import { parseTrayScanForApi } from "@/apps/ims/lib/helpers/trayHelper";
+import { pickTrayFromViewsResponse } from "@/apps/ims/lib/helpers/trayViewsLookup";
+import { trayService } from "@/apps/ims/lib/services/tray";
 import { playScanSuccessBeep, prepareQrScanSession } from "@/platform/utils/global/scanFeedback";
 import { pickBoxFromViewsResponse } from "@/apps/ims/lib/helpers/boxViewsLookup";
 import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
@@ -118,6 +121,7 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
   const [loading, setLoading] = useState(false);
   const [locationData, setLocationData] = useState(null);
   const [boxData, setBoxData] = useState(null);
+  const [unlinkedTray, setUnlinkedTray] = useState(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [snackbar, setSnackbar] = useState(INITIAL_SNACK);
 
@@ -132,8 +136,8 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
 
   const { showScanToast } = useScanSnackbarActions(setSnackbar, scanToastRef);
 
-  const fetchBoxInfo = async (rawValue, { silent = false } = {}) => {
-    const boxCode = extractBoxCode(rawValue);
+  const fetchBoxInfo = async (rawValue, { silent = false, boxUid = null } = {}) => {
+    const boxCode = boxUid != null && String(boxUid).trim() !== "" ? String(boxUid).trim() : extractBoxCode(rawValue);
     if (!boxCode) {
       showScanToast("error", "invalid-box-qr", SCAN_SNACK_MSG.REJECTED);
       return;
@@ -142,11 +146,16 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
     setLoading(true);
     setLocationData(null);
     setBoxData(null);
+    setUnlinkedTray(null);
 
     try {
+      const lookup =
+        boxUid != null && String(boxUid).trim() !== "" && /^\d+$/.test(String(boxUid).trim())
+          ? { box_uid: String(boxUid).trim() }
+          : { id: boxCode };
       const boxRes = await boxService.getViews({
         ...BOX_FINDER_VIEWS_BASE,
-        id: boxCode,
+        ...lookup,
       });
       const box = pickBoxFromViewsResponse(boxRes);
 
@@ -190,20 +199,74 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
     }
   };
 
+  const fetchFromTray = async (rawValue) => {
+    const { lookupKey, valid } = parseTrayScanForApi(rawValue);
+    if (!valid || !lookupKey) {
+      showScanToast("error", "invalid-tray-qr", "Scan a tray QR or tray code.");
+      return;
+    }
+
+    setLoading(true);
+    setLocationData(null);
+    setBoxData(null);
+    setUnlinkedTray(null);
+
+    try {
+      const isId = /^\d+$/.test(lookupKey);
+      const res = await trayService.getViews({
+        ...(isId ? { id: lookupKey } : { code: lookupKey }),
+        permission_module: "boxes",
+        permission_action: "view",
+      });
+      const tray = pickTrayFromViewsResponse(res);
+      if (!tray?.id && !tray?.code) {
+        showScanToast("error", "tray-not-found", "Tray not found");
+        return;
+      }
+
+      const linkedUid = tray.box_uid != null && String(tray.box_uid).trim() !== "" ? String(tray.box_uid).trim() : null;
+      if (!linkedUid) {
+        setUnlinkedTray({
+          code: tray.code ? String(tray.code).trim().toUpperCase() : lookupKey,
+          type: tray.type != null ? String(tray.type).trim().toUpperCase() : null,
+        });
+        showScanToast("warning", "tray-no-link", "No link tray");
+        return;
+      }
+
+      await fetchBoxInfo(linkedUid, { boxUid: linkedUid });
+    } catch (err) {
+      showScanToast("error", "tray-fetch-error", err?.message || "Error fetching tray");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFinderScan = async (rawValue) => {
+    const kind = detectQrType(rawValue);
+    if (kind === "tray") {
+      await fetchFromTray(rawValue);
+      return;
+    }
+    await fetchBoxInfo(rawValue);
+  };
+
   const fetchBoxInfoRef = useRef(fetchBoxInfo);
   fetchBoxInfoRef.current = fetchBoxInfo;
+  const handleFinderScanRef = useRef(handleFinderScan);
+  handleFinderScanRef.current = handleFinderScan;
 
   useEffect(() => {
     if (open && initialBoxCode) void fetchBoxInfoRef.current(initialBoxCode, { silent: true });
   }, [open, initialBoxCode]);
 
   const handleScanEnter = useCallback((code) => {
-    void fetchBoxInfoRef.current(code);
+    void handleFinderScanRef.current(code);
   }, []);
 
   function handleFinderCameraDecoded(decodedText) {
     setCameraOn(false);
-    void fetchBoxInfoRef.current(decodedText);
+    void handleFinderScanRef.current(decodedText);
   }
 
   const { torchSupported, torchOn, toggleTorch } = useHtml5QrScanner({
@@ -241,6 +304,7 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
       }
       setLocationData(null);
       setBoxData(null);
+      setUnlinkedTray(null);
       setCameraOn(true);
     })();
   };
@@ -249,6 +313,7 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
     stopCamera();
     setLocationData(null);
     setBoxData(null);
+    setUnlinkedTray(null);
     onClose();
   }, [onClose, stopCamera]);
 
@@ -263,7 +328,7 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
         <div className="space-y-5 pb-6">
           <div className="flex items-end gap-2">
             <div className="relative flex-1 space-y-2">
-              <label className="text-xs font-medium text-slate-600 ml-1 block">Box code</label>
+              <label className="text-xs font-medium text-slate-600 ml-1 block">Box / tray code</label>
               {showLaserUi && (
                 <LaserScanField
                   active={open && showLaserUi}
@@ -307,7 +372,7 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
             open={cameraOn}
             onClose={stopCamera}
             readerId={BOX_FINDER_SCANNER_ID}
-            hint="Scan the box sticker"
+            hint="Scan box sticker or tray"
             torchSupported={torchSupported}
             torchOn={torchOn}
             onToggleTorch={toggleTorch}
@@ -402,13 +467,22 @@ export default function BoxFinderDrawer({ open, onClose, initialBoxCode = null }
               )}
               <BoxFinderDetailsSection box={boxData} />
             </div>
+          ) : unlinkedTray ? (
+            <div className="py-10 text-center bg-amber-50 rounded-2xl border border-dashed border-amber-200 space-y-2">
+              <Info size={24} className="text-amber-400 mx-auto" />
+              <p className="text-sm font-semibold text-amber-800">No link tray</p>
+              <p className="text-xs font-mono font-semibold text-amber-900">{unlinkedTray.code}</p>
+              {unlinkedTray.type ? (
+                <p className="text-[10px] text-amber-700">Type {unlinkedTray.type}</p>
+              ) : null}
+            </div>
           ) : (
             !cameraOn && (
               <div className="py-20 text-center">
                 <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4 border border-slate-100">
                   <Package size={24} className="text-slate-200" />
                 </div>
-                <p className="text-sm font-medium text-slate-500">Scan or enter a box code to see where it is.</p>
+                <p className="text-sm font-medium text-slate-500">Scan box sticker or tray to see where it is.</p>
               </div>
             )
           )}

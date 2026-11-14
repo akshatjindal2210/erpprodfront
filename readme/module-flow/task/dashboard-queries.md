@@ -2,6 +2,8 @@
 
 `{{userId}}` · `{{fromDate}}` · `{{toDate}}`
 
+**Final paste pack (this session):** [dashboard-final.md](./dashboard-final.md)
+
 | Section | Use |
 |---------|-----|
 | [Unified role KPIs](#unified-role-based--ek-query-sabke-liye) | **SA / Admin / Manager / User — ek query** |
@@ -701,6 +703,7 @@ Widget: **GRAPH** · X = `name` · Y = `value` · PIE / BAR / LINE
 | Graph | Widget heading | Type | Matlab |
 |-------|----------------|------|--------|
 | **Tasks per User** | `Open Tasks by User` | pie / bar | kis user ke paas kitne open |
+| **My status stack** | `User Wise Task Status` | pie / bar | **apna** total / completed / pending / open (sabko sirf khud ka) |
 | **Tasks per Department** | `Department Wise Open Tasks` | pie / bar | dept pe open |
 | **Completed by Dept** | `Department Wise Completed Tasks` | pie / bar | dept pe completed |
 | By Status | `Tasks by Status` | pie / bar | status breakdown |
@@ -780,6 +783,110 @@ ORDER BY value DESC
 LIMIT 10
 ```
 
+### User Wise Task Status
+
+**Har login ko sirf apna** (`current_holder_id = {{userId}}`) · date nahi.
+
+#### A) BAR — full KPI stack (recommended)
+
+**Widget:** GRAPH · **BAR** (pie mat) · X=`name` · Y=`value`  
+**Heading:** `User Wise Task Status`  
+0 bhi dikhega (bar pe OK) — har stack hamesha X pe rahega.
+
+```sql
+SELECT s.name, s.value
+FROM (
+  SELECT
+    COUNT(*) FILTER (WHERE t.created_at::date = CURRENT_DATE)::int AS new_today,
+    COUNT(*) FILTER (WHERE t.status <> 'completed')::int AS open_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'pending')::int AS pending,
+    COUNT(*) FILTER (WHERE t.status = 'in_progress')::int AS in_progress,
+    COUNT(*) FILTER (WHERE t.status = 'completed')::int AS completed,
+    COUNT(*)::int AS total_tasks,
+    COUNT(*) FILTER (
+      WHERE t.due_date::date = CURRENT_DATE
+        AND t.status <> 'completed'
+    )::int AS due_today,
+    COUNT(*) FILTER (
+      WHERE t.due_date::date BETWEEN CURRENT_DATE AND (CURRENT_DATE + INTERVAL '1 day')
+        AND t.status <> 'completed'
+    )::int AS upcoming_due,
+    COUNT(*) FILTER (
+      WHERE t.due_date < CURRENT_DATE
+        AND t.status <> 'completed'
+    )::int AS overdue,
+    COUNT(*) FILTER (WHERE t.status = 'creator_pending')::int AS pending_approval,
+    COUNT(*) FILTER (
+      WHERE t.status <> 'completed'
+        AND (
+          t.due_date < CURRENT_DATE
+          OR t.due_date::date = CURRENT_DATE
+          OR t.created_at::date = CURRENT_DATE
+          OR t.updated_at::date = CURRENT_DATE
+        )
+    )::int AS action_required
+  FROM task_tasks t
+  WHERE t.current_holder_id = {{userId}}
+) c
+CROSS JOIN LATERAL (
+  VALUES
+    ('New Today', c.new_today),
+    ('Open Tasks', c.open_tasks),
+    ('Pending', c.pending),
+    ('In Progress', c.in_progress),
+    ('Completed', c.completed),
+    ('Total Tasks', c.total_tasks),
+    ('Due Today', c.due_today),
+    ('Upcoming Due', c.upcoming_due),
+    ('Overdue', c.overdue),
+    ('Pending Approval', c.pending_approval),
+    ('Action Required', c.action_required)
+) AS s(name, value)
+ORDER BY CASE s.name
+  WHEN 'New Today' THEN 1
+  WHEN 'Open Tasks' THEN 2
+  WHEN 'Pending' THEN 3
+  WHEN 'In Progress' THEN 4
+  WHEN 'Completed' THEN 5
+  WHEN 'Total Tasks' THEN 6
+  WHEN 'Due Today' THEN 7
+  WHEN 'Upcoming Due' THEN 8
+  WHEN 'Overdue' THEN 9
+  WHEN 'Pending Approval' THEN 10
+  WHEN 'Action Required' THEN 11
+END
+```
+
+#### B) PIE — sirf exclusive status (no Total / Open / New / Due)
+
+Pie pe Total+Open mat dalo (overlap + chhote slices → labels congest).  
+Sirf: Pending · In Progress · Completed · Pending Approval.
+
+**Widget:** GRAPH · **PIE** · X=`name` · Y=`value`  
+**Heading:** `My Tasks by Status`
+
+```sql
+SELECT s.name, s.value
+FROM (
+  SELECT
+    COUNT(*) FILTER (WHERE t.status = 'pending')::int AS pending,
+    COUNT(*) FILTER (WHERE t.status = 'in_progress')::int AS in_progress,
+    COUNT(*) FILTER (WHERE t.status = 'completed')::int AS completed,
+    COUNT(*) FILTER (WHERE t.status = 'creator_pending')::int AS pending_approval
+  FROM task_tasks t
+  WHERE t.current_holder_id = {{userId}}
+) c
+CROSS JOIN LATERAL (
+  VALUES
+    ('Pending', c.pending),
+    ('In Progress', c.in_progress),
+    ('Completed', c.completed),
+    ('Pending Approval', c.pending_approval)
+) AS s(name, value)
+WHERE s.value > 0
+ORDER BY s.value DESC
+```
+
 ---
 
 ## Tasks per Department (kis department pe kitne)
@@ -791,6 +898,14 @@ Builder: **X = name**, **Y = value** · PIE ya BAR
 
 **Widget heading:** `Department Wise Open Tasks`
 
+Role scope (session tokens — filter se nahi):
+
+| Login | Dekhega |
+|-------|---------|
+| SA / Admin / EA | **sab** departments |
+| Manager | **apna** department (team tasks) |
+| User / execute | **apna** department (sirf apni tasks) |
+
 ```sql
 SELECT d.name AS name,
        COUNT(*)::int AS value
@@ -799,6 +914,22 @@ JOIN mst_users h
   ON h.id = COALESCE(t.current_holder_id, t.first_assigned_to)
 JOIN mst_departments d ON d.id = h.department_id
 WHERE t.status <> 'completed'
+  AND (
+    {{type}} IN ('super_admin', 'admin', 'executive_assistant')
+    OR (
+      h.department_id = {{departmentId}}
+      AND (
+        EXISTS (
+          SELECT 1 FROM mst_designations dg
+          WHERE dg.id = {{designationId}}
+            AND LOWER(dg.name) = 'manager'
+        )
+        OR {{userId}} IN (
+          t.current_holder_id, t.created_by, t.first_assigned_to, t.assigned_by
+        )
+      )
+    )
+  )
 GROUP BY d.name
 ORDER BY value DESC
 ```
@@ -808,7 +939,8 @@ ORDER BY value DESC
 **Widget heading:** `Department Wise Completed Tasks`
 
 Reports jaisa: task us dept mein aata hai agar `first_assigned` / `holder` / `assigned_by` / `created_by` mein se koi us dept ka ho.  
-(`COUNT(DISTINCT)` — same task 2 depts mein dikh sakta hai)
+(`COUNT(DISTINCT)` — same task 2 depts mein dikh sakta hai)  
+Scope same: SA/Admin/EA = sab · Manager = apna dept · User = apna dept + apni tasks.
 
 ```sql
 SELECT d.name AS name,
@@ -818,6 +950,22 @@ JOIN mst_users u
   ON u.id IN (t.first_assigned_to, t.current_holder_id, t.assigned_by, t.created_by)
 JOIN mst_departments d ON d.id = u.department_id
 WHERE t.status = 'completed'
+  AND (
+    {{type}} IN ('super_admin', 'admin', 'executive_assistant')
+    OR (
+      u.department_id = {{departmentId}}
+      AND (
+        EXISTS (
+          SELECT 1 FROM mst_designations dg
+          WHERE dg.id = {{designationId}}
+            AND LOWER(dg.name) = 'manager'
+        )
+        OR {{userId}} IN (
+          t.current_holder_id, t.created_by, t.first_assigned_to, t.assigned_by
+        )
+      )
+    )
+  )
 GROUP BY d.name
 ORDER BY value DESC
 ```
@@ -833,6 +981,22 @@ FROM task_tasks t
 LEFT JOIN mst_users h
   ON h.id = COALESCE(t.current_holder_id, t.first_assigned_to)
 LEFT JOIN mst_departments d ON d.id = h.department_id
+WHERE (
+    {{type}} IN ('super_admin', 'admin', 'executive_assistant')
+    OR (
+      h.department_id = {{departmentId}}
+      AND (
+        EXISTS (
+          SELECT 1 FROM mst_designations dg
+          WHERE dg.id = {{designationId}}
+            AND LOWER(dg.name) = 'manager'
+        )
+        OR {{userId}} IN (
+          t.current_holder_id, t.created_by, t.first_assigned_to, t.assigned_by
+        )
+      )
+    )
+  )
 GROUP BY d.name
 ORDER BY value DESC
 ```

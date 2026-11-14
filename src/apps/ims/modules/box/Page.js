@@ -328,7 +328,7 @@ export default function BoxTablePage() {
                 approvedStatus: params.status,
               })
             }
-              searchPlaceholder="Search box UID, box no, packing, job card, location..."
+              searchPlaceholder="Search box UID, box no, packing, job card, location, tray..."
             searchLabel="Search Box Records"
             minDate={dateFilterDefaults.minDate}
             maxDate={dateFilterDefaults.maxDate}
