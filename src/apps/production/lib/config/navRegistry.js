@@ -1,6 +1,6 @@
 "use client";
 
-import { Zap, Package, AlertTriangle, History, ClipboardList, Wrench, LayoutGrid, CalendarDays, Factory, ClipboardPen, Table2, Users } from "lucide-react";
+import { Zap, Package, AlertTriangle, History, ClipboardList, Wrench, LayoutGrid, CalendarDays, Factory, ClipboardPen, Table2, Users, Locate } from "lucide-react";
 import { ROUTES } from "@/apps/production/lib/utils/routes";
 
 export const PRODUCTION_NAV_REGISTRY = [
@@ -12,6 +12,8 @@ export const PRODUCTION_NAV_REGISTRY = [
     module: null,
     subItems: [
       { id: "product-master", name: "Product Master", icon: <Package size={14} />, href: ROUTES.PRODUCTION_MASTER, module: "production_master" },
+      { id: "production-location-master", name: "Location Master", icon: <Locate size={14} />, href: ROUTES.PRODUCTION_LOCATION_MASTER, module: "production_location_master" },
+      { id: "bin-master", name: "Bin Master", icon: <Package size={14} />, href: ROUTES.PRODUCTION_BIN_MASTER, module: "production_bin_master" },
     ],
   },
   { id: "shortage", name: "Shortage", icon: <AlertTriangle size={16} />, href: ROUTES.PRODUCTION_SHORTAGE, module: "production_shortage" },

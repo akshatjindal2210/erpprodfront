@@ -1,8 +1,9 @@
 import { hrmsApproveCell, hrmsAuditAt, hrmsAuditBy, hrmsDateCell, hrmsEmpCodeCell, hrmsEmpty, hrmsMutedTimeCell, hrmsNameCell, hrmsTimeCell } from "./hrmsListCells";
-import { attendanceHours, dayTypeDisplay, formatDuration, normalizeDayType } from "@/apps/hrms/lib/attendanceUtils";
+import { attendanceHours, dayTypeDisplay, formatDuration, formatDurationExport, normalizeDayType } from "@/apps/hrms/lib/attendanceUtils";
 
 const mins = (n) => (n == null || !Number.isFinite(Number(n)) ? null : formatDuration(Math.max(0, Math.round(Number(n)))));
 const hours = (row) => attendanceHours(row);
+const exportMins = (n) => (n == null || !Number.isFinite(Number(n)) ? "" : formatDurationExport(Math.max(0, Math.round(Number(n)))));
 
 function hoursCell(key) {
   return (_, row) => hrmsTimeCell(mins(hours(row)[key]));
@@ -38,12 +39,12 @@ export const ATTENDANCE_HEADERS = [
   ["Out Time", "out_display", hrmsMutedTimeCell, { width: "155px" }],
   ["Day", "day_type_display", (v, row) => hrmsEmpty(v || dayTypeDisplay(row?.day_type)), { width: "70px" }],
   ["Day Value", "day_value", (v, row) => hrmsEmpty(v != null ? v : normalizeDayType(row?.day_type) === "HD" ? 0.5 : 1), { width: "80px", align: "center" }],
-  ["Total Hours", "total_minutes", hoursCell("total"), { width: "175px", exportType: "number", copyValue: (row) => hours(row).total ?? "" }],
+  ["Total Hours", "total_minutes", hoursCell("total"), { width: "175px", copyValue: (row) => exportMins(hours(row).total) }],
   ["Lunch", "lunch_display", lunchCell, { width: "80px", align: "center", copyValue: (row) => (hours(row).lunch > 0 ? "true" : "false") }],
-  ["OT", "ot_minutes", otCell, { width: "175px", exportType: "number", copyValue: (row) => hours(row).ot ?? 0 }],
-  ["Worked Hours", "worked_minutes", hoursCell("worked"), { width: "175px", exportType: "number", copyValue: (row) => hours(row).worked ?? "" }],
+  ["OT", "ot_minutes", otCell, { width: "175px", copyValue: (row) => exportMins(hours(row).ot ?? 0) }],
+  ["Worked Hours", "worked_minutes", hoursCell("worked"), { width: "175px", copyValue: (row) => exportMins(hours(row).worked) }],
   ["Type", "entry_type_display", hrmsEmpty, { width: "90px" }],
-  ["Default Hours", "default_hours", (_, row) => hrmsTimeCell(mins(hours(row).fullDefault)), { width: "175px", exportType: "number", copyValue: (row) => hours(row).fullDefault ?? "" }],
+  ["Default Hours", "default_hours", (_, row) => hrmsTimeCell(mins(hours(row).fullDefault)), { width: "175px", copyValue: (row) => exportMins(hours(row).fullDefault) }],
   ["Default In", "default_in_display", (v, row) => hrmsEmpty(v || row?.default_in || "—"), { width: "155px" }],
   ["Default Out", "default_out_display", (v, row) => hrmsEmpty(v || row?.default_out || "—"), { width: "155px" }],
   ["Status", "approval_status_display", hrmsApproveCell, { width: "110px", align: "center" }],

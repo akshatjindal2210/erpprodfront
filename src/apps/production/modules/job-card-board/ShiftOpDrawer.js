@@ -318,12 +318,14 @@ export default function ShiftOpDrawer({
     const remainNeed = jcRemainHours(card);
     const booked = bookedHrs(card.job_card_no, null, beforeFocusOnly);
     const logged = Math.max(0, Number(card?.logged_hours) || 0);
-    /** Allotted = already logged + calendar manpower (never total − free shortcut). */
-    const allocated = Math.round((logged + booked) * 10) / 10;
+    /** Allotted = logged + manpower, capped at Required (other-stage over-log). */
+    const rawAlloc = Math.round((logged + booked) * 10) / 10;
+    const allocated = total > 0 ? Math.min(total, rawAlloc) : rawAlloc;
     let freeHrs =
       fifoRemain != null && Number(fifoRemain) >= 0
         ? Math.max(0, Math.round(Number(fifoRemain) * 10) / 10)
         : Math.max(0, Math.round((remainNeed - booked) * 10) / 10);
+    if (total > 0) freeHrs = Math.min(freeHrs, Math.max(0, Math.round((total - allocated) * 10) / 10));
     return { ...card, _total: total, _allocated: allocated, _freeHrs: freeHrs };
   };
 

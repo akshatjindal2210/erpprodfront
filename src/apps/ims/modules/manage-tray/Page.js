@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Clock, Edit3, Eye, FileEdit, Layers, List, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "react-toastify";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
-import { isManageTrayApproved, isManageTrayDraft, isManageTrayInProgress, isManageTrayInUse, isManageTrayReady, manageTrayLinkProgress, manageTrayStatusMeta } from "@/apps/ims/lib/helpers/manageTrayHelper";
+import { isManageTrayInUse, manageTrayEntryTypeLabel, manageTrayLinkProgress, manageTrayRegisterHint, manageTrayStatusMeta } from "@/apps/ims/lib/helpers/manageTrayHelper";
 import ManageTrayLinkModal from "@/apps/ims/modules/manage-tray/ManageTrayLinkModal";
 import ManageTrayStartModal from "@/apps/ims/modules/manage-tray/ManageTrayStartModal";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
@@ -22,37 +22,47 @@ import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { applyClientSearch, nextSortParams, sortRowsByKey } from "@/ui/common/list/clientListSearch";
+import { pipeMetaRenderers } from "@/apps/ims/lib/helpers/pipeMetaDisplay";
 import DataTable from "@/ui/primitives/DataTable";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 
 const TABS = { PENDING: "pending", REGISTER: "register" };
 const PENDING_FILTER = { PENDING: "pending", REPORT: "report" };
 const VIEW = { PENDING: "pending", REPORT: "report" };
+const REGISTER_TYPE_OPTIONS = [
+  { label: "All types", value: "" },
+  { label: "Assign", value: "assign" },
+  { label: "Reassign", value: "reassign" },
+  { label: "Receive", value: "receive" },
+];
 const REPORT_VIEWS = { SUMMARY: "summary", TRAYS: "trays" };
 
 const cell = (v) => <span className="text-[10px] text-slate-700">{v ?? "—"}</span>;
 const num = (v) => Number(v) || 0;
+const numCell = (v) => <span className="text-[10px] font-bold tabular-nums text-slate-800">{v != null && v !== "" ? num(v) : "—"}</span>;
 
 function manageTraySearchParts(row) {
   const meta = manageTrayStatusMeta(row);
   const { linked, required } = manageTrayLinkProgress(row);
   return [
+    row?.id,
+    row?.register_id,
     row?.packing_number,
     row?.category_name,
     row?.item_code,
     row?.created_by_name,
     row?.updated_by_name,
-    row?.remarks,
     row?.box_count,
+    row?.link_count,
+    row?.open_in_hand,
     row?.code,
     row?.type,
+    row?.entry_type,
+    manageTrayEntryTypeLabel(row?.type ?? row?.entry_type),
     row?.batch_id,
     row?.pool_status,
-    row?.pool_label,
-    row?.packing_number,
     row?.box_no_uid,
     row?.acc_name,
-    row?.item_code,
     meta?.label,
     linked,
     required,
@@ -94,6 +104,7 @@ export default function ManageTrayPage() {
   const [deleteItem, setDeleteItem] = useState(null);
   const [fromDate, setFromDate] = useState(dateFilterDefaults.from);
   const [toDate, setToDate] = useState(dateFilterDefaults.to);
+  const [registerType, setRegisterType] = useState("");
   const restoreSelectedIdRef = useRef(null);
   useEffect(() => {
     if (!dateFilterDefaults.from && !dateFilterDefaults.to) return;
@@ -146,27 +157,25 @@ export default function ManageTrayPage() {
     () => filteredRows.find((r) => String(r.id) === String(selected)) ?? null,
     [filteredRows, selected]
   );
-  const selectedIsDraft = useMemo(() => isManageTrayInProgress(selectedRow), [selectedRow]);
-  const selectedIsReady = useMemo(() => isManageTrayReady(selectedRow), [selectedRow]);
-  const selectedInUse = useMemo(() => isManageTrayInUse(selectedRow), [selectedRow]);
+  // Delete only on Register — Pending uses New to assign trays.
   const canDeleteSelection = useMemo(() => {
-    if (isReport || !selectedRow || selectedInUse) return false;
-    const { linked } = manageTrayLinkProgress(selectedRow);
-    return linked > 0;
-  }, [isReport, selectedRow, selectedInUse]);
+    if (isReport || pendingTab || !selectedRow) return false;
+    if (selectedRow?.is_deleted) return false;
+    return Number(selectedRow?.id) > 0;
+  }, [isReport, selectedRow, pendingTab]);
 
   const manageTraySelectionLabel = useCallback(
     (r) => {
       if (reportSummaryView) {
         return `Selected: ${r?.status ?? "—"}${r?.customer ? ` · ${r.customer}` : ""} · ${num(r?.count).toLocaleString()} trays`;
       }
-      let s = `Selected: ${r?.packing_number ?? "—"} · ${pending ? manageTrayStatusMeta(r).label : "REGISTERED"}`;
-      if (isManageTrayInUse(r)) s += " · Already in use";
-      if (isManageTrayReady(r)) s += " · Click New to start.";
-      if (isManageTrayInProgress(r)) s += " · Click Draft to continue.";
+      let s = !pendingTab
+        ? `Selected: #${r?.id ?? "—"} · ${manageTrayEntryTypeLabel(r?.type ?? r?.entry_type)} · ${r?.packing_number ?? r?.tray_code ?? "—"}${r?.approved ? " · COMPLETE" : ""}`
+        : `Selected: ${r?.packing_number ?? "—"}`;
+      if (!pendingTab && isManageTrayInUse(r)) s += " · Already in use";
       return s;
     },
-    [reportSummaryView, pending]
+    [reportSummaryView, pendingTab]
   );
 
   const load = useCallback(async () => {
@@ -202,6 +211,7 @@ export default function ManageTrayPage() {
             approved: !pendingTab,
             ...(!pendingTab && fromDate ? { from_date: fromDate } : {}),
             ...(!pendingTab && toDate ? { to_date: toDate } : {}),
+            ...(!pendingTab && registerType ? { type: registerType } : {}),
           },
         });
         const data = res?.data ?? [];
@@ -215,7 +225,7 @@ export default function ManageTrayPage() {
     } finally {
       setLoading(false);
     }
-  }, [pendingTab, isReport, reportView, reportFilter, fromDate, toDate]);
+  }, [pendingTab, isReport, reportView, reportFilter, fromDate, toDate, registerType]);
 
   useEffect(() => {
     const restoreId = restoreSelectedIdRef.current;
@@ -242,6 +252,21 @@ export default function ManageTrayPage() {
     setPendingFilter(PENDING_FILTER.PENDING);
     setReportView(REPORT_VIEWS.SUMMARY);
     setReportFilter(null);
+    if (nextTab === TABS.REGISTER) setRegisterType("");
+  }, []);
+
+  const handlePageViewChange = useCallback((next) => {
+    setTempSearch("");
+    setSelected(null);
+    setReportView(REPORT_VIEWS.SUMMARY);
+    setReportFilter(null);
+    if (next === VIEW.REPORT) {
+      setTab(TABS.PENDING);
+      setPendingFilter(PENDING_FILTER.REPORT);
+      return;
+    }
+    setTab(TABS.PENDING);
+    setPendingFilter(PENDING_FILTER.PENDING);
   }, []);
 
   const viewValue = isReport ? VIEW.REPORT : VIEW.PENDING;
@@ -263,6 +288,7 @@ export default function ManageTrayPage() {
     setFromDate(dateFilterDefaults.from || "");
     setToDate(dateFilterDefaults.to || "");
     if (pendingTab) setPendingFilter(PENDING_FILTER.PENDING);
+    else setRegisterType("");
     setReportView(REPORT_VIEWS.SUMMARY);
     setReportFilter(null);
   }, [pendingTab, dateFilterDefaults.from, dateFilterDefaults.to]);
@@ -293,77 +319,54 @@ export default function ManageTrayPage() {
   }, [selectedRow, reportSummaryView, openTraysForRow]);
 
   const handleStartLinking = useCallback(() => {
-    if (pending && selectedRow && isManageTrayDraft(selectedRow)) {
-      setLinkRecord(null);
-      setLinkModalOpen(true);
-      return;
-    }
     setStartOpen(true);
-  }, [pending, selectedRow]);
-
-  const handleDraftClick = useCallback(() => {
-    if (!selectedRow || !isManageTrayInProgress(selectedRow)) {
-      toast.info("Select an in-progress packing, then click Draft.");
-      return;
-    }
-    setLinkModalOpen(true);
-  }, [selectedRow]);
+  }, []);
 
   const handleDeleteClick = useCallback(() => {
-    if (selectedInUse) {
-      toast.info("This packing is already in use. You cannot delete it.");
-      return;
-    }
+    if (pendingTab || isReport) return;
     if (!canDeleteSelection || !selectedRow) {
-      toast.info("Select a packing with links to clear.");
+      toast.info("Select a register entry to remove.");
       return;
     }
-    setDeleteItem(selectedRow);
-  }, [canDeleteSelection, selectedRow, selectedInUse]);
+    setDeleteItem({ ...selectedRow, register_id: selectedRow.id, _deleteRegisterEntry: true });
+  }, [canDeleteSelection, selectedRow, pendingTab, isReport]);
 
+  // Edit only on Register — Pending uses New to assign trays.
   const canEditLinking = useMemo(() => {
-    if (pending || isReport || !selectedRow || linkModalOpen || selectedInUse) return false;
-    return isManageTrayApproved(selectedRow);
-  }, [isReport, selectedRow, linkModalOpen, pending, selectedInUse]);
+    if (pendingTab || isReport || !selectedRow || linkModalOpen) return false;
+    if (selectedRow?.is_deleted) return false;
+    return Number(selectedRow?.id) > 0;
+  }, [isReport, selectedRow, linkModalOpen, pendingTab]);
 
   const openPackingForView = useCallback((row) => {
     if (!row) return;
     setSelected(String(row.id));
-    setLinkRecord(row);
+    setLinkRecord({ ...row, register_id: row.register_id ?? row.id });
     setLinkReadOnly(true);
     setLinkModalOpen(true);
   }, []);
 
-  const openPackingForEdit = useCallback(async (row, readOnlyIfInUse = false) => {
+  const openRegisterForEdit = useCallback((row) => {
     if (!row) return;
-    setLinkReadOnly(false);
-    if (isManageTrayInUse(row)) {
-      if (!readOnlyIfInUse) {
-        toast.info("This packing is already in use. You cannot edit it.");
-        return;
-      }
-      setSelected(String(row.id));
-      setLinkRecord(row);
-      setLinkModalOpen(true);
+    if (row.is_deleted) {
+      toast.info("This entry cannot be edited.");
       return;
     }
-    try {
-      await manageTrayService.movePending(row.packing_number || row.id);
-    } catch (err) {
-      toast.error(err?.message || "Could not move this packing to Pending.");
-      return;
-    }
-    setTab(TABS.PENDING);
-    setPendingFilter(PENDING_FILTER.PENDING);
     setSelected(String(row.id));
-    setLinkRecord(row);
+    setLinkReadOnly(false);
+    setLinkRecord({
+      ...row,
+      register_id: row.register_id ?? row.id,
+      packing_number: row.packing_number,
+      editRegister: true,
+    });
     setLinkModalOpen(true);
   }, []);
 
   const handleEditClick = useCallback(() => {
-    if (!selectedRow || isReport) return;
-    void openPackingForEdit(selectedRow);
-  }, [selectedRow, isReport, openPackingForEdit]);
+    if (!selectedRow || isReport || pendingTab) return;
+    openRegisterForEdit(selectedRow);
+  }, [selectedRow, isReport, pendingTab, openRegisterForEdit]);
 
   const getSelectedRow = useCallback(() => selectedRow, [selectedRow]);
 
@@ -377,54 +380,93 @@ export default function ManageTrayPage() {
     openEdit: () => void handleEditClick(),
     canEditSelection: useCallback(() => canEditLinking, [canEditLinking]),
     onEditBlocked: useCallback(() => {
-      if (!selectedRow) toast.info("Select a packing to edit links.");
-      else if (selectedInUse) toast.info("This packing is already in use. You cannot edit it.");
-      else if (pending && isManageTrayApproved(selectedRow)) {
-        toast.info("Open the Registered tab to edit this packing.");
-      } else toast.info("Select a packing to edit sticker and tray links.");
-    }, [selectedRow, pending, selectedInUse]),
+      if (pendingTab) toast.info("Use New to assign trays on a pending packing.");
+      else if (!selectedRow) toast.info("Select a register entry to edit.");
+      else if (selectedRow?.is_deleted) toast.info("This entry cannot be edited.");
+      else toast.info("Select a register entry to edit.");
+    }, [selectedRow, pendingTab]),
   });
 
+  const registerPackingMeta = pipeMetaRenderers("font-mono font-bold text-slate-800 text-[10px] leading-tight");
   const listHeaders = useMemo(() => {
-    const base = [
-      ["Packing No", "packing_number", (v) => <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight">{v || "—"}</span>, { width: "110px", fixed: true }],
-      [
-        "Status",
-        "status",
-        (_, row) => {
-          const openLeft = num(row.open_in_hand) || num(row.open_count);
-          const linked = num(row.link_count);
-          const required = num(row.box_count);
-          const meta = !pendingTab || (isManageTrayInUse(row) && !openLeft)
-            ? { label: "REGISTERED", className: "bg-emerald-50 text-emerald-600 border-emerald-100" }
-            : manageTrayStatusMeta({ ...row, approved: openLeft > 0 ? false : row.approved });
-          const progress = meta.label === "DRAFT" && (linked || required) ? `${linked} / ${required || "?"} boxes` : null;
-          return (
-            <div className="flex flex-col gap-0.5 min-w-[100px]">
-              <span className={`px-2 py-0.5 text-[9px] font-black uppercase border w-fit ${meta.className}`}>
-                {meta.label}
-              </span>
-              {progress ? (
-                <span className="text-[8px] font-bold text-slate-500 tabular-nums">{progress}</span>
-              ) : null}
-            </div>
-          );
-        },
-        { width: "120px", wrap: true },
-      ],
-      ["Item", "item_code", cell, { width: "90px" }],
-      ["Box", "box_count", (v) => <span className="text-[10px] font-bold tabular-nums">{v != null ? num(v) : "—"}</span>, { width: "70px" }],
-      ["Created By", "created_by_name", cell, { width: "100px" }],
-      ["Created At", "created_at", (v) => cell(formatDateTime(v)), { width: "130px" }],
+    const registerIdCol = [
+      "Register ID",
+      "id",
+      (v) => (
+        <span className="font-mono font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 border border-indigo-100 text-[10px] tabular-nums">
+          {v != null ? `#${v}` : "—"}
+        </span>
+      ),
+      { width: "88px", fixed: true },
     ];
-    if (!pendingTab) {
+    const packingCol = pendingTab
+      ? [
+          "Packing No",
+          "packing_number",
+          (v) => <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight">{v || "—"}</span>,
+          { width: "110px", fixed: true },
+        ]
+      : [
+          "Packing No",
+          "packing_number",
+          registerPackingMeta.table,
+          { width: "140px", fixed: true, cardRender: registerPackingMeta.card, copyValue: registerPackingMeta.copyValue },
+        ];
+    const base = pendingTab ? [packingCol] : [registerIdCol, packingCol];
+    if (pendingTab) {
       base.push(
-        ["Updated By", "updated_by_name", cell, { width: "100px" }],
-        ["Updated At", "updated_at", (v) => cell(formatDateTime(v)), { width: "130px" }]
+        [
+          "Status",
+          "status",
+          () => (
+            <span className="px-2 py-0.5 text-[9px] font-black uppercase border w-fit bg-violet-50 text-violet-700 border-violet-100">
+              PENDING
+            </span>
+          ),
+          { width: "84px" },
+        ],
+        ["Item", "item_code", cell, { width: "130px" }],
+        ["Box", "box_count", (v) => numCell(v), { width: "52px" }],
+        ["On tray", "link_count", (v) => numCell(v), { width: "60px" }],
+        [
+          "Left",
+          "open_in_hand",
+          (v, row) => numCell(v ?? row?.open_count),
+          { width: "52px" },
+        ],
+        ["Created By", "created_by_name", cell, { width: "115px" }],
+        ["Created At", "created_at", (v) => cell(formatDateTime(v)), { width: "145px" }]
       );
+      return base;
     }
+    base.push([
+      "Type",
+      "type",
+      (v, row) => (
+        <span className="text-[10px] font-black uppercase text-violet-700 bg-violet-50 px-1.5 py-0.5 border border-violet-100">
+          {manageTrayEntryTypeLabel(v ?? row?.entry_type)}
+        </span>
+      ),
+      { width: "84px", fixed: true },
+    ]);
+    base.push(
+      ["Item", "item_code", cell, { width: "120px" }],
+      ["Customer", "acc_name", cell, { width: "160px" }],
+      [
+        "Trays",
+        "link_count",
+        (v) => (
+          <span className="inline-flex min-w-[1.75rem] justify-center px-1.5 py-0.5 text-[10px] font-black tabular-nums text-slate-700 bg-slate-100 border border-slate-200">
+            {num(v) || "—"}
+          </span>
+        ),
+        { width: "56px" },
+      ],
+      ["Created By", "created_by_name", cell, { width: "110px" }],
+      ["Created At", "created_at", (v) => cell(formatDateTime(v)), { width: "140px" }]
+    );
     return base;
-  }, [pendingTab]);
+  }, [pendingTab, registerPackingMeta]);
 
   const ledgerHeaders = useMemo(
     () => [
@@ -485,24 +527,41 @@ export default function ManageTrayPage() {
   const headers = reportSummaryView ? summaryHeaders : isReport ? ledgerHeaders : listHeaders;
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
-    moduleName: isReport ? "Manage Tray Pool Ledger" : pendingTab ? "Manage Tray Pending" : "Manage Tray Registered",
+    moduleName: isReport
+      ? "Manage Tray Pool Ledger"
+      : pendingTab
+        ? "Manage Tray Pending"
+        : "Manage Tray Registered",
     rows: filteredRows,
     headers,
   });
 
-  const extraFilters = useMemo(() => [
-    {
-      label: "View",
-      key: "pendingFilter",
-      value: pendingTab ? viewValue : "",
-      preserveOrder: true,
-      variant: "quick",
-      options: [
-        { label: "Pending", value: VIEW.PENDING },
-        { label: "Report", value: VIEW.REPORT },
-      ],
-    },
-  ], [pendingTab, viewValue]);
+  const extraFilters = useMemo(() => {
+    const filters = [
+      {
+        label: "View",
+        key: "pageView",
+        value: pendingTab ? viewValue : "",
+        preserveOrder: true,
+        variant: "quick",
+        options: [
+          { label: "Pending", value: VIEW.PENDING },
+          { label: "Report", value: VIEW.REPORT },
+        ],
+      },
+    ];
+    if (!pendingTab) {
+      filters.push({
+        label: "Type",
+        key: "registerType",
+        value: registerType,
+        preserveOrder: true,
+        variant: "quick",
+        options: REGISTER_TYPE_OPTIONS,
+      });
+    }
+    return filters;
+  }, [pendingTab, viewValue, registerType]);
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -515,7 +574,7 @@ export default function ManageTrayPage() {
                 active={tab}
                 onChange={handleTabChange}
                 tabs={[
-                  { id: TABS.REGISTER, label: "Registered", icon: CheckCircle2 },
+                  { id: TABS.REGISTER, label: "Register", icon: CheckCircle2 },
                   { id: TABS.PENDING, label: "Pending", icon: Clock },
                 ]}
               />
@@ -542,27 +601,9 @@ export default function ManageTrayPage() {
                   icon={Plus}
                   disabled={linkModalOpen || startOpen}
                   onClick={openNewModal}
-                  title={
-                    pending && selectedRow && isManageTrayDraft(selectedRow)
-                      ? "Start scan for the selected packing"
-                      : "Receive, reassign, or start a pending packing"
-                  }
+                  title="Assign sticker to tray, reassign, or receive"
                   className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4`}
                 />
-                {pending && (
-                  <ActionButton
-                    module="manage_tray"
-                    action="edit"
-                    variant="outline"
-                    label="Draft"
-                    icon={FileEdit}
-                    disabled={!selectedIsDraft || linkModalOpen}
-                    record={null}
-                    onClick={handleDraftClick}
-                    title="Continue in-progress linking"
-                    className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-amber-300 text-amber-800`}
-                  />
-                )}
                 {!isReport && !pending && (
                   <ActionButton
                     module="manage_tray"
@@ -573,11 +614,11 @@ export default function ManageTrayPage() {
                     disabled={!selectedRow || linkModalOpen}
                     record={null}
                     onClick={() => openPackingForView(selectedRow)}
-                    title="View submitted links"
+                    title="View saved links from register"
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
                   />
                 )}
-                {!isReport && (
+                {!isReport && !pendingTab && (
                   <ActionButton
                     module="manage_tray"
                     action="edit"
@@ -585,13 +626,13 @@ export default function ManageTrayPage() {
                     label="Edit"
                     icon={Edit3}
                     disabled={!canEditLinking}
-                    record={pending ? null : selectedRow}
+                    record={selectedRow}
                     onClick={() => void handleEditClick()}
-                    title={selectedInUse ? "This packing is already in use. You cannot edit it." : pending ? "Pending packings cannot be edited. Use New." : "Edit sticker and tray links"}
+                    title="Edit stickers and trays on this register entry"
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
                   />
                 )}
-                {!isReport && (
+                {!isReport && !pendingTab && (
                   <ActionButton
                     module="manage_tray"
                     action="delete"
@@ -600,7 +641,7 @@ export default function ManageTrayPage() {
                     icon={Trash2}
                     disabled={!canDeleteSelection || linkModalOpen || startOpen}
                     onClick={handleDeleteClick}
-                    title={selectedInUse ? "This packing is already in use. You cannot delete it." : "Clear sticker and tray links"}
+                    title="Void entry (undo trays); row stays in register history"
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4`}
                   />
                 )}
@@ -664,7 +705,7 @@ export default function ManageTrayPage() {
             minDate={dateFilterDefaults.minDate}
             maxDate={dateFilterDefaults.maxDate}
             instantClientExtras
-            searchVariant={!pendingTab ? "server" : "quick"}
+            searchVariant="quick"
             applyOnSearchEnter={false}
             extraFilters={extraFilters}
             searchValue={tempSearch}
@@ -676,10 +717,22 @@ export default function ManageTrayPage() {
               setToDate(String(data?.toDate || "").slice(0, 10));
             }}
             onExtraFilterChange={(key, value) => {
-              if (key === "pendingFilter") handlePendingFilterChange(value);
+              if (key === "pageView") handlePageViewChange(value);
+              else if (key === "registerType") {
+                setRegisterType(String(value ?? ""));
+                setSelected(null);
+              } else if (key === "pendingFilter") handlePendingFilterChange(value);
             }}
-            searchPlaceholder={reportSummaryView ? "Search status or customer" : isReport ? "Search tray code, type, or customer" : !pendingTab ? "Search packing no..." : "Search packing or item"}
-            searchLabel={!pendingTab ? "Search packing no." : "Quick Search"}
+            searchPlaceholder={
+              reportSummaryView
+                ? "Search status or customer"
+                : isReport
+                  ? "Search tray code, type, or customer"
+                  : !pendingTab
+                    ? "Quick: #id, packing, item, type"
+                    : "Search packing or item"
+            }
+            searchLabel="Quick Search"
           />
         </ListPageFilterStrip>
 
@@ -734,7 +787,8 @@ export default function ManageTrayPage() {
         open={startOpen}
         onClose={() => setStartOpen(false)}
         onDone={() => {
-          load();
+          void load();
+          toast.info("List refreshed. Check Registered for saved links.", { autoClose: 3500 });
         }}
         onStartPending={(row) => {
           setLinkRecord(row);
@@ -750,14 +804,32 @@ export default function ManageTrayPage() {
           setLinkReadOnly(false);
         }}
         record={linkRecord || selectedRow}
-        readOnly={linkReadOnly || (!pending && isManageTrayInUse(linkRecord || selectedRow))}
+        readOnly={
+          linkReadOnly ||
+          (!linkRecord?.editRegister && !pending && isManageTrayInUse(linkRecord || selectedRow))
+        }
         onSuccess={(data) => {
-          if (data?.moved_to_pending) {
+          const normPn = (v) => String(v ?? "").trim();
+          const pn = normPn(data?.packing_number) || normPn(linkRecord?.packing_number || linkRecord?.id);
+          const required = Number(data?.box_count) || 0;
+          const linked = Number(data?.link_count) || 0;
+          const complete = Boolean(data?.approved) || (required > 0 && linked >= required);
+          toast.success(manageTrayRegisterHint(data));
+          if (linkRecord?.editRegister || !pendingTab) {
+            setTab(TABS.REGISTER);
+            const regId = data?.register_id ?? data?.id ?? linkRecord?.register_id;
+            setSelected(regId != null ? String(regId) : null);
+          } else if (complete) {
+            setTab(TABS.REGISTER);
+            const regId = data?.register_id ?? data?.id;
+            setSelected(regId != null ? String(regId) : null);
+          } else {
             setTab(TABS.PENDING);
             setPendingFilter(PENDING_FILTER.PENDING);
+            if (pn) restoreSelectedIdRef.current = pn;
+            setSelected(pn ? String(pn) : null);
           }
-          load();
-          setSelected(null);
+          void load();
         }}
       />
 
@@ -768,12 +840,21 @@ export default function ManageTrayPage() {
           load();
           setSelected(null);
         }}
-        service={manageTrayService}
-        entityLabel="Manage Tray links"
-        idKey="id"
-        titleKey="packing_number"
+        service={{
+          delete: (recordId) =>
+            deleteItem?._deleteRegisterEntry
+              ? manageTrayService.delete({ register_id: recordId })
+              : manageTrayService.delete({ packing_number: recordId, clear_links: true }),
+        }}
+        entityLabel={deleteItem?._deleteRegisterEntry ? "Register entry" : "Manage Tray links"}
+        idKey={deleteItem?._deleteRegisterEntry ? "register_id" : "packing_number"}
+        titleKey={deleteItem?._deleteRegisterEntry ? "id" : "packing_number"}
         moduleSlug="manage_tray"
-        warningMessage="This clears all sticker and tray links and returns the packing to Pending."
+        warningMessage={
+          deleteItem?._deleteRegisterEntry
+            ? "Removes this entry from the register list only. Trays and customer status stay unchanged."
+            : "Clears live tray links on packing only. Register rows are not removed."
+        }
       />
     </div>
   );

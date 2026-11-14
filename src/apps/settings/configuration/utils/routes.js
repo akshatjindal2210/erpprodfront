@@ -15,6 +15,8 @@ export const ROUTES = {
   DEPARTMENTS: "/settings/departments",
   SETTINGS_DESIGNATIONS: "/settings/designations",
   DESIGNATIONS: "/settings/designations",
+  SETTINGS_ATTRIBUTES: "/settings/attributes",
+  ATTRIBUTES: "/settings/attributes",
   SETTINGS_NOTIFICATIONS: "/settings/notifications",
   NOTIFICATIONS: "/settings/notifications",
   SETTINGS_SHIFTS: "/settings/shifts",

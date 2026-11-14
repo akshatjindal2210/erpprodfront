@@ -407,6 +407,8 @@ export default function DateRangeFilter({
             options={filter.options}
             value={localExtras[filter.key] ?? filter.value ?? {}}
             allLabel={filter.allLabel}
+            searchable={filter.searchable !== false}
+            searchPlaceholder={filter.searchPlaceholder || "Search…"}
             variant={getExtraFilterVariant(filter)}
             disabled={Boolean(filter.disabled)}
             stacked={stacked}

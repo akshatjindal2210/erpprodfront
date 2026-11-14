@@ -1430,7 +1430,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
           <div className="space-y-1">
             {/* Auto: floor(shiftHours×3600 / cycle) × cavity — see applyQty */}
             <FormLabel>Target Qty</FormLabel>
-            <input type="number" value={form.target_qty} onChange={(e) => set("target_qty", e.target.value)} className={DIS_INP} />
+            <input type="number" value={form.target_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
           </div>
           <div className="space-y-1" data-field="prd_qty">
             <FormLabel required>Total Production</FormLabel>
@@ -1446,7 +1446,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
           </div>
           <div className="space-y-1">
             <FormLabel>Loose Qty</FormLabel>
-            <input type="number" value={form.loose_qty} readOnly tabIndex={-1} className={DIS_INP} />
+            <input type="number" value={form.loose_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
           </div>
           <div className="space-y-1" data-field="rej_qty">
             <FormLabel required>Reject Qty</FormLabel>
@@ -1462,7 +1462,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
           </div>
           <div className="space-y-1 col-span-2 sm:col-span-1">
             <FormLabel>OK Qty</FormLabel>
-            <input type="number" value={form.ok_qty} readOnly tabIndex={-1} className={DIS_INP} />
+            <input type="number" value={form.ok_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
           </div>
         </div>
 

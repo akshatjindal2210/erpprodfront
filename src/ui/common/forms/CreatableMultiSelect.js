@@ -72,6 +72,11 @@ export default function CreatableMultiSelect({
     setSearch("");
   }, []);
 
+  /** Parent confirm modal (Apply/Remove perms) disables the field — close portal so it is not over the modal. */
+  useEffect(() => {
+    if (disabled) closeMenu();
+  }, [disabled, closeMenu]);
+
   useEffect(() => {
     if (!open) return;
     const seq = ++fetchSeqRef.current;

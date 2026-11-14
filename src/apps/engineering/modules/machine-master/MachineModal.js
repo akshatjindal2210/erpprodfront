@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Check, AlertCircle, Loader2, Shield, X, FileText, Upload, MessageSquareQuote } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
+import { attributeService } from "@/apps/settings/lib/services/attributeService";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import Drawer from "@/ui/primitives/Drawer";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
@@ -58,9 +59,16 @@ const INITIAL_FORM = {
   model: "",
   remark: "",
   industry_4_0: "",
+  attributeIds: [],
   is_active: true,
   approved: false,
 };
+
+function mapMachineAttributeIds(row) {
+  return (Array.isArray(row?.attributes) ? row.attributes : [])
+    .map((a) => Number(a?.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+}
 
 /** Time fields: stored in seconds (DB), edited as value + unit (sec / min / hour). field → default seconds */
 const TIME_FIELDS = { maccycletime: 60, setup_time: 0 };
@@ -176,6 +184,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             model: row.model || "",
             remark: row.remark || "",
             industry_4_0: row.industry_4_0 || "",
+            attributeIds: mapMachineAttributeIds(row),
             is_active: row.is_active !== false,
             approved: isApprove ? (row.approved ?? false) : false,
           });
@@ -195,6 +204,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             model: editData.model || "",
             remark: editData.remark || "",
             industry_4_0: editData.industry_4_0 || "",
+            attributeIds: mapMachineAttributeIds(editData),
             is_active: editData.is_active !== false,
             approved: isApprove ? (editData.approved ?? false) : false,
           });
@@ -215,6 +225,7 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
           model: editData.model || "",
           remark: editData.remark || "",
           industry_4_0: editData.industry_4_0 || "",
+          attributeIds: mapMachineAttributeIds(editData),
           is_active: editData.is_active !== false,
         });
         setExistingAttachments([]);
@@ -240,6 +251,34 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
     setForm((prev) => ({ ...prev, [k]: next }));
     if (errors[k]) setErrors((prev) => ({ ...prev, [k]: "" }));
   };
+
+  const attrCacheRef = useRef(new Map());
+
+  const fetchAttributes = useCallback(
+    (params) =>
+      attributeService
+        .getViews({ ...params, ...helperPerms(MODULE, sopPermissionType) })
+        .then((res) => {
+          const body = res?.data ?? res;
+          const list = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+          for (const a of list) {
+            if (a?.id != null) attrCacheRef.current.set(Number(a.id), { id: a.id, name: a.name });
+          }
+          return { data: list };
+        }),
+    [sopPermissionType]
+  );
+
+  /** Resolve via helper cache (machine page perms) — not users-gated getById. */
+  const getAttributeById = useCallback(
+    async (id) => {
+      const n = Number(id);
+      if (attrCacheRef.current.has(n)) return attrCacheRef.current.get(n);
+      await fetchAttributes({});
+      return attrCacheRef.current.get(n) || null;
+    },
+    [fetchAttributes]
+  );
 
   const validate = () => {
     const e = {};
@@ -287,6 +326,10 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
       if (form.model) fd.append("model", form.model);
       if (form.remark) fd.append("remark", form.remark);
       fd.append("industry_4_0", String(form.industry_4_0 || "").trim());
+      fd.append(
+        "attributes",
+        JSON.stringify((form.attributeIds || []).map((id) => ({ id: Number(id) })).filter((a) => a.id > 0))
+      );
       fd.append("is_active", String(form.is_active !== false));
       fd.append("approved", String(!!finalApproved));
       if (removeAttachmentIds.length) {
@@ -447,33 +490,54 @@ export default function MachineModal({ open, onClose, onSuccess, editData, mode 
             <input value={form.model} onChange={(e) => handleChange("model", e.target.value)} className={`${OK_INPUT} ${FIELD_INPUT_CLASS}`} />
           </div>
           
-          <div className="space-y-1">
-            <FormLabel>Plan %</FormLabel>
-            <input
-              data-field="plan_pct"
-              type="number"
-              min={0}
-              max={100}
-              value={form.plan_pct}
-              onChange={(e) => handleChange("plan_pct", e.target.value)}
-              placeholder="80"
-              className={`${errors.plan_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
-            />
-            {errors.plan_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.plan_pct}</p>}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <FormLabel>Plan %</FormLabel>
+              <input
+                data-field="plan_pct"
+                type="number"
+                min={0}
+                max={100}
+                value={form.plan_pct}
+                onChange={(e) => handleChange("plan_pct", e.target.value)}
+                placeholder="80"
+                className={`${errors.plan_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+              />
+              {errors.plan_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.plan_pct}</p>}
+            </div>
+          
+            <div className="space-y-1">
+              <FormLabel>Production %</FormLabel>
+              <input
+                data-field="prod_pct"
+                type="number"
+                min={0}
+                max={100}
+                value={form.prod_pct}
+                onChange={(e) => handleChange("prod_pct", e.target.value)}
+                placeholder="80"
+                className={`${errors.prod_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+              />
+              {errors.prod_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.prod_pct}</p>}
+            </div>
           </div>
-          <div className="space-y-1">
-            <FormLabel>Production %</FormLabel>
-            <input
-              data-field="prod_pct"
-              type="number"
-              min={0}
-              max={100}
-              value={form.prod_pct}
-              onChange={(e) => handleChange("prod_pct", e.target.value)}
-              placeholder="80"
-              className={`${errors.prod_pct ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+
+          <div className="space-y-1" data-field="attributes">
+            <SearchableSelect
+              label="Attributes"
+              multiple
+              compactMulti
+              preserveApiOrder
+              value={form.attributeIds}
+              onChange={(ids) => handleChange("attributeIds", Array.isArray(ids) ? ids : [])}
+              fetchService={fetchAttributes}
+              getByIdService={getAttributeById}
+              dataKey="id"
+              labelKey="name"
+              placeholder="Search attributes..."
+              disabled={isApprove}
+              heightClass="h-10 sm:h-[38px]"
             />
-            {errors.prod_pct && <p className="text-[9px] text-rose-500 font-bold flex items-center gap-1"><AlertCircle size={10} />{errors.prod_pct}</p>}
           </div>
 
           <div className="md:col-span-2">

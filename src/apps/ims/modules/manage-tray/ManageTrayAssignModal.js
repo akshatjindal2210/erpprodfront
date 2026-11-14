@@ -7,6 +7,7 @@ import LaserScanField from "@/ui/common/scan/LaserScanField";
 import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
 import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
+import { manageTrayRegisterHint } from "@/apps/ims/lib/helpers/manageTrayHelper";
 import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { parseTrayScanForApi } from "@/apps/ims/lib/helpers/trayHelper";
 import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
@@ -156,32 +157,22 @@ export default function ManageTrayAssignModal({ open, onClose, onSuccess, embedd
     }
     setSaving(true);
     const queue = [...links].reverse();
-    const ok = new Set();
     try {
-      for (const row of queue) {
-        const res = await manageTrayService.assignTray({
+      const res = await manageTrayService.assignTrayBatch(
+        queue.map((row) => ({
           box_no_uid: row.box_no_uid,
           packing_number: row.packing_number,
           tray_id: row.tray_id,
           tray_code: row.tray_code,
-        });
-        if (res?.success === false) throw new Error(res?.message || `Failed for ${row.box_no_uid}.`);
-        ok.add(row.clientId);
-      }
-      showScanSuccess("as-ok", `Assigned ${queue.length}.`, 2000);
+        }))
+      );
+      if (res?.success === false) throw new Error(res?.message || "Assign failed.");
+      const hint = manageTrayRegisterHint(res?.data);
+      showScanSuccess("as-ok", `Assigned ${queue.length}. ${hint}`, 3200);
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      if (ok.size) {
-        setLinks((prev) => prev.filter((r) => !ok.has(r.clientId)));
-        onSuccess?.();
-      }
-      showScanToast(
-        "error",
-        "save-fail",
-        ok.size ? `${ok.size} saved, then: ${err?.message || "failed"}` : err?.message || "Assign failed.",
-        3000
-      );
+      showScanToast("error", "save-fail", err?.message || "Assign failed.", 3000);
     } finally {
       setSaving(false);
     }

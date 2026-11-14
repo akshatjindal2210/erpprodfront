@@ -7,11 +7,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import dayjs from "dayjs";
 import { Table2, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
+import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
@@ -69,6 +71,8 @@ function textCell(v) {
 
 export default function PlanTablePage() {
   const canAccess = useCanAccess();
+  const user = useSelector(selectUser);
+  const role = useSelector(selectRole);
   const viewAccess = useMemo(() => canAccess(MODULE, "view"), [canAccess]);
   const canView = viewAccess.allowed;
   const imsDates = useViewDateFilterDefaults(viewAccess);
@@ -79,6 +83,15 @@ export default function PlanTablePage() {
     return { ...imsDates, to, maxDate: to };
   }, [imsDates]);
   const { processIds, machineIds, statusFromUrl } = useProductionFilterIds();
+  const attrKey = Array.isArray(user?.attribute_ids) ? user.attribute_ids.join(",") : "";
+  const attrScope = useMemo(
+    () => ({
+      role: role || user?.type || "",
+      attributeIds: attrKey ? attrKey.split(",").map(Number).filter((n) => n > 0) : [],
+      attributeMachineScope: user?.attribute_machine_scope === true,
+    }),
+    [role, user?.type, attrKey, user?.attribute_machine_scope]
+  );
 
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
@@ -115,7 +128,7 @@ export default function PlanTablePage() {
     setLoading(true);
     setError("");
     try {
-      const data = await fetchPlanTable({ from_date: fromDate, to_date: toDate });
+      const data = await fetchPlanTable({ from_date: fromDate, to_date: toDate, ...attrScope });
       setRows(data.rows || []);
       setMachines(data.machines || []);
       setSelected((cur) => (cur && (data.rows || []).some((r) => r.id === cur) ? cur : null));
@@ -124,7 +137,7 @@ export default function PlanTablePage() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate]);
+  }, [fromDate, toDate, attrScope]);
 
   useEffect(() => {
     if (canView) void load();

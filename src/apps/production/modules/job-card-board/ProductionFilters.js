@@ -140,18 +140,17 @@ export default function ProductionFilters({
         className: "md:min-w-[9rem] md:max-w-[11rem]",
       });
     }
-    if (processOptions.length) {
-      list.push({
-        type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,
-        key: "processIncludes",
-        label: "Process",
-        variant: "quick",
-        options: processOptions,
-        value: processValue,
-        allLabel: "All processes",
-        className: "md:min-w-[12rem] md:max-w-[16rem]",
-      });
-    }
+    /** Always show Process filter; options empty until board has JC processes. */
+    list.push({
+      type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,
+      key: "processIncludes",
+      label: "Process",
+      variant: "quick",
+      options: processOptions,
+      value: processValue,
+      allLabel: "All processes",
+      className: "md:min-w-[12rem] md:max-w-[16rem]",
+    });
     if (machineOptions.length) {
       list.push({
         type: LIST_FILTER_TYPES.TRIGGER_SEARCH_MULTI,

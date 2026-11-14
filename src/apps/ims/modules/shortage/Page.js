@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useMemo, useEffect, useDeferredValue } from "react";
 import { useSelector } from "react-redux";
-import { Plus, AlertTriangle, RefreshCcw, Edit3, Trash2, X, CheckCircle, Info } from "lucide-react";
+import { Plus, AlertTriangle, RefreshCcw, Edit3, Trash2, CheckCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import dayjs from "dayjs";
 
@@ -202,7 +202,7 @@ export default function ShortagePage({
     return keys;
   }, [isCustomReport]);
 
-  const drillToItemWise = useCallback((masterRow) => {
+  const drillToItemWise = useCallback((masterRow, { keepStatus } = {}) => {
     const code = masterRow?.itemdcode;
     const ym = String(masterRow?.year_month ?? "").trim();
     if (code == null || String(code).trim() === "") return;
@@ -217,7 +217,7 @@ export default function ShortagePage({
         month: "all",
         fromDate: from,
         toDate: to,
-        status: MASTER_STATUS,
+        status: keepStatus ? prev.status : MASTER_STATUS,
         sortKey: "id",
         sortDir: "desc",
       }));
@@ -282,49 +282,69 @@ export default function ShortagePage({
   const tableLoading = isMasterTab ? masterLoading : loading;
 
   const selectedRecord = useMemo(() => {
-    if (isMasterTab) return masterFilteredRows.find((row) => row.id === selected);
-    return itemFilteredRows.find((row) => row.id === selected);
-  }, [isMasterTab, masterFilteredRows, itemFilteredRows, selected]);
-  const selectedAlreadyApproved = !isMasterTab && Boolean(selectedRecord?.approved);
-
-  const getSelectedRow = useCallback(() => {
-    if (isMasterTab) return masterFilteredRows.find((row) => row.id === selected);
-    return itemFilteredRows.find((row) => row.id === selected);
+    const rows = isMasterTab ? masterFilteredRows : itemFilteredRows;
+    return rows.find((row) => row.id === selected) || null;
   }, [isMasterTab, masterFilteredRows, itemFilteredRows, selected]);
 
-  const { openNewModal, openEditModal, tableHotkeyProps } = useListDrawerHotkeys({
+  /** Master aggregate → real shortage rows (same itemdcode + YYYY-MM). */
+  const masterEntries = useCallback(
+    (m) => {
+      const code = String(m?.itemdcode ?? "").trim();
+      const ym = String(m?.year_month ?? "").trim();
+      if (!code || !ym) return [];
+      return allRows.filter((r) => String(r.itemdcode ?? "").trim() === code && shortageYearMonthKey(r.month) === ym);
+    },
+    [allRows]
+  );
+
+  const actionEntry = useMemo(() => {
+    if (!selectedRecord || !isMasterTab) return selectedRecord;
+    const list = masterEntries(selectedRecord);
+    return list.length === 1 ? list[0] : null;
+  }, [isMasterTab, selectedRecord, masterEntries]);
+
+  /** Item-wise: row as-is. Master: 1 entry → modal; many → Item-wise. */
+  const act = useCallback(
+    (mode, row = selectedRecord) => {
+      if (!row) return toast.info("Select a row first.");
+      let entry = row;
+      if (isMasterTab) {
+        const list = masterEntries(row);
+        if (!list.length) return toast.warning("No shortage entry found. Refresh and try again.");
+        if (list.length > 1) {
+          toast.info(`${list.length} entries — pick one in Item-wise.`);
+          return drillToItemWise(row, { keepStatus: true });
+        }
+        entry = list[0];
+      }
+      if (mode === "delete") return setDeleteItem(entry);
+      if (mode === "approve" && entry.approved) return toast.info("Already approved. Edit first, then approve.");
+      setEditItem(entry);
+      setModalMode(mode);
+      setModalOpen(true);
+    },
+    [isMasterTab, selectedRecord, masterEntries, drillToItemWise]
+  );
+
+  const { openNewModal, tableHotkeyProps } = useListDrawerHotkeys({
     module: permissionModule,
     modalOpen: modalOpen || bulkImportOpen || !!deleteItem,
-    selectedId: isMasterTab ? null : selected,
-    getSelectedRow: isMasterTab ? () => null : getSelectedRow,
+    selectedId: selected,
+    getSelectedRow: useCallback(() => selectedRecord, [selectedRecord]),
     openAdd: useCallback(() => {
       setEditItem(null);
       setModalMode("add");
       setModalOpen(true);
     }, []),
-    openEdit: useCallback((row) => {
-      setEditItem(row);
-      setModalMode("edit");
-      setModalOpen(true);
-    }, []),
-    openApprove: useCallback((row) => {
-      if (row?.approved) {
-        toast.info("Already approved. Edit first, then approve.");
-        return;
-      }
-      setEditItem(row);
-      setModalMode("approve");
-      setModalOpen(true);
-    }, []),
+    openEdit: useCallback((row) => act("edit", row), [act]),
+    openApprove: useCallback((row) => act("approve", row), [act]),
+    openDelete: useCallback((row) => act("delete", row), [act]),
     canApproveSelection: useCallback(
-      () => !isMasterTab && Boolean(selected && selectedRecord) && !selectedRecord?.approved,
-      [isMasterTab, selected, selectedRecord]
+      () => !!selected && !!selectedRecord && !actionEntry?.approved,
+      [selected, selectedRecord, actionEntry]
     ),
-    onApproveBlocked: useCallback(() => {
-      toast.info(isMasterTab ? "Switch to Item-wise to approve an entry." : "Select a row to open approve (Ctrl+A).");
-    }, [isMasterTab]),
-    openDelete: useCallback((row) => setDeleteItem(row), []),
-    canDeleteSelection: useCallback(() => !isMasterTab && !!selected, [isMasterTab, selected]),
+    onApproveBlocked: useCallback(() => toast.info("Select a row to open approve (Ctrl+A)."), []),
+    canDeleteSelection: useCallback(() => !!selected, [selected]),
   });
 
   const masterHeaders = useMemo(
@@ -435,9 +455,9 @@ export default function ShortagePage({
                   variant="outline"
                   label="Edit"
                   icon={Edit3}
-                  disabled={isMasterTab || !selected}
-                  record={isMasterTab ? null : selectedRecord}
-                  onClick={openEditModal}
+                  disabled={!selected}
+                  record={actionEntry}
+                  onClick={() => act("edit")}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none shrink-0"
                 />
                 <ActionButton
@@ -446,16 +466,9 @@ export default function ShortagePage({
                   variant="outline"
                   label="Approve"
                   icon={CheckCircle}
-                  disabled={isMasterTab || !selected || selectedAlreadyApproved}
-                  onClick={() => {
-                    if (selectedRecord?.approved) {
-                      toast.info("Already approved. Edit first, then approve.");
-                      return;
-                    }
-                    setEditItem(selectedRecord);
-                    setModalMode("approve");
-                    setModalOpen(true);
-                  }}
+                  disabled={!selected || !!actionEntry?.approved}
+                  record={actionEntry}
+                  onClick={() => act("approve")}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
                 />
                 <ActionButton
@@ -464,8 +477,9 @@ export default function ShortagePage({
                   variant="danger"
                   label="Delete"
                   icon={Trash2}
-                  disabled={isMasterTab || !selected}
-                  onClick={() => setDeleteItem(selectedRecord)}
+                  disabled={!selected}
+                  record={actionEntry}
+                  onClick={() => act("delete")}
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
                 />
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
@@ -553,15 +567,15 @@ export default function ShortagePage({
             loading={tableLoading}
             viewMode={viewMode}
             allowCopy
-            {...(isMasterTab ? {} : tableHotkeyProps)}
-            showSelection={!isMasterTab}
+            {...tableHotkeyProps}
+            showSelection
             skeletonCount={params.pageSize || 100}
             emptyIcon={AlertTriangle}
             sortKey={params.sortKey ?? ""}
             sortDir={params.sortDir}
             onSort={handleSort}
-            selectedId={isMasterTab ? null : selected}
-            onSelect={isMasterTab ? undefined : setSelected}
+            selectedId={selected}
+            onSelect={setSelected}
             getRowId={(row) => row.id}
             onLoadMore={handleLoadMore}
             hasMore={tableRows.length < tableTotal}
@@ -579,8 +593,8 @@ export default function ShortagePage({
           total={tableTotal}
           noun={isMasterTab ? "Items" : "Shortage Records"}
           contextHint={shortageFooterContext}
-          selected={!isMasterTab ? selected : null}
-          selectedRecord={!isMasterTab ? selectedRecord : null}
+          selected={selected}
+          selectedRecord={selectedRecord}
           selectionLabel={imsSelectionLabel.shortage}
           onClearSelection={() => setSelected(null)}
         />

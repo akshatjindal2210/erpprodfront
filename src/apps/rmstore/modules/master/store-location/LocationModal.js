@@ -17,7 +17,7 @@ import { ERR_INPUT, OK_INPUT, FormLabel } from "@/ui/common/Constants";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 
 const MODULE = "rm_store_location_master";
-const FIELD_ORDER = ["rack_no", "row_no", "total_capacity"];
+const FIELD_ORDER = ["row_no", "rack_no", "total_capacity"];
 
 const FIELD_INPUT_CLASS =
   "min-h-9 h-9 sm:h-[38px] text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 placeholder:opacity-100";
@@ -208,18 +208,6 @@ export default function LocationModal({ open, onClose, onSuccess, editData, mode
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="space-y-1">
-            <FormLabel required>RM Rack</FormLabel>
-            <input
-              data-field="rack_no"
-              value={form.rack_no}
-              onChange={(e) => handleInputChange("rack_no", e.target.value)}
-              placeholder="e.g. 48"
-              className={`${errors.rack_no ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
-            />
-            {errors.rack_no && <p className="text-[9px] text-rose-500 mt-1 flex items-center gap-1 font-bold"><AlertCircle size={10}/>{errors.rack_no}</p>}
-          </div>
-
-          <div className="space-y-1">
             <FormLabel required>RM Row</FormLabel>
             <input
               data-field="row_no"
@@ -229,6 +217,18 @@ export default function LocationModal({ open, onClose, onSuccess, editData, mode
               className={`${errors.row_no ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS} uppercase`}
             />
             {errors.row_no && <p className="text-[9px] text-rose-500 mt-1 flex items-center gap-1 font-bold"><AlertCircle size={10}/>{errors.row_no}</p>}
+          </div>
+
+          <div className="space-y-1">
+            <FormLabel required>RM Rack</FormLabel>
+            <input
+              data-field="rack_no"
+              value={form.rack_no}
+              onChange={(e) => handleInputChange("rack_no", e.target.value)}
+              placeholder="e.g. 48"
+              className={`${errors.rack_no ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS}`}
+            />
+            {errors.rack_no && <p className="text-[9px] text-rose-500 mt-1 flex items-center gap-1 font-bold"><AlertCircle size={10}/>{errors.rack_no}</p>}
           </div>
 
           <div className="space-y-1">

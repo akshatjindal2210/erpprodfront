@@ -32,6 +32,7 @@ const COIL_ZONE_FILTER = {
   options: COIL_ZONE_FILTER_OPTIONS,
   className: "md:min-w-[11rem] md:max-w-[13rem]",
   allLabel: "All zones",
+  searchable: false,
 };
 
 const MODULE = "rm_coils";

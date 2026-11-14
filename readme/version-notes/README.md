@@ -4,7 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
-| [v5.2.6.md](./v5.2.6.md) | Excel export numeric cells · **RM Issue Request** Issued after IPR reassign |
+| [v5.2.6.md](./v5.2.6.md) | Excel export · IPR Issued reassign · User attribute Apply · CL Sunday/holiday · Planning attribute machines · **12 Nov:** Entry qty lock · Load Wise · shift-end cron · per-machine logged_hours |
 | [v5.2.5.md](./v5.2.5.md) | Engineering Clone · Admin Attribute · Training · HRMS Live Attendance · **live permission socket** · Production Entry · Manage Tray · JC Calendar + list filters · CL holiday |
 | [v5.2.4.md](./v5.2.4.md) | **Production Planning** Board top-row FIFO · date reorder · Calendar only after manpower · `prod_entry` · stage unlock · + Tray/RM/Invoice items |
 | [v5.2.3.md](./v5.2.3.md) | **Module notification templates** — Clone · Conditions value API (DISTINCT) · Training + Module Templates UI |

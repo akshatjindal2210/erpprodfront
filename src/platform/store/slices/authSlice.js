@@ -26,6 +26,10 @@ const authSlice = createSlice({
         special_permissions: (typeof p.special_permissions === 'string' 
           ? JSON.parse(p.special_permissions) 
           : p.special_permissions) ?? {},
+        attribute_ids: Array.isArray(p.attribute_ids)
+          ? p.attribute_ids.map(Number).filter((n) => n > 0)
+          : [],
+        attribute_machine_scope: p.attribute_machine_scope === true,
       };
       state.role = p.role ?? p.type ?? "user";
       state.permissions = p.permissions || [];

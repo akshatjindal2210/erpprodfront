@@ -1,4 +1,15 @@
+const BASE = "/production";
+
 export const ENDPOINTS = {
+  LOCATION: {
+    LIST: `${BASE}/locations/list`,
+    GET: `${BASE}/locations/get`,
+    CREATE: `${BASE}/locations/create`,
+    UPDATE: `${BASE}/locations/update`,
+    DELETE: `${BASE}/locations/delete`,
+    VIEWS: `${BASE}/locations/helper`,
+    AREA_TAGS: `${BASE}/locations/area-tags`,
+  },
   MASTER: {
     ITEMS: {
       LIST: "/production/master/items/list",
@@ -66,5 +77,23 @@ export const ENDPOINTS = {
     CREATE: "/production/entry/create",
     UPDATE: "/production/entry/update",
     DELETE: "/production/entry/delete",
+  },
+  BINS: {
+    TYPES: "/production/bins/types",
+    CATEGORY_TAGS: "/production/bins/category-tags",
+    B_TYPE_TAGS: "/production/bins/b-type-tags",
+    CLASS_TAGS: "/production/bins/b-type-tags",
+    KIND_TAGS: "/production/bins/b-type-tags",
+    VARIANT_TAGS: "/production/bins/b-type-tags",
+    SUBTYPE_TAGS: "/production/bins/b-type-tags",
+    MATERIAL_TAGS: "/production/bins/b-type-tags",
+    TYPE_TAGS: "/production/bins/b-type-tags",
+    PREVIEW: "/production/bins/preview",
+    VIEWS: "/production/bins/helper",
+    LIST: "/production/bins/list",
+    CREATE: "/production/bins/create",
+    UPDATE: "/production/bins/update",
+    DELETE: "/production/bins/delete",
+    QR_PAYLOADS: "/production/bins/qr-payloads",
   },
 };

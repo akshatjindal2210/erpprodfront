@@ -4,7 +4,7 @@ import { ROUTES as HRMS_ROUTES } from "@/apps/hrms/lib/utils/routes";
 import { ROUTES as PURCHASE_ROUTES } from "@/apps/purchase/lib/utils/routes";
 import { ROUTES as PRODUCTION_ROUTES } from "@/apps/production/lib/utils/routes";
 import { ROUTES as ENGINEERING_ROUTES } from "@/apps/engineering/lib/utils/routes";
-import { FileText, Activity, Shield, Clock, History, Zap, ClipboardCheck, ShieldCheck, ShieldX, LogOut, BarChart3, CheckSquare, Recycle, LayoutDashboard, ListTodo, AlertTriangle, Truck, Boxes, ClipboardList, ClipboardPen, FileSearch, Layers, Warehouse, UserCheck, ListCheck, Briefcase, Award, Video, PencilRuler, Package, Users, CalendarCheck, ScrollText, ShoppingCart, Factory, GitBranch, Cpu, Wrench, LayoutGrid, CalendarDays } from "lucide-react";
+import { FileText, Activity, Shield, Clock, History, Zap, ClipboardCheck, ShieldCheck, ShieldX, LogOut, BarChart3, CheckSquare, Recycle, LayoutDashboard, ListTodo, AlertTriangle, Truck, Boxes, ClipboardList, ClipboardPen, FileSearch, Layers, Warehouse, UserCheck, ListCheck, Briefcase, Award, Tags, Video, PencilRuler, Package, Users, CalendarCheck, ScrollText, ShoppingCart, Factory, GitBranch, Cpu, Wrench, LayoutGrid, CalendarDays } from "lucide-react";
 import { getShellAppFromPathname } from "@/config/appsRegistry";
 
 /** Permission-filtered; Home / role-only links when no module. */
@@ -51,7 +51,7 @@ const RMSTORE = [
 ];
 
 const TASK = [
-  { id: "home", label: "Dashboard", icon: <LayoutDashboard size={13} />, path: "/task/dashboard", roles: ["super_admin", "admin"] },
+  { id: "home", label: "Dashboard", icon: <LayoutDashboard size={13} />, path: "/task/dashboard" },
   { id: "tasks", label: "Tasks", icon: <CheckSquare size={13} />, path: "/task/dashboard/tasks" },
   { id: "reports", label: "Reports", icon: <BarChart3 size={13} />, path: "/task/dashboard/reports", reportMenu: true },
   { id: "recurring", label: "Recurring", icon: <Recycle size={13} />, path: "/task/dashboard/recurring-task" },
@@ -104,6 +104,7 @@ const SETTINGS = [
   { id: "users", label: "User Management", icon: <Shield size={13} />, path: ROUTES.USERS, module: "users" },
   { id: "departments", label: "Departments", icon: <Briefcase size={13} />, path: ROUTES.DEPARTMENTS, module: "departments" },
   { id: "designations", label: "Designations", icon: <Award size={13} />, path: ROUTES.DESIGNATIONS, module: "designations" },
+  { id: "attributes", label: "Attributes", icon: <Tags size={13} />, path: ROUTES.ATTRIBUTES, module: "users" },
   { id: "modules", label: "Module", icon: <Activity size={13} />, path: ROUTES.MODULES, module: "modules" },
   { id: "training", label: "Training", icon: <Video size={13} />, path: ROUTES.TRAINING, module: "training_videos" },
 ];

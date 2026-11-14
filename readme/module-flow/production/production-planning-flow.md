@@ -2,6 +2,7 @@
 
 Future kaam ke liye: **kis page pe kya**, **formula kahan**, **DB column ka matlab**, **fetch / update / delete** kaise chalta hai.
 
+**Board + Calendar final behaviour (Load Wise, FIFO, logged_hours, cron):** [job-card-board.md](./job-card-board.md)  
 **All formulas (Production = Section 3):** [../formula.md](../formula.md)
 
 **Permissions**

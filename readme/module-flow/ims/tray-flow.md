@@ -42,8 +42,8 @@ After Receive, `box_uid` is NULL. The tray chip disappears on old Store In and S
 2. **Packing Entry** — category TRAY. Sticker type stays BOX. Stickers go to `ims_box_table`. No tray link yet.
 3. **Manage Tray → Pending** — the packing shows because the category is tray, stickers are in hand, and at least one sticker is not linked.
 4. **Start** — select a row and click New, or open New → Pending and search. Scan the sticker, then the tray. Each link is `UPDATE ims_tray_master SET box_uid`. The box row stays the same.
-5. **Save draft** — some links only. Status is DRAFT.
-6. **Submit when every sticker is linked** — status is REGISTERED. Store In stays blocked until then.
+5. **Save** — each save updates **Registered** (`ims_tray_manage`) with how many boxes were on the packing and how many are linked (partial is OK).
+6. **When every in-hand sticker is linked** — register row is approved (`approved = true`). Store In stays blocked until then.
 7. **Store In** — a linked sticker cannot be scanned alone. Scan the tray QR. All stickers on that tray are stored. Once a location is set, the pool is STORE IN.
 8. **Store Out** — same rule. Scan the tray QR, then send out. `out_uid` set → CUSTOMER END.
 9. **Receive** — only a tray that was sent to a customer. Enter a remark. `box_uid` becomes NULL. Tray is VACANT again. Packing area and Store In cannot be received.
@@ -55,9 +55,10 @@ Report: Summary (Total, Vacant, Store In, Packing Area, customer name + count) �
 
 | Label | Meaning |
 |-------|---------|
-| PENDING | No links |
-| DRAFT | Some links (`link_count` < `box_count`) |
-| REGISTERED | All in-hand tray stickers linked |
+| PENDING | Stickers in hand, nothing linked yet |
+| LINKING | Some links while stickers remain (`link_count` < `box_count`) |
+| PARTIAL | Register snapshot with incomplete links |
+| REGISTERED | All in-hand tray stickers linked (`approved`) |
 
 ## Screen messages
 

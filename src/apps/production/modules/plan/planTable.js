@@ -2,9 +2,14 @@ import { planService } from "@/apps/production/lib/services/plan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { PROCESS_STATUS_LABELS, parseProcessPlan } from "@/apps/production/lib/constants/processStatus";
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
+import { filterMachinesByUserAttributes } from "@/apps/production/modules/job-card-board/board";
 
 const PLANNING_MODULE = "production_planning";
 const perms = (action) => helperPerms(PLANNING_MODULE, action);
+
+function normAttrIds(ids) {
+  return (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+}
 
 function dt(v) {
   if (!v) return "—";
@@ -129,10 +134,13 @@ function mapRow(r) {
   };
 }
 
-/** @param {{ from_date?: string, to_date?: string }} [dateFilters] — IMS mp_start range (Table View). */
-export async function fetchPlanTable(dateFilters = {}) {
-  const from_date = String(dateFilters.from_date || dateFilters.fromDate || "").slice(0, 10);
-  const to_date = String(dateFilters.to_date || dateFilters.toDate || "").slice(0, 10);
+/**
+ * @param {{ from_date?: string, to_date?: string, role?: string, attributeIds?: number[], attributeMachineScope?: boolean }} [opts]
+ * — IMS mp_start range (Table View) + same attribute machine scope as Board/Calendar.
+ */
+export async function fetchPlanTable(opts = {}) {
+  const from_date = String(opts.from_date || opts.fromDate || "").slice(0, 10);
+  const to_date = String(opts.to_date || opts.toDate || "").slice(0, 10);
   const body = {
     ...(from_date ? { from_date } : {}),
     ...(to_date ? { to_date } : {}),
@@ -141,8 +149,31 @@ export async function fetchPlanTable(dateFilters = {}) {
     planService.getTable(body),
     machineMasterService.getViews({ ...perms("view"), page: 1, limit: 1000 }),
   ]);
+  const machinesAll = (macRes?.data || [])
+    .map((m) => ({
+      id: Number(m.maccode),
+      name: m.macname || m.label,
+      attributeIds: normAttrIds(m.attribute_ids),
+    }))
+    .filter((m) => m.id);
+  const attrScoped = opts.attributeMachineScope === true;
+  /** Manual Planning view — original behaviour (all rows; do not drop inactive-M/C lines). */
+  if (!attrScoped) {
+    return {
+      rows: (res?.data || []).map(mapRow),
+      machines: machinesAll.map((m) => ({ id: m.id, name: m.name })),
+    };
+  }
+  const machines = filterMachinesByUserAttributes(machinesAll, opts);
+  const allowed = new Set(machines.map((m) => Number(m.id)));
+  const rows = (res?.data || [])
+    .map(mapRow)
+    .filter((row) => {
+      if (row.machineId == null || row.machineId === "") return false;
+      return allowed.has(Number(row.machineId));
+    });
   return {
-    rows: (res?.data || []).map(mapRow),
-    machines: (macRes?.data || []).map((m) => ({ id: Number(m.maccode), name: m.macname || m.label })).filter((m) => m.id),
+    rows,
+    machines: machines.map((m) => ({ id: m.id, name: m.name })),
   };
 }

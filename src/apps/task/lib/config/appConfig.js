@@ -20,9 +20,8 @@ const TASK_REPORT_MENU_ROLES = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.EXECUTIVE_
 
 // ─── Dashboard visibility toggle ─────────────────────────────────────────────
 // true  = hide Dashboard from user/team (admin & super_admin only)
-// false = show Dashboard to all roles (original behaviour)
-// To enable user dashboard in the future, set this to false — no other changes needed.
-export const HIDE_DASHBOARD_FROM_USERS = true;
+// false = show Dashboard to all roles (IMS / RM Store style — builder home open)
+export const HIDE_DASHBOARD_FROM_USERS = false;
 
 const DASHBOARD_ROLES = HIDE_DASHBOARD_FROM_USERS ? STAFF : ALL;
 

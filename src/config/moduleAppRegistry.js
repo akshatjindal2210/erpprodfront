@@ -163,6 +163,107 @@ export function emptyPermRow() {
   };
 }
 
+/** Build moduleId → permission row map for User / Attribute forms. */
+export function buildInitialPerms(modules = [], existingPermissions = []) {
+  const perms = {};
+  (modules || [])
+    .filter((mod) => shouldIncludeInUserPermissionForm(mod) || isAppGateModule(mod))
+    .forEach((mod) => {
+      const existing = (existingPermissions || []).find(
+        (p) =>
+          Number(p.module_id) === Number(mod.id) ||
+          String(p.module_name ?? "").toLowerCase() === String(mod.name ?? "").toLowerCase()
+      );
+      perms[mod.id] = {
+        can_view: existing?.can_view ?? false,
+        can_view_days: existing?.can_view_days ?? 0,
+        can_add: existing?.can_add ?? false,
+        can_edit: existing?.can_edit ?? false,
+        can_edit_days: existing?.can_edit_days ?? 0,
+        can_delete: existing?.can_delete ?? false,
+        can_authorize: existing?.can_authorize ?? false,
+      };
+    });
+  return perms;
+}
+
+function clampDays(rawValue) {
+  if (rawValue === "" || rawValue == null) return 0;
+  return Math.min(3650, Math.max(0, Number(rawValue) || 0));
+}
+
+/** Toggle one flag; turning off can_view clears child actions (User form behavior). */
+export function toggleModulePerm(prev, moduleId, field) {
+  const current = prev[moduleId] || emptyPermRow();
+  const on = !current[field];
+  const next = { ...current, [field]: on };
+  if (field === "can_view" && !on) {
+    next.can_add = false;
+    next.can_edit = false;
+    next.can_delete = false;
+    next.can_authorize = false;
+    next.can_view_days = 0;
+    next.can_edit_days = 0;
+  }
+  if (field === "can_edit" && !on) next.can_edit_days = 0;
+  return { ...prev, [moduleId]: next };
+}
+
+export function setModulePermDays(prev, moduleId, dayField, rawValue) {
+  return {
+    ...prev,
+    [moduleId]: { ...(prev[moduleId] || emptyPermRow()), [dayField]: clampDays(rawValue) },
+  };
+}
+
+export function applyGlobalModuleDays(prev, permField, dayField, rawValue, moduleList = []) {
+  const num = clampDays(rawValue);
+  const updated = { ...prev };
+  for (const m of moduleList) {
+    if (!updated[m.id]?.[permField]) continue;
+    updated[m.id] = { ...updated[m.id], [dayField]: num };
+  }
+  return updated;
+}
+
+export function toggleAllModulePermField(prev, field, moduleList = []) {
+  const allOn = moduleList.every((m) => prev[m.id]?.[field]);
+  const nextState = !allOn;
+  const updated = { ...prev };
+  for (const m of moduleList) {
+    updated[m.id] = { ...(updated[m.id] || emptyPermRow()), [field]: nextState };
+    if (field === "can_view" && !nextState) {
+      updated[m.id] = {
+        ...updated[m.id],
+        can_add: false,
+        can_edit: false,
+        can_delete: false,
+        can_authorize: false,
+        can_view_days: 0,
+        can_edit_days: 0,
+      };
+    }
+  }
+  return updated;
+}
+
+export function setAllModulePermissions(prev, moduleList = [], enabled) {
+  const updated = { ...prev };
+  for (const m of moduleList) {
+    const cur = updated[m.id] || emptyPermRow();
+    updated[m.id] = {
+      ...cur,
+      can_view: enabled,
+      can_add: enabled,
+      can_edit: enabled,
+      can_delete: enabled,
+      can_authorize: enabled,
+      ...(enabled ? {} : { can_view_days: 0, can_edit_days: 0 }),
+    };
+  }
+  return updated;
+}
+
 export function clearModulePermissions(prev, moduleIds = []) {
   const updated = { ...prev };
   const empty = emptyPermRow();

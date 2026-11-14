@@ -158,6 +158,10 @@ export default function MachineMasterPage() {
     ["Industry 4.0", "industry_4_0", (v) => (
       <span className="text-[10px] text-slate-600">{v && String(v).trim() ? String(v) : "—"}</span>
     ), { width: "140px" }],
+    ["Attributes", "attributes", (v) => {
+      const names = (Array.isArray(v) ? v : []).map((a) => a?.name).filter(Boolean);
+      return <span className="text-[10px] text-slate-600">{names.length ? names.join(", ") : "—"}</span>;
+    }, { width: "160px", copyValue: (row) => (Array.isArray(row.attributes) ? row.attributes.map((a) => a?.name).filter(Boolean).join(", ") : "") || "—" }],
     ["Status", "approved", (v) => (
       <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
         {v ? "● AUTHORIZED" : "○ PENDING"}

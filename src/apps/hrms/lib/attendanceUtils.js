@@ -271,6 +271,15 @@ export function formatDurationShort(mins) {
   return `${sign}${Math.floor(m / 60)} hr ${m % 60} min`;
 }
 
+/** "8 Hr 0 Min" — Excel / PDF / CSV export */
+export function formatDurationExport(mins) {
+  if (mins == null || !Number.isFinite(Number(mins))) return "";
+  const rounded = Math.round(Number(mins));
+  const sign = rounded < 0 ? "-" : "";
+  const m = Math.abs(rounded);
+  return `${sign}${Math.floor(m / 60)} Hr ${m % 60} Min`;
+}
+
 /** "8 hr 2 min (482 min)" — View / Edit / Approve drawer */
 export function formatDuration(mins) {
   if (mins == null || !Number.isFinite(mins)) return "—";

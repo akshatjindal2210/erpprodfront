@@ -107,12 +107,14 @@ export const MODULES = {
   ],
   production: [
     { name: "production_master", label: "Product Master" },
+    { name: "production_location_master", label: "Production Location Master" },
     { name: "production_shortage", label: "Shortage" },
     { name: "production_job_card", label: "Maintain Job Card" },
     { name: "production_planning", label: "Production Planning" },
     { name: "production_entry", label: "Production Entry" },
     { name: "production_manpower", label: "Manpower" },
     { name: "production_tooling", label: "Tooling" },
+    { name: "production_bin_master", label: "Bin Master" },
     { name: "production_activity_logs", label: "Activity Logs" },
   ],
   engineering: [

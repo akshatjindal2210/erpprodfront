@@ -8,6 +8,7 @@ import LaserScanField from "@/ui/common/scan/LaserScanField";
 import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
 import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
+import { manageTrayRegisterHint } from "@/apps/ims/lib/helpers/manageTrayHelper";
 import { parseTrayScanForApi } from "@/apps/ims/lib/helpers/trayHelper";
 import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
 import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
@@ -130,25 +131,21 @@ export default function ManageTrayReceiveModal({ open, onClose, onSuccess, embed
     const note = remark.trim();
     setSaving(true);
     const queue = [...rows].reverse();
-    const ok = new Set();
     try {
-      for (const row of queue) {
-        const res = await manageTrayService.receiveTray(row.tray_code, note ? { remark: note } : {});
-        if (res?.success === false) throw new Error(res?.message || `Failed for ${row.tray_code}.`);
-        ok.add(row.clientId);
-      }
-      showScanSuccess("mt-received-ok", `Received ${queue.length} tray${queue.length === 1 ? "" : "s"}.`, 2200);
+      const res = await manageTrayService.receiveTrayBatch(
+        queue.map((r) => r.tray_code),
+        note ? { remark: note } : {}
+      );
+      if (res?.success === false) throw new Error(res?.message || "Receive failed.");
+      const hint = manageTrayRegisterHint(res?.data);
+      showScanSuccess("mt-received-ok", `Received ${queue.length} tray${queue.length === 1 ? "" : "s"}. ${hint}`, 2800);
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      if (ok.size) {
-        setRows((prev) => prev.filter((r) => !ok.has(r.clientId)));
-        onSuccess?.();
-      }
       showScanToast(
         "error",
         "receive-fail",
-        ok.size ? `${ok.size} received, then: ${err?.message || "failed"}` : err?.message || "Receive failed.",
+        err?.message || "Receive failed.",
         3000
       );
     } finally {

@@ -2,6 +2,8 @@
 
 Read-only Dashboard Builder (`appKey=rmstore`).
 
+**Coil stack SQL (IMS-style):** [dashboard-queries.md](./dashboard-queries.md)
+
 |               |                                          |
 |---------------|------------------------------------------|
 | UI            | `/rmstore/dashboard`                     |

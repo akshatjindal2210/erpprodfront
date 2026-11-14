@@ -117,14 +117,17 @@ export function getCellXlsxValue(item, header, rowIndex) {
     const n = Number(String(source).replace(/,/g, "").trim());
     return Number.isFinite(n) ? n : 0;
   }
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean") return value;
 
+  // Prefer copyValue before raw numeric field (e.g. total_minutes → "8 Hr 36 Min")
   if (options?.copyValue && typeof options.copyValue === "function") {
     const custom = options.copyValue(item, value, rowIndex);
     if (typeof custom === "number" && Number.isFinite(custom)) return custom;
     if (typeof custom === "boolean") return custom;
+    if (custom != null) return custom;
   }
+
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "boolean") return value;
 
   return getCellPlainText(item, header, rowIndex);
 }

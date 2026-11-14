@@ -40,30 +40,49 @@ function getQrEncodeValue(data) {
   return requireLocationQrValue(data);
 }
 
-/** Two-line tray text (FG + serial) — lines close together, block centered vertically. */
+/** Tray/bin text. Rows 1–2 big; row 3 (weight) small desc. */
 function drawCompactTrayTextBlock(ctx, lines, centerX, blockTop, blockH, maxWidth) {
   const rows = (lines || []).map((s) => String(s ?? "").trim()).filter(Boolean);
   if (!rows.length) return;
-  const LINE_GAP = 2;
-  const fontMin = 16;
-  const ref = rows.reduce((a, b) => (a.length >= b.length ? a : b), "");
-  let fontSize = 72;
+
+  const main = rows.slice(0, 2);
+  const desc = rows[2] || "";
+  const gap = 2;
+  const descGap = 3;
+  const descScale = 0.42;
+
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  while (fontSize > fontMin) {
-    ctx.font = `900 ${fontSize}px Arial`;
-    const maxLineW = Math.max(...rows.map((line) => ctx.measureText(line).width));
-    const blockTextH = fontSize * rows.length + LINE_GAP * (rows.length - 1);
-    if (maxLineW <= maxWidth && blockTextH <= blockH) break;
-    fontSize -= 1;
+
+  let size = 72;
+  while (size > 16) {
+    const dSize = desc ? Math.max(10, Math.round(size * descScale)) : 0;
+    ctx.font = `900 ${size}px Arial`;
+    const mainW = Math.max(...main.map((l) => ctx.measureText(l).width));
+    ctx.font = `600 ${dSize}px Arial`;
+    const descW = desc ? ctx.measureText(desc).width : 0;
+    const h = size * main.length + gap * (main.length - 1) + (desc ? descGap + dSize : 0);
+    if (Math.max(mainW, descW) <= maxWidth && h <= blockH) break;
+    size -= 1;
   }
+
+  const dSize = desc ? Math.max(10, Math.round(size * descScale)) : 0;
+  const step = size + gap;
+  const totalH = step * main.length - gap + (desc ? descGap + dSize : 0);
+  let y = blockTop + Math.floor((blockH - totalH) / 2 + size / 2);
+
   ctx.fillStyle = "#000000";
-  const lineStep = fontSize + LINE_GAP;
-  const totalH = lineStep * rows.length - LINE_GAP;
-  const firstY = blockTop + Math.floor((blockH - totalH) / 2 + fontSize / 2);
-  rows.forEach((line, i) => {
-    ctx.fillText(line, centerX, firstY + i * lineStep);
-  });
+  for (const line of main) {
+    ctx.font = `900 ${size}px Arial`;
+    ctx.fillText(line, centerX, y);
+    y += step;
+  }
+  if (desc) {
+    y += descGap - gap + Math.floor((dSize - size) / 2);
+    ctx.fillStyle = "#333333";
+    ctx.font = `600 ${dSize}px Arial`;
+    ctx.fillText(desc, centerX, y);
+  }
 }
 
 /** Tray sticker on 50×25 mm — QR fills height, small gap, text tight (not location rack/shelf layout). */
@@ -96,8 +115,13 @@ function drawTrayLabelOnCanvas(ctx, canvas, img, data) {
   ctx.fillRect(0, 0, baseWidth, baseHeight);
   ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
 
-  const trayLines = Array.isArray(data?.label_lines) ? data.label_lines.slice(0, 2) : [];
+  const trayLines = (Array.isArray(data?.label_lines) ? data.label_lines : [])
+    .slice(0, 3)
+    .map((line) => String(line ?? "").trim())
+    .filter(Boolean);
   if (trayLines.length >= 2) {
+    drawCompactTrayTextBlock(ctx, trayLines, textCenterX, marginPx, innerH, textW);
+  } else if (trayLines.length === 1) {
     drawCompactTrayTextBlock(ctx, trayLines, textCenterX, marginPx, innerH, textW);
   } else {
     const fallback = String(data?.location_no || "").trim().toUpperCase();
@@ -117,7 +141,7 @@ export function getLocationDisplayNo(data) {
 
 function drawLabelOnCanvas(ctx, canvas, img, data) {
   const trayLines = Array.isArray(data?.label_lines) ? data.label_lines : null;
-  if (trayLines?.length >= 2) {
+  if (trayLines?.length >= 1) {
     drawTrayLabelOnCanvas(ctx, canvas, img, data);
     return;
   }

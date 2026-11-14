@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { Check, Eye, EyeOff, Loader2, CheckCircle2, XCircle, UserCheck } from "lucide-react";
+import { Check, Eye, EyeOff, Loader2, CheckCircle2, XCircle, UserCheck, ShieldCheck, X } from "lucide-react";
 import { toast } from "react-toastify";
 import { userService } from "@/common/auth/services/userService";
 import { settingsModuleService } from "@/apps/settings/lib/services/moduleService";
@@ -9,10 +9,11 @@ import SelectField from "@/ui/common/forms/SelectField";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import CreatableMultiSelect from "@/ui/common/forms/CreatableMultiSelect";
 import Drawer from "@/ui/primitives/Drawer";
+import OverlayModal from "@/ui/primitives/OverlayModal";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
 import { errInput, FieldError, okInput, formFieldLabelCls, ROLE_LABELS, selectCls, TYPES, USER_STATUSES, AUTH_SOURCES, AUTH_SOURCE_LABELS } from "@/ui/common/Constants";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
-import { partitionModulesForUserForm, resolveAppAccessEnabled, moduleIdsForAppType, sanitizePermissionsPayload, shouldIncludeInUserPermissionForm, isAppGateModule, PORTAL_APP_KEYS, clearModulePermissions } from "@/config/moduleAppRegistry";
+import { partitionModulesForUserForm, resolveAppAccessEnabled, moduleIdsForAppType, sanitizePermissionsPayload, PORTAL_APP_KEYS, clearModulePermissions, buildInitialPerms, toggleModulePerm, setModulePermDays, applyGlobalModuleDays, toggleAllModulePermField, setAllModulePermissions, emptyPermRow } from "@/config/moduleAppRegistry";
 import UserPermissionsPanel from "./UserPermissionsPanel";
 import SpecialPermCheckboxes from "./SpecialPermCheckboxes";
 import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS } from "./specialPermissions.ui";
@@ -20,6 +21,86 @@ import { departmentService } from "@/apps/settings/lib/services/departmentServic
 import { designationService } from "@/apps/settings/lib/services/designationService";
 import { attributeService } from "@/apps/settings/lib/services/attributeService";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
+
+const PERM_FLAGS = ["can_view", "can_add", "can_edit", "can_delete", "can_authorize"];
+const rowHasPerm = (row) => PERM_FLAGS.some((k) => !!row?.[k]);
+
+/** 0 = unlimited. Prefer unlimited when either side allows it; otherwise take the higher limit. */
+const mergeDays = (allowed, a, b) => {
+  if (!allowed) return 0;
+  const x = Number(a) || 0;
+  const y = Number(b) || 0;
+  return x === 0 || y === 0 ? 0 : Math.max(x, y);
+};
+
+const permKey = (map, id) => Object.keys(map).find((k) => Number(k) === id) ?? id;
+
+/** OR-merge attribute rows into the user permission map. */
+function mergeAttrPerms(userPerms = {}, rows = []) {
+  const next = { ...userPerms };
+  for (const row of rows || []) {
+    if (!rowHasPerm(row)) continue;
+    const id = Number(row.module_id);
+    if (!(id > 0)) continue;
+    const key = permKey(next, id);
+    const cur = next[key] || emptyPermRow();
+    const out = { ...cur };
+    for (const f of PERM_FLAGS) out[f] = !!(cur[f] || row[f]);
+    out.can_view_days = mergeDays(out.can_view, cur.can_view_days, row.can_view_days);
+    out.can_edit_days = mergeDays(out.can_edit, cur.can_edit_days, row.can_edit_days);
+    next[key] = out;
+  }
+  return next;
+}
+
+/** Turn off flags from removed attribute rows (then re-merge remaining). */
+function clearAttrPerms(userPerms = {}, rows = []) {
+  const next = { ...userPerms };
+  for (const row of rows || []) {
+    if (!rowHasPerm(row)) continue;
+    const id = Number(row.module_id);
+    if (!(id > 0)) continue;
+    const key = permKey(next, id);
+    const cur = next[key] || emptyPermRow();
+    const out = { ...cur };
+    for (const f of PERM_FLAGS) if (row[f]) out[f] = false;
+    if (!out.can_view) out.can_view_days = 0;
+    if (!out.can_edit) out.can_edit_days = 0;
+    next[key] = rowHasPerm(out) ? out : emptyPermRow();
+  }
+  return next;
+}
+
+/** Attribute API may return permissions as array or `{ [moduleId]: flags }` map. */
+function normalizeAttrPermRows(raw) {
+  if (raw == null) return [];
+  let rows = [];
+  if (Array.isArray(raw)) {
+    rows = raw;
+  } else if (typeof raw === "object") {
+    rows = Object.entries(raw).map(([moduleId, perms]) => ({
+      module_id: Number(moduleId),
+      ...(perms && typeof perms === "object" ? perms : {}),
+    }));
+  }
+  return rows.filter((row) => {
+    const id = Number(row?.module_id);
+    return Number.isFinite(id) && id > 0 && rowHasPerm(row);
+  });
+}
+
+async function loadAttrPerms(attrs = []) {
+  const lists = await Promise.all(
+    (attrs || [])
+      .filter((a) => a?.id != null)
+      .map(async (a) => {
+        const res = await attributeService.getById(a.id);
+        const data = res?.data?.data ?? res?.data ?? res;
+        return normalizeAttrPermRows(data?.permissions);
+      })
+  );
+  return lists.flat();
+}
 
 const imsPermDefaults = () => Object.fromEntries(IMS_SPECIAL_PERMS.map((p) => [p.key, false]));
 const rmstorePermDefaults = () => Object.fromEntries(RMSTORE_SPECIAL_PERMS.map((p) => [p.key, false]));
@@ -174,27 +255,6 @@ function normalizedUserPayload(user) {
   return { snapshot, form, erpPickKey };
 }
 
-const buildInitialPerms = (modules, existingPermissions = []) => {
-  const perms = {};
-  modules
-    .filter((mod) => shouldIncludeInUserPermissionForm(mod) || isAppGateModule(mod))
-    .forEach((mod) => {
-    const existing = existingPermissions.find(
-      (p) => p.module_name?.toLowerCase() === mod.name.toLowerCase()
-    );
-    perms[mod.id] = {
-      can_view:      existing?.can_view      ?? false,
-      can_view_days: existing?.can_view_days ?? 0,
-      can_add:       existing?.can_add       ?? false,
-      can_edit:      existing?.can_edit      ?? false,
-      can_edit_days: existing?.can_edit_days ?? 0,
-      can_delete:    existing?.can_delete    ?? false,
-      can_authorize: existing?.can_authorize ?? false,
-    };
-  });
-  return perms;
-};
-
 // ─── Reusable debounced duplicate check hook ──────────────────────
 // status: "idle" | "checking" | "taken" | "available"
 function useDuplicateCheck(fetchFn, delay = 600) {
@@ -281,6 +341,9 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
   const [erpPickKey, setErpPickKey] = useState("");
   /** Snapshot from DB when Edit opened — distinguishes real IMS-linked ERP vs stray `erp` rows */
   const [editSnapshot, setEditSnapshot] = useState(null);
+  /** Confirm dialog state when selecting an attribute that has permissions. */
+  const [attrPrompt, setAttrPrompt] = useState(null);
+  const [attrBusy, setAttrBusy] = useState(false);
   const freshUserForPermsRef = useRef(null);
   /** Until true, PUT must not send `permissions` — list rows have none; GET-by-id failures would wipe DB perms. */
   const serverProfileSyncedRef = useRef(false);
@@ -375,6 +438,8 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
     setAppAccess(Object.fromEntries(PORTAL_APP_KEYS.map(k => [k, false])));
     setActivePermTab(PORTAL_APP_KEYS[0] || "core");
     setImsOptions([]);
+    setAttrPrompt(null);
+    setAttrBusy(false);
     freshUserForPermsRef.current = null;
     serverProfileSyncedRef.current = false;
 
@@ -451,6 +516,117 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
         .then((res) => ({ data: masterListFromApi(res) })),
     [formHelperPermissionAction]
   );
+
+  const enableAppsFromPerms = useCallback((permMap) => {
+    setAppAccess((prev) => {
+      const next = { ...prev };
+      for (const m of modulesRef.current || []) {
+        if (permMap[m.id]?.can_view && PORTAL_APP_KEYS.includes(m.app_type)) {
+          next[m.app_type] = true;
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const onAttributesChange = useCallback(async (next) => {
+    const selected = Array.isArray(next) ? next : [];
+    const prev = form.attributes || [];
+    const sameId = (a, b) => Number(a?.id) === Number(b?.id);
+    const added = selected.filter((a) => a?.id != null && !prev.some((p) => sameId(p, a)));
+    const removed = prev.filter((a) => a?.id != null && !selected.some((s) => sameId(s, a)));
+
+    if (!added.length && !removed.length) {
+      setForm((f) => ({ ...f, attributes: selected }));
+      return;
+    }
+
+    setAttrBusy(true);
+    try {
+      if (removed.length && !added.length) {
+        const [removedPerms, keepPerms] = await Promise.all([loadAttrPerms(removed), loadAttrPerms(selected)]);
+        if (!removedPerms.some(rowHasPerm)) {
+          setForm((f) => ({ ...f, attributes: selected }));
+          return;
+        }
+        setAttrPrompt({
+          mode: "remove",
+          name: removed.map((a) => a.name).filter(Boolean).join(", ") || "Attribute",
+          next: selected,
+          removedPerms,
+          keepPerms,
+          count: removedPerms.filter(rowHasPerm).length,
+        });
+        return;
+      }
+
+      if (!added.length) {
+        setForm((f) => ({ ...f, attributes: selected }));
+        return;
+      }
+
+      const focus = added[0];
+      const perms = await loadAttrPerms([focus]);
+      if (!perms.some(rowHasPerm)) {
+        setForm((f) => ({ ...f, attributes: selected }));
+        return;
+      }
+      setAttrPrompt({
+        mode: "apply",
+        name: focus.name,
+        next: selected,
+        perms,
+        count: perms.filter(rowHasPerm).length,
+      });
+    } catch (err) {
+      toast.error(err?.message || "Could not load attribute permissions.");
+    } finally {
+      setAttrBusy(false);
+    }
+  }, [form.attributes]);
+
+  const dismissAttrPrompt = useCallback(() => setAttrPrompt(null), []);
+
+  const confirmAttrPrompt = useCallback(async () => {
+    if (!attrPrompt) return;
+
+    // Remove: clear that attribute's flags, then re-apply remaining attributes.
+    if (attrPrompt.mode === "remove") {
+      const nextPerms = mergeAttrPerms(
+        clearAttrPerms(permissions, attrPrompt.removedPerms),
+        attrPrompt.keepPerms
+      );
+      setForm((f) => ({ ...f, attributes: attrPrompt.next }));
+      setPermissions(nextPerms);
+      enableAppsFromPerms(nextPerms);
+      setAttrPrompt(null);
+      return;
+    }
+
+    // Apply: ADD this attribute's modules/apps onto existing user rights.
+    // Do not wipe other apps (e.g. Office→Production ON, keep IMS/settings already given).
+    const toMerge = normalizeAttrPermRows(attrPrompt.perms);
+    if (!toMerge.length) {
+      toast.warning(`"${attrPrompt.name}" has no module permissions saved. Edit the attribute and tick modules first.`);
+      setAttrPrompt(null);
+      return;
+    }
+    const nextPerms = mergeAttrPerms(permissions, toMerge);
+    setForm((f) => ({ ...f, attributes: attrPrompt.next }));
+    setPermissions(nextPerms);
+    enableAppsFromPerms(nextPerms);
+    toast.success(`Added ${toMerge.length} module permission${toMerge.length === 1 ? "" : "s"} from attribute. Other apps unchanged. Save user to keep.`);
+    setAttrPrompt(null);
+  }, [attrPrompt, permissions, enableAppsFromPerms]);
+
+  /** Close the confirm dialog first; only then close the drawer. */
+  const handleDrawerClose = useCallback(() => {
+    if (attrPrompt) {
+      setAttrPrompt(null);
+      return;
+    }
+    onClose?.();
+  }, [attrPrompt, onClose]);
 
   const fetchTaskUsers = useCallback(
     (params) =>
@@ -718,100 +894,18 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
     }
   };
 
-  // ── Permission helpers ────────────────────────────────────────────
-  
-  /*
-  const handlePermissionToggle = (moduleId, field) => {
-    setPermissions((prev) => ({
-      ...prev,
-      [moduleId]: { ...prev[moduleId], [field]: !prev[moduleId][field] },
-    }));
-  };
-  */
+  // ── Permission helpers (shared with Attributes drawer) ────────────
+  const handlePermissionToggle = (moduleId, field) =>
+    setPermissions((prev) => toggleModulePerm(prev, moduleId, field));
 
-  const handlePermissionToggle = (moduleId, field) => {
-    setPermissions((prev) => {
-      const currentMod = prev[moduleId] || {};
-      const newState = !currentMod[field];
-      
-      let updatedModule = { ...currentMod, [field]: newState };
-      
-      if (field === "can_view" && newState === false) {
-        updatedModule.can_add = false;
-        updatedModule.can_edit = false;
-        updatedModule.can_delete = false;
-        updatedModule.can_authorize = false;
-        updatedModule.can_view_days = 0;
-        updatedModule.can_edit_days = 0;
-      }
-      if (field === "can_edit" && newState === false) {
-        updatedModule.can_edit_days = 0;
-      }
+  const handlePermissionDaysChange = (moduleId, dayField, rawValue) =>
+    setPermissions((prev) => setModulePermDays(prev, moduleId, dayField, rawValue));
 
-      return { ...prev, [moduleId]: updatedModule };
-    });
-  };
+  const applyGlobalDaysForList = (permField, dayField, rawValue, moduleList) =>
+    setPermissions((prev) => applyGlobalModuleDays(prev, permField, dayField, rawValue, moduleList));
 
-  const handlePermissionDaysChange = (moduleId, dayField, rawValue) => {
-    const num =
-      rawValue === "" || rawValue == null
-        ? 0
-        : Math.min(3650, Math.max(0, Number(rawValue) || 0));
-    setPermissions((prev) => ({
-      ...prev,
-      [moduleId]: { ...(prev[moduleId] || {}), [dayField]: num },
-    }));
-  };
-
-  const applyGlobalDaysForList = (permField, dayField, rawValue, moduleList) => {
-    const num =
-      rawValue === "" || rawValue == null
-        ? 0
-        : Math.min(3650, Math.max(0, Number(rawValue) || 0));
-    setPermissions((prev) => {
-      const updated = { ...prev };
-      (moduleList || []).forEach((m) => {
-        if (updated[m.id]?.[permField]) {
-          updated[m.id] = { ...updated[m.id], [dayField]: num };
-        }
-      });
-      return updated;
-    });
-  };
- 
-  /*
-  const toggleAllForField = (field) => {
-    const allOn = modules.every((m) => permissions[m.id]?.[field]);
-    setPermissions((prev) => {
-      const updated = { ...prev };
-      modules.forEach((m) => { updated[m.id] = { ...updated[m.id], [field]: !allOn }; });
-      return updated;
-    });
-  };
-  */
-
-  const toggleAllForField = (field, moduleList) => {
-    const list = moduleList?.length ? moduleList : modules;
-    const allOn = list.every((m) => permissions[m.id]?.[field]);
-    const nextState = !allOn;
-
-    setPermissions((prev) => {
-      const updated = { ...prev };
-      list.forEach((m) => {
-        updated[m.id] = { ...updated[m.id], [field]: nextState };
-
-        if (field === "can_view" && nextState === false) {
-          updated[m.id].can_add = false;
-          updated[m.id].can_edit = false;
-          updated[m.id].can_delete = false;
-          updated[m.id].can_authorize = false;
-          updated[m.id].can_view_days = 0;
-          updated[m.id].can_edit_days = 0;
-        }
-      });
-      return updated;
-    });
-  };
+  const toggleAllForField = (field, moduleList) =>
+    setPermissions((prev) => toggleAllModulePermField(prev, field, moduleList?.length ? moduleList : modules));
 
   const handleAppAccessToggle = (appKey, enabled) => {
     setAppAccess((prev) => ({ ...prev, [appKey]: enabled }));
@@ -921,7 +1015,10 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
 
       if (!isDbUpdate || serverProfileSyncedRef.current) {
         payload.permissions = sanitizePermissionsPayload(permissions, modules);
-        payload.app_access = appAccess;
+        // Persist every portal app toggle so Allow-access OFF is never lost / re-inferred
+        payload.app_access = Object.fromEntries(
+          PORTAL_APP_KEYS.map((k) => [k, !!appAccess?.[k]])
+        );
       } else if (isDbUpdate) {
         setLoading(false);
         toast.warning("User details are still loading. Please wait a moment and save again.");
@@ -1017,25 +1114,10 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
     );
   }, []);
 
-  /** Master "select all" — toggle every permission column for every module in one go. */
-  const setAllPermissionsForList = useCallback((moduleList, enabled) => {
-    setPermissions((prev) => {
-      const updated = { ...prev };
-      (moduleList || []).forEach((m) => {
-        const cur = updated[m.id] || {};
-        updated[m.id] = {
-          ...cur,
-          can_view: enabled,
-          can_add: enabled,
-          can_edit: enabled,
-          can_delete: enabled,
-          can_authorize: enabled,
-          ...(enabled ? {} : { can_view_days: 0, can_edit_days: 0 }),
-        };
-      });
-      return updated;
-    });
-  }, []);
+  const setAllPermissionsForList = useCallback(
+    (moduleList, enabled) => setPermissions((prev) => setAllModulePermissions(prev, moduleList, enabled)),
+    []
+  );
 
   const isBusy =
     loading ||
@@ -1067,9 +1149,10 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
   const signInLocked = !isProvisioning && (isPlainAdd || lockedErpProfile);
 
   return (
+    <>
     <Drawer
       isOpen={open}
-      onClose={onClose}
+      onClose={handleDrawerClose}
       onSubmit={handleSave}
       title={isDbUpdate ? "Edit user" : "New user"}
       description={isDbUpdate ? "Update profile and access permissions" : "Create an application user account"}
@@ -1077,7 +1160,7 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
       maxWidth="max-w-6xl"
       footer={
         <div className="flex justify-end gap-3 w-full">
-          <button onClick={onClose} disabled={loading}
+          <button onClick={handleDrawerClose} disabled={loading}
             className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-300 rounded-lg bg-white hover:bg-slate-50 disabled:opacity-50">
             Cancel
           </button>
@@ -1395,15 +1478,15 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
               </div>
               <div className="space-y-1">
                 <label className={formFieldLabelCls}>
-                  Attribute <span className="text-slate-400 font-normal">(optional)</span>
+                  Attributes <span className="text-slate-400 font-normal">(optional)</span>
                 </label>
                 <CreatableMultiSelect
                   dataField="attributes"
                   value={form.attributes}
-                  onChange={(next) => setForm((prev) => ({ ...prev, attributes: next }))}
+                  onChange={onAttributesChange}
                   fetchService={fetchAttributes}
-                  placeholder="Search or type a new attribute (e.g. Sales Person)"
-                  disabled={!canEditUserForm}
+                  placeholder="Search attributes..."
+                  disabled={!canEditUserForm || attrBusy || !!attrPrompt}
                 />
               </div>
             </div>
@@ -1413,15 +1496,15 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className={formFieldLabelCls}>
-                  Attribute <span className="text-slate-400 font-normal">(optional)</span>
+                  Attributes <span className="text-slate-400 font-normal">(optional)</span>
                 </label>
                 <CreatableMultiSelect
                   dataField="attributes"
                   value={form.attributes}
-                  onChange={(next) => setForm((prev) => ({ ...prev, attributes: next }))}
+                  onChange={onAttributesChange}
                   fetchService={fetchAttributes}
-                  placeholder="Search or type a new attribute (e.g. Sales Person)"
-                  disabled={!canEditUserForm}
+                  placeholder="Search attributes..."
+                  disabled={!canEditUserForm || attrBusy || !!attrPrompt}
                 />
               </div>
             </div>
@@ -1573,5 +1656,61 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
           />
       </div>
     </Drawer>
+
+    {attrPrompt ? (
+      <OverlayModal open zIndex={1200} onBackdropClick={dismissAttrPrompt}>
+        <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${attrPrompt.mode === "remove" ? "bg-rose-50 border-rose-100" : "bg-indigo-50 border-indigo-100"}`}>
+                <ShieldCheck size={14} className={attrPrompt.mode === "remove" ? "text-rose-600" : "text-indigo-600"} />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-800 truncate">
+                {attrPrompt.mode === "remove" ? "Remove permissions?" : "Apply permissions?"}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={dismissAttrPrompt}
+              className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100"
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="px-5 py-4 space-y-2">
+            <p className="text-sm text-slate-700 leading-relaxed">
+              <span className="font-semibold text-slate-900">{attrPrompt.name}</span>
+              {" "}
+              {attrPrompt.mode === "remove"
+                ? `has ${attrPrompt.count} module permission${attrPrompt.count === 1 ? "" : "s"}. Remove them?`
+                : `includes ${attrPrompt.count} module permission${attrPrompt.count === 1 ? "" : "s"}. Apply them?`}
+            </p>
+            <p className="text-xs text-slate-500 leading-snug">
+              {attrPrompt.mode === "remove"
+                ? "Clears this attribute, then re-applies remaining ones. Cancel keeps it selected."
+                : "Turns on this attribute’s modules/apps only. Existing permissions on other apps stay. Cancel leaves the attribute unselected."}
+            </p>
+          </div>
+          <div className="px-5 py-4 border-t border-slate-100 flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={dismissAttrPrompt}
+              className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmAttrPrompt}
+              className={`px-4 py-2 text-sm font-medium text-white rounded-xl ${attrPrompt.mode === "remove" ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-600 hover:bg-indigo-700"}`}
+            >
+              {attrPrompt.mode === "remove" ? "Remove" : "Apply"}
+            </button>
+          </div>
+        </div>
+      </OverlayModal>
+    ) : null}
+    </>
   );
 }

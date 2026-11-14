@@ -3,6 +3,7 @@
  * Keep behavior aligned across Inward, Override, and similar flows.
  */
 
+import { TRAY_CODE_RE, normalizeTrayLookupCode } from "@/apps/ims/lib/helpers/trayCode";
 import { resolveInAppScanValue } from "@/platform/utils/global/publicQrScanValue";
 
 /** Strip scanner control chars / BOM; first line only (HID often appends CR/LF). */
@@ -207,18 +208,6 @@ export function scanBufferLooksIncomplete(rawValue) {
   return false;
 }
 
-const TRAY_CODE_RE = /^(FG|RM)\d+$/i;
-
-function normalizeTrayLookupCode(code) {
-  const c = String(code ?? "").trim().toUpperCase();
-  if (!c) return c;
-  const m = /^(FG|RM)(\d+)$/.exec(c);
-  if (!m) return c;
-  const n = parseInt(m[2], 10);
-  if (!Number.isFinite(n)) return c;
-  return `${m[1]}${String(n).padStart(3, "0")}`;
-}
-
 function trayQueryParam(trimmed, name) {
   const m = trimmed.match(new RegExp(`[?&]${name}=([^&#\\s]+)`, "i"));
   if (!m?.[1]) return "";
@@ -305,6 +294,10 @@ export function resolveTrayScanCode(rawInput) {
   const { code, id } = parseTrayScan(resolveInAppScanValue(n) || n);
   return String(id || code || "").trim();
 }
+
+/** Production bins — same tray code rules (PRD_A_1, PRD5, …). */
+export const parseBinScan = parseTrayScan;
+export const resolveBinScanCode = resolveTrayScanCode;
 
 export function extractLocationNo(rawValue) {
   const normalizedValue = normalizeScanInput(rawValue);

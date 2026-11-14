@@ -1036,6 +1036,43 @@ export function cascadeColumnSchedules(orderedCards = [], anchor = {}, shiftsPer
   return out;
 }
 
+function normAttrIds(ids) {
+  return (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+}
+
+/**
+ * Machine visibility:
+ * - super_admin / attributeMachineScope≠true → all (manual Production Planning view)
+ * - attributeMachineScope → ONLY machines sharing user attribute_ids (untagged machines hidden)
+ */
+export function filterMachinesByUserAttributes(machines = [], opts = {}) {
+  const role = String(opts.role || opts.userType || "").toLowerCase();
+  if (role === "super_admin") return machines;
+  if (opts.attributeMachineScope !== true) return machines;
+  const uSet = new Set(normAttrIds(opts.attributeIds ?? opts.attribute_ids));
+  /** Scoped session without attribute ids → show nothing (do not leak full list). */
+  if (!uSet.size) return [];
+  return machines.filter((m) => {
+    const mIds = normAttrIds(m.attributeIds ?? m.attribute_ids);
+    if (!mIds.length) return false;
+    return mIds.some((id) => uSet.has(id));
+  });
+}
+
+function scopeBoardData(machines, cards, opts = {}) {
+  /** Unscoped (manual Planning view / super_admin path) — keep full list, no card drop. */
+  if (opts.attributeMachineScope !== true) {
+    return { machines, cards };
+  }
+  const scopedMachines = filterMachinesByUserAttributes(machines, opts);
+  const allowed = new Set(scopedMachines.map((m) => Number(m.id)));
+  const scopedCards = (cards || []).filter((c) => {
+    if (c?.machine_id == null || c.machine_id === "" || c.machine_id === UNASSIGNED) return false;
+    return allowed.has(Number(c.machine_id));
+  });
+  return { machines: scopedMachines, cards: scopedCards };
+}
+
 async function loadMachines() {
   const res = await machineMasterService.getViews({ ...VIEW(), page: 1, limit: 1000 });
   return (res?.data || [])
@@ -1045,6 +1082,7 @@ async function loadMachines() {
       name: m.macname || m.label || `Machine ${m.maccode}`,
       /** Process this machine belongs to (macproccode) — board DnD only within same process. */
       processId: m.macproccode != null ? Number(m.macproccode) : null,
+      attributeIds: normAttrIds(m.attribute_ids),
     }))
     .filter((m) => m.id);
 }
@@ -1121,12 +1159,14 @@ export function healCardMachineMismatch(card, machines = []) {
 }
 
 /** Board: machine columns + prod_plan lines. */
-export async function fetchBoard() {
+export async function fetchBoard(opts = {}) {
   const [rawCards, machineList] = await Promise.all([fetchPlanLines(), loadMachines()]);
   const byId = new Map(machineList.map((m) => [m.id, { ...m }]));
   for (const c of rawCards) {
     for (const m of stageMachines(firstStage(c.process_plan))) {
-      if (!byId.has(m.id)) byId.set(m.id, { id: m.id, code: String(m.id), name: m.name, processId: null });
+      if (!byId.has(m.id)) {
+        byId.set(m.id, { id: m.id, code: String(m.id), name: m.name, processId: null, attributeIds: [] });
+      }
     }
   }
   const machineListFull = [...byId.values()];
@@ -1161,11 +1201,12 @@ export async function fetchBoard() {
       positioned.push({ ...c, position: i });
     });
   }
-  return { machines, cards: positioned };
+  /** Attribute gate only on what the user sees — heal/merge stay global like before. */
+  return scopeBoardData(machines, positioned, opts);
 }
 
 /** Calendar: prod_plan lines (+ full machine list like Board — for filter + idle rows). */
-export async function fetchCalendar() {
+export async function fetchCalendar(opts = {}) {
   const [cards, machineList] = await Promise.all([fetchPlanLines(), loadMachines()]);
   const byId = new Map(machineList.map((m) => [m.id, { ...m }]));
   for (const c of cards) {
@@ -1178,6 +1219,7 @@ export async function fetchCalendar() {
             code: String(m.id),
             name: m.name,
             processId: stage?.process_id != null ? Number(stage.process_id) : null,
+            attributeIds: [],
           });
         }
       }
@@ -1188,13 +1230,15 @@ export async function fetchCalendar() {
         code: String(c.machine_id),
         name: c.machine || `Machine ${c.machine_id}`,
         processId: c.processId != null ? Number(c.processId) : null,
+        attributeIds: [],
       });
     }
   }
   const machines = [...byId.values()].sort((a, b) =>
     String(a.code).localeCompare(String(b.code), undefined, { numeric: true })
   );
-  return { cards, machines };
+  /** Attribute gate only on what the user sees — list build stays like before. */
+  return scopeBoardData(machines, cards, opts);
 }
 
 /** Start / Hold / Complete → prod_plan.status (+ act_start / act_end on backend). */

@@ -161,6 +161,9 @@ const ACTION_LABELS = {
   SAVE_DRAFT: "Save Draft",
   REJECT: "Reject",
   GENERATE_STORE_OUT: "Gen Store Out",
+  ASSIGN: "Assign",
+  REASSIGN: "Reassign",
+  RECEIVE: "Receive",
 };
 
 const ACTION_BADGE_CLASS = {
@@ -211,6 +214,7 @@ const MODULE_LABELS = {
   purchase_shortage: "Shortage",
   purchase_activity_logs: "Activity Logs",
   production_master: "Product Master",
+  production_location_master: "Production Location",
   production_shortage: "Shortage",
   production_job_card: "Maintain Job Card",
   production_planning: "Production Planning",
@@ -413,6 +417,7 @@ const PURCHASE_MODULE_ROUTES = {
 
 const PRODUCTION_MODULE_ROUTES = {
   production_master: PRODUCTION_ROUTES.PRODUCTION_MASTER,
+  production_location_master: PRODUCTION_ROUTES.PRODUCTION_LOCATION_MASTER,
   production_shortage: PRODUCTION_ROUTES.PRODUCTION_SHORTAGE,
   production_job_card: PRODUCTION_ROUTES.PRODUCTION_JOB_CARD,
   production_planning: PRODUCTION_ROUTES.PRODUCTION_JOB_CARD_BOARD,

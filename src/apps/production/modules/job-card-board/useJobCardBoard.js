@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import { fetchBoard, fetchCalendar } from "@/apps/production/modules/job-card-board/board";
+import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
 
 /**
  * Load Job Card Board / Calendar data.
@@ -9,6 +11,17 @@ import { fetchBoard, fetchCalendar } from "@/apps/production/modules/job-card-bo
  */
 export function useJobCardBoard(view = "board") {
   const isBoard = view !== "calendar";
+  const user = useSelector(selectUser);
+  const role = useSelector(selectRole);
+  const attrKey = Array.isArray(user?.attribute_ids) ? user.attribute_ids.join(",") : "";
+  const attrScope = useMemo(
+    () => ({
+      role: role || user?.type || "",
+      attributeIds: attrKey ? attrKey.split(",").map(Number).filter((n) => n > 0) : [],
+      attributeMachineScope: user?.attribute_machine_scope === true,
+    }),
+    [role, user?.type, attrKey, user?.attribute_machine_scope]
+  );
   const [machines, setMachines] = useState([]);
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -21,11 +34,11 @@ export function useJobCardBoard(view = "board") {
     setError("");
     try {
       if (isBoard) {
-        const data = await fetchBoard();
+        const data = await fetchBoard(attrScope);
         setMachines(data.machines || []);
         setCards(data.cards || []);
       } else {
-        const data = await fetchCalendar();
+        const data = await fetchCalendar(attrScope);
         setMachines(data.machines || []);
         setCards(data.cards || []);
       }
@@ -34,7 +47,7 @@ export function useJobCardBoard(view = "board") {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [isBoard]);
+  }, [isBoard, attrScope]);
 
   useEffect(() => {
     load();

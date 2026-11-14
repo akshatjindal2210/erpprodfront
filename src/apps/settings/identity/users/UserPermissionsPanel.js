@@ -2,11 +2,7 @@
 
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { Loader2, Search, Shield } from "lucide-react";
-import {
-  APP_ACCESS,
-  PORTAL_APP_KEYS,
-  getModulesForAppKey,
-} from "@/config/moduleAppRegistry";
+import { APP_ACCESS, PORTAL_APP_KEYS, getModulesForAppKey } from "@/config/moduleAppRegistry";
 
 const PERM_COLUMNS = [
   { key: "can_view", label: "View" },
@@ -84,6 +80,7 @@ function ModulePermissionTable({
   onDaysChange,
   onApplyGlobalDays,
   authorizeLabel = "Approve",
+  readOnly = false,
 }) {
   const permColumns = useMemo(
     () =>
@@ -159,13 +156,15 @@ function ModulePermissionTable({
               {filteredModuleList.length} / {moduleList.length}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="text-[11px] text-slate-500 hover:text-rose-600 whitespace-nowrap"
-            onClick={() => onClearAll?.(filteredModuleList)}
-          >
-            Clear all
-          </button>
+          {!readOnly ? (
+            <button
+              type="button"
+              className="text-[11px] text-slate-500 hover:text-rose-600 whitespace-nowrap"
+              onClick={() => onClearAll?.(filteredModuleList)}
+            >
+              Clear all
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="overflow-auto max-h-[min(48vh,400px)]">
@@ -174,12 +173,14 @@ function ModulePermissionTable({
               <tr className="border-b border-slate-200">
                 <th className="text-left py-1.5 px-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500 min-w-[150px] sticky left-0 bg-slate-50 z-40">
                   <div className="flex items-center gap-2">
-                    <HeaderCheckbox
-                      checked={masterState.all}
-                      indeterminate={masterState.some}
-                      onChange={() => onSelectAll?.(filteredModuleList, !masterState.all)}
-                      ariaLabel="Select all permissions for all modules"
-                    />
+                    {!readOnly ? (
+                      <HeaderCheckbox
+                        checked={masterState.all}
+                        indeterminate={masterState.some}
+                        onChange={() => onSelectAll?.(filteredModuleList, !masterState.all)}
+                        ariaLabel="Select all permissions for all modules"
+                      />
+                    ) : null}
                     <span>Module</span>
                   </div>
                 </th>
@@ -188,46 +189,56 @@ function ModulePermissionTable({
                   return (
                     <th key={key} className="py-1.5 px-2 text-center align-top bg-slate-50">
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-                      <div className="mt-1 flex justify-center">
-                        <HeaderCheckbox
-                          checked={all}
-                          indeterminate={some}
-                          onChange={() => onToggleAll(key, filteredModuleList)}
-                          ariaLabel={`Toggle ${label} for all modules`}
-                        />
-                      </div>
+                      {!readOnly ? (
+                        <div className="mt-1 flex justify-center">
+                          <HeaderCheckbox
+                            checked={all}
+                            indeterminate={some}
+                            onChange={() => onToggleAll(key, filteredModuleList)}
+                            ariaLabel={`Toggle ${label} for all modules`}
+                          />
+                        </div>
+                      ) : null}
                     </th>
                   );
                 })}
                 <th className="py-1.5 px-2 text-center align-top bg-slate-50">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">View days</div>
-                  <div className="mt-1">
-                    <DaysNumberInput
-                      value={globalViewDays === "" ? 0 : Number(globalViewDays)}
-                      disabled={false}
-                      ariaLabel="Apply view days to all modules with view access"
-                      onChange={(v) => {
-                        setGlobalViewDays(v);
-                        onApplyGlobalDays?.("can_view", "can_view_days", v, filteredModuleList);
-                      }}
-                    />
-                  </div>
-                  <span className="block mt-0.5 text-[9px] font-normal text-slate-400">0 = unlimited</span>
+                  {!readOnly ? (
+                    <>
+                      <div className="mt-1">
+                        <DaysNumberInput
+                          value={globalViewDays === "" ? 0 : Number(globalViewDays)}
+                          disabled={false}
+                          ariaLabel="Apply view days to all modules with view access"
+                          onChange={(v) => {
+                            setGlobalViewDays(v);
+                            onApplyGlobalDays?.("can_view", "can_view_days", v, filteredModuleList);
+                          }}
+                        />
+                      </div>
+                      <span className="block mt-0.5 text-[9px] font-normal text-slate-400">0 = unlimited</span>
+                    </>
+                  ) : null}
                 </th>
                 <th className="py-1.5 px-2 text-center align-top bg-slate-50">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Edit days</div>
-                  <div className="mt-1">
-                    <DaysNumberInput
-                      value={globalEditDays === "" ? 0 : Number(globalEditDays)}
-                      disabled={false}
-                      ariaLabel="Apply edit days to all modules with edit access"
-                      onChange={(v) => {
-                        setGlobalEditDays(v);
-                        onApplyGlobalDays?.("can_edit", "can_edit_days", v, filteredModuleList);
-                      }}
-                    />
-                  </div>
-                  <span className="block mt-0.5 text-[9px] font-normal text-slate-400">0 = unlimited</span>
+                  {!readOnly ? (
+                    <>
+                      <div className="mt-1">
+                        <DaysNumberInput
+                          value={globalEditDays === "" ? 0 : Number(globalEditDays)}
+                          disabled={false}
+                          ariaLabel="Apply edit days to all modules with edit access"
+                          onChange={(v) => {
+                            setGlobalEditDays(v);
+                            onApplyGlobalDays?.("can_edit", "can_edit_days", v, filteredModuleList);
+                          }}
+                        />
+                      </div>
+                      <span className="block mt-0.5 text-[9px] font-normal text-slate-400">0 = unlimited</span>
+                    </>
+                  ) : null}
                 </th>
               </tr>
             </thead>
@@ -251,8 +262,12 @@ function ModulePermissionTable({
                         <input
                           type="checkbox"
                           checked={!!row[key]}
+                          disabled={readOnly}
                           onChange={() => onToggle(mod.id, key)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                          style={row[key] ? { accentColor: "#4f46e5" } : undefined}
+                          className={`h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 accent-indigo-600 ${
+                            readOnly ? "cursor-not-allowed" : "cursor-pointer"
+                          }`}
                           aria-label={`${mod.label} ${label}`}
                         />
                       </td>
@@ -260,7 +275,7 @@ function ModulePermissionTable({
                     <td className="py-2.5 text-center">
                       <DaysNumberInput
                         value={row.can_view_days ?? 0}
-                        disabled={!row.can_view}
+                        disabled={readOnly || !row.can_view}
                         ariaLabel={`${mod.label} view days`}
                         onChange={(v) => onDaysChange(mod.id, "can_view_days", v)}
                       />
@@ -268,7 +283,7 @@ function ModulePermissionTable({
                     <td className="py-2.5 text-center">
                       <DaysNumberInput
                         value={row.can_edit_days ?? 0}
-                        disabled={!row.can_edit}
+                        disabled={readOnly || !row.can_edit}
                         ariaLabel={`${mod.label} edit days`}
                         onChange={(v) => onDaysChange(mod.id, "can_edit_days", v)}
                       />
@@ -307,6 +322,10 @@ export default function UserPermissionsPanel({
   onClearAllForList,
   onSelectAllPermissions,
   userRole,
+  /** When false, app toggles are hidden and all app tabs are editable (Attributes form). */
+  showAppAccess = true,
+  /** View-only: show permissions, no edits. */
+  readOnly = false,
   imsSpecialPermissionsSection = null,
   taskSpecialPermissionsSection = null,
   rmstoreSpecialPermissionsSection = null,
@@ -314,7 +333,7 @@ export default function UserPermissionsPanel({
 }) {
   const isSuperAdmin = userRole === "super_admin";
   const activeMeta = APP_ACCESS[activePermTab];
-  const enabled = isSuperAdmin || appAccess[activePermTab];
+  const enabled = isSuperAdmin || !showAppAccess || appAccess[activePermTab];
 
   const moduleList = useMemo(
     () =>
@@ -410,15 +429,15 @@ export default function UserPermissionsPanel({
       >
         <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 border-b border-slate-100">
           <p className="text-xs text-slate-500">
-            {isSuperAdmin 
+            {isSuperAdmin && showAppAccess
               ? "Super Admin has full access to all applications and modules" 
               : !enabled 
                 ? "Enable access to edit modules"
                 : activeMeta?.hasModulePermissions 
-                  ? "Set permissions for each module" 
+                  ? (readOnly ? "Module permissions for this application" : "Set permissions for each module")
                   : `Access to ${activeMeta?.label} is enabled`}
           </p>
-          {!isSuperAdmin && (
+          {!isSuperAdmin && showAppAccess && !readOnly && (
             <AccessSwitch
               enabled={enabled}
               onChange={(on) => onAppAccessToggle(activePermTab, on)}
@@ -426,7 +445,7 @@ export default function UserPermissionsPanel({
           )}
         </div>
 
-        {isSuperAdmin ? (
+        {isSuperAdmin && showAppAccess ? (
           <div className="py-12 px-6 text-center bg-slate-50/50">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-100 text-amber-600 mb-3">
               <Shield size={24} />
@@ -451,6 +470,7 @@ export default function UserPermissionsPanel({
             onDaysChange={onPermissionDaysChange}
             onApplyGlobalDays={onApplyGlobalDays}
             authorizeLabel="Approve"
+            readOnly={readOnly}
           />
         ) : null}
 

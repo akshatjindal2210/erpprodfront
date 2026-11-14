@@ -114,9 +114,8 @@ export default function TypeableSuggestField({
     setMenuStyle({
       width,
       left,
-      top: nextOpenUp
-        ? Math.max(margin, rect.top - panelHeight - 4)
-        : rect.bottom + 4,
+      top: nextOpenUp ? null : rect.bottom + 4,
+      bottom: nextOpenUp ? window.innerHeight - rect.top + 4 : null,
       maxHeight: nextOpenUp
         ? Math.max(120, rect.top - margin - 4)
         : Math.max(120, window.innerHeight - rect.bottom - margin - 4),
@@ -295,7 +294,8 @@ export default function TypeableSuggestField({
       className="searchable-select-dropdown bg-white border border-slate-200 rounded-lg shadow-lg overflow-auto animate-in fade-in zoom-in-95 duration-100"
       style={{
         position: "fixed",
-        top: menuStyle.top,
+        top: menuStyle.top ?? undefined,
+        bottom: menuStyle.bottom ?? undefined,
         left: menuStyle.left,
         width: menuStyle.width,
         maxWidth: "calc(100vw - 16px)",

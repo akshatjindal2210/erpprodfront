@@ -3,6 +3,8 @@ const PRODUCTION = "/production/dashboard";
 export const ROUTES = {
   PRODUCTION_DASHBOARD: PRODUCTION,
   PRODUCTION_MASTER: `${PRODUCTION}/master`,
+  PRODUCTION_LOCATION_MASTER: `${PRODUCTION}/master/location`,
+  PRODUCTION_BIN_MASTER: `${PRODUCTION}/master/bin-master`,
   PRODUCTION_SHORTAGE: `${PRODUCTION}/shortage`,
   PRODUCTION_TOOLING: `${PRODUCTION}/tooling`,
   PRODUCTION_JOB_CARD: `${PRODUCTION}/job-card`,

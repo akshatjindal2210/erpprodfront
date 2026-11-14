@@ -76,8 +76,31 @@ export function buildQrLabelPrintDocumentHtml(dataUrls, sizeCss) {
           }
         </style>
       </head>
-      <body onload="setTimeout(() => { window.print(); window.close(); }, 250)">
+      <body>
         ${pages}
+        <script>
+          (function () {
+            var imgs = Array.prototype.slice.call(document.images);
+            if (!imgs.length) {
+              setTimeout(function () { window.print(); window.close(); }, 80);
+              return;
+            }
+            var pending = imgs.length;
+            function tick() {
+              pending -= 1;
+              if (pending <= 0) {
+                setTimeout(function () { window.print(); window.close(); }, 120);
+              }
+            }
+            imgs.forEach(function (img) {
+              if (img.complete) tick();
+              else {
+                img.onload = tick;
+                img.onerror = tick;
+              }
+            });
+          })();
+        </script>
       </body>
     </html>
   `;

@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useEffect, useState, useCallback } from "react";
 import { Loader2 } from "lucide-react";
-import { buildDateColumns, weekdayLong, isWeekendYmd, istYmd, toYmdClient } from "@/apps/task/lib/services/reportApi";
+import { buildDateColumns, weekdayLong, istYmd, toYmdClient } from "@/apps/task/lib/services/reportApi";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { isSundayYmd, shouldShowTaskDayCell } from "@/apps/task/lib/helpers/clTaskRecurrenceHelper";
 
@@ -106,10 +106,6 @@ function resolveCellScore(task, ymd, today) {
     : 0;
 }
 
-function isSundayYmdLocal(ymd) {
-  return isSundayYmd(ymd);
-}
-
 function normalizeStateKind(raw) {
   const s = String(raw || "").toLowerCase();
   if (s === "verification" || s === "awaiting_verification") return "verification";
@@ -121,7 +117,7 @@ function resolveDayState(task, ymd, today, score, holidaySet = null) {
   if (!ymd) return "none";
 
   const isFrequent = String(task?.task_type || "").toLowerCase() === "frequently";
-  if (isFrequent && !task?.include_sunday && isSundayYmdLocal(ymd)) return "none";
+  if (isFrequent && !task?.include_sunday && isSundayYmd(ymd)) return "none";
 
   const start = toYmdClient(task?.startDate) || toYmdClient(task?.scheduled_date);
   if (start && ymd < start) return "none";
@@ -259,7 +255,7 @@ export default function ReportBookingCalendar({
   dateTo,
   /** Backend-owned day list (`data.date_columns`). Preferred over client From–To. */
   dateColumns = null,
-  /** YYYY-MM-DD holidays from report API — blank cells + excluded from % average. */
+  /** Holidays from report API: `YYYY-MM-DD` or `{ date, name }`. */
   holidayDates = [],
   loading = false,
   onSelectTask,
@@ -268,10 +264,18 @@ export default function ReportBookingCalendar({
   const scrollRef = useRef(null);
   const [labelW, setLabelW] = useState(LABEL_W_DEFAULT);
   const resizingRef = useRef(false);
-  const holidaySet = useMemo(
-    () => new Set((holidayDates || []).map((d) => toYmdClient(d)).filter(Boolean)),
-    [holidayDates],
-  );
+  const { holidaySet, holidayNameByYmd } = useMemo(() => {
+    const set = new Set();
+    const names = new Map();
+    for (const row of holidayDates || []) {
+      const ymd = toYmdClient(row?.date ?? row);
+      if (!ymd) continue;
+      set.add(ymd);
+      const name = String(row?.name || "").trim();
+      if (name) names.set(ymd, name);
+    }
+    return { holidaySet: set, holidayNameByYmd: names };
+  }, [holidayDates]);
 
   const startLabelResize = useCallback(
     (e) => {
@@ -532,19 +536,19 @@ export default function ReportBookingCalendar({
               <div className="flex flex-col flex-1">
                 <div className="flex h-[16px] border-b border-slate-100">
                   {dateCols.map((ymd) => {
-                    const weekend = isWeekendYmd(ymd);
+                    const redDay = isSundayYmd(ymd) || holidaySet.has(ymd);
                     const isToday = ymd === today;
                     return (
                       <div
                         key={`wd-${ymd}`}
                         className={`shrink-0 flex items-center justify-center border-r border-slate-100 ${
-                          isToday ? TODAY_COLUMN.headerBg : weekend ? "bg-rose-50/40" : ""
+                          isToday ? TODAY_COLUMN.headerBg : redDay ? "bg-rose-50/40" : ""
                         }`}
                         style={{ width: DAY_W }}
                       >
                         <span
                           className={`text-[8px] leading-none ${
-                            weekend
+                            redDay
                               ? "text-rose-600 font-bold"
                               : isToday
                                 ? TODAY_COLUMN.weekdayText
@@ -559,15 +563,16 @@ export default function ReportBookingCalendar({
                 </div>
                 <div className="flex h-[18px] border-b border-slate-100">
                   {dateCols.map((ymd) => {
-                    const weekend = isWeekendYmd(ymd);
+                    const redDay = isSundayYmd(ymd) || holidaySet.has(ymd);
                     const isToday = ymd === today;
                     const dmy = formatDocDate(ymd) || "—";
+                    const holidayName = holidayNameByYmd.get(ymd);
                     return (
                       <div
                         key={`dn-${ymd}`}
-                        title={`${weekdayLong(ymd)} · ${dmy}`}
+                        title={`${weekdayLong(ymd)} · ${dmy}${holidayName ? ` · Holiday: ${holidayName}` : ""}`}
                         className={`shrink-0 flex items-center justify-center border-r border-slate-100 px-0.5 ${
-                          isToday ? TODAY_COLUMN.headerBg : weekend ? "bg-rose-50/30" : ""
+                          isToday ? TODAY_COLUMN.headerBg : redDay ? "bg-rose-50/30" : ""
                         }`}
                         style={{ width: DAY_W }}
                       >
@@ -575,7 +580,7 @@ export default function ReportBookingCalendar({
                           className={`text-[9px] tabular-nums leading-tight text-center ${
                             isToday
                               ? TODAY_COLUMN.dateText
-                              : weekend
+                              : redDay
                                 ? "text-rose-600 font-bold"
                                 : "text-slate-800 font-bold"
                           }`}
@@ -588,7 +593,7 @@ export default function ReportBookingCalendar({
                 </div>
                 <div className="flex flex-1">
                   {dateCols.map((ymd) => {
-                    const weekend = isWeekendYmd(ymd);
+                    const redDay = isSundayYmd(ymd) || holidaySet.has(ymd);
                     const isToday = ymd === today;
                     const headerPct = dayScoreByYmd.has(ymd) ? dayScoreByYmd.get(ymd) : 0;
                     return (
@@ -596,7 +601,7 @@ export default function ReportBookingCalendar({
                         key={`ds-${ymd}`}
                         title={`All users · ${weekdayLong(ymd)} · compiled ${formatSignedScore(headerPct)}`}
                         className={`shrink-0 flex items-center justify-center border-r border-slate-100 px-0.5 ${
-                          isToday ? TODAY_COLUMN.headerBg : weekend ? "bg-rose-50/20" : "bg-slate-50/80"
+                          isToday ? TODAY_COLUMN.headerBg : redDay ? "bg-rose-50/20" : "bg-slate-50/80"
                         }`}
                         style={{ width: DAY_W }}
                       >

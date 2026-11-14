@@ -36,6 +36,7 @@ const BOX_ZONE_FILTER = {
   options: BOX_ZONE_FILTER_OPTIONS,
   className: "md:min-w-[11rem] md:max-w-[13rem]",
   allLabel: "All zones",
+  searchable: false,
 };
 
 export default function BoxTablePage() {

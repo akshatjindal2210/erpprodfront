@@ -26,6 +26,15 @@ export function buildCredentialsFromMe(d, existing = {}) {
     department: d.department ?? existing.department ?? null,
     department_id: d.department_id ?? d.department?.id ?? existing.department_id ?? null,
     special_permissions: d.special_permissions ?? existing.special_permissions ?? {},
+    attribute_ids: Array.isArray(d.attribute_ids)
+      ? d.attribute_ids.map(Number).filter((n) => n > 0)
+      : Array.isArray(existing.attribute_ids)
+        ? existing.attribute_ids.map(Number).filter((n) => n > 0)
+        : [],
+    attribute_machine_scope:
+      d.attribute_machine_scope !== undefined
+        ? d.attribute_machine_scope === true
+        : existing.attribute_machine_scope === true,
     permissions: Array.isArray(d.permissions) ? d.permissions : existing.permissions || [],
     app_access: normalizeAppAccess(d.app_access ?? existing.app_access),
   };
@@ -57,5 +66,11 @@ export function authProfileUnchanged(currentUser, role, me, authState = {}) {
 
   const prevSpecial = JSON.stringify(currentUser.special_permissions ?? {});
   const nextSpecial = JSON.stringify(me.special_permissions ?? {});
-  return prevSpecial === nextSpecial;
+  if (prevSpecial !== nextSpecial) return false;
+
+  const prevAttrs = JSON.stringify((Array.isArray(currentUser.attribute_ids) ? currentUser.attribute_ids : []).map(Number).filter((n) => n > 0).sort((a, b) => a - b));
+  const nextAttrs = JSON.stringify((Array.isArray(me.attribute_ids) ? me.attribute_ids : []).map(Number).filter((n) => n > 0).sort((a, b) => a - b));
+  if (prevAttrs !== nextAttrs) return false;
+
+  return !!currentUser.attribute_machine_scope === !!me.attribute_machine_scope;
 }

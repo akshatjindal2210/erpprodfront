@@ -32,7 +32,7 @@ import { planService } from "@/apps/production/lib/services/plan";
 const MODULE = PLANNING_MODULE;
 const ZOOM_KEY = "production.jobCardBoard.zoom";
 const RANGE_KEY = "production.jobCardBoard.calRange";
-const MODE_KEY = "production.jobCardBoard.mode"; // comfort | quick
+const MODE_KEY = "production.jobCardBoard.mode"; // comfort | quick | load-wise
 const COL_W = { comfort: 288, quick: 240 };
 const btn = `${LIST_PAGE_ACTION_CLASS} px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 flex items-center justify-center`;
 const modeBtn = (on) => `${LIST_PAGE_ACTION_CLASS} px-3 border flex items-center justify-center ${on ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`;
@@ -373,9 +373,10 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const [statusFilter, setStatusFilter] = useState(statusFromUrl || "all");
   const [range, setRange] = useState("week");
   const [anchor, setAnchor] = useState(() => startOfWeek(new Date()));
-  const [mode, setMode] = useState("comfort"); // comfort | quick
+  const [mode, setMode] = useState("comfort"); // comfort | quick | load-wise
   const [zoom, setZoom] = useState(1);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  /** Quick = dense columns; Comfort + Load Wise = roomy columns. */
   const dense = mode === "quick";
   const [activeId, setActiveId] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -386,6 +387,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const [calShifts, setCalShifts] = useState([]);
   /** Calendar manpower map: `${maccode}:${date}:${shift}` → emp/hrs (JC attached live). */
   const [occupiedMap, setOccupiedMap] = useState(() => new Map());
+  /** Calendar header: `{ date, name }[]` from shift-op range (Sunday + holiday red). */
+  const [holidayDates, setHolidayDates] = useState([]);
   /**
    * Next JC on leftover = FIFO calc when THIS day+shift has setting_allow
    * (never JC-level). Threshold = MIN_NEXT_JC_HOURS in board.js (change 0/1/2 there).
@@ -425,6 +428,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const reloadOccupancy = useCallback(async (from, to) => {
     if (!from || !to) {
       setOccupiedMap(new Map());
+      setHolidayDates([]);
       return;
     }
     try {
@@ -462,8 +466,10 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         }
       }
       setOccupiedMap(next);
+      setHolidayDates(Array.isArray(res?.holidays) ? res.holidays : []);
     } catch {
       setOccupiedMap(new Map());
+      setHolidayDates([]);
     }
   }, []);
 
@@ -484,7 +490,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       const r = localStorage.getItem(RANGE_KEY);
       if (r === "week" || r === "month" || r === "2months") setRange(r);
       const m = localStorage.getItem(MODE_KEY);
-      if (m === "comfort" || m === "quick") setMode(m);
+      if (m === "comfort" || m === "quick" || m === "load-wise") setMode(m);
     } catch {
       /* ignore */
     }
@@ -527,7 +533,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   }
 
   function setModePersist(next) {
-    if (next !== "comfort" && next !== "quick") return;
+    if (next !== "comfort" && next !== "quick" && next !== "load-wise") return;
     setMode(next);
     try {
       localStorage.setItem(MODE_KEY, next);
@@ -588,6 +594,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   useEffect(() => {
     if (!occupancyFrom || !occupancyTo) {
       setOccupiedMap(new Map());
+      setHolidayDates([]);
       return undefined;
     }
     let cancelled = false;
@@ -655,22 +662,36 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     return allowed; // null = all columns
   }, [isBoard, cards, processIds, machineIds]);
 
-  const columns = isBoard
-    ? machines
-        .map((m) => ({
-          id: String(m.id),
-          title: m.name,
-          code: m.code,
-          status: m.status,
-        }))
-        .filter((col) => !boardColIdSet || boardColIdSet.has(String(col.id)))
-        .map((col) => ({
-          ...col,
-          cards: sortBoardColumn(
-            visible.filter((c) => resolveBoardColumnId(c, boardColIdSet) === String(col.id))
-          ),
-        }))
-    : [];
+  const columns = useMemo(() => {
+    if (!isBoard) return [];
+    const cols = machines
+      .map((m) => ({
+        id: String(m.id),
+        title: m.name,
+        code: m.code,
+        status: m.status,
+      }))
+      .filter((col) => !boardColIdSet || boardColIdSet.has(String(col.id)))
+      .map((col) => ({
+        ...col,
+        cards: sortBoardColumn(
+          visible.filter((c) => resolveBoardColumnId(c, boardColIdSet) === String(col.id))
+        ),
+      }));
+
+    /** Load Wise: highest machine load first (hours → JC → shifts). */
+    if (mode === "load-wise") {
+      cols.sort((a, b) => {
+        const ta = machineColTotals(a.cards, hoursPerShift);
+        const tb = machineColTotals(b.cards, hoursPerShift);
+        if (tb.hours !== ta.hours) return tb.hours - ta.hours;
+        if (tb.jc !== ta.jc) return tb.jc - ta.jc;
+        if (tb.shifts !== ta.shifts) return tb.shifts - ta.shifts;
+        return String(a.title || "").localeCompare(String(b.title || ""));
+      });
+    }
+    return cols;
+  }, [isBoard, machines, boardColIdSet, visible, mode, hoursPerShift]);
 
   const openCard = (c) => setViewCard(c);
 
@@ -967,6 +988,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
                     <button type="button" className={`${modeBtn(mode === "comfort")} touch-manipulation`} onClick={() => setModePersist("comfort")}>Comfort</button>
                     <button type="button" className={`${modeBtn(mode === "quick")} touch-manipulation`} onClick={() => setModePersist("quick")}>Quick</button>
+                    <button type="button" className={`${modeBtn(mode === "load-wise")} touch-manipulation`} onClick={() => setModePersist("load-wise")}>Load Wise</button>
                     <div className="mx-0.5 hidden h-6 w-px bg-slate-300 sm:block" />
                     <button type="button" className={`${btn} touch-manipulation`} onClick={() => setZoomPersist(zoom - 0.1)} aria-label="Zoom out"><ZoomOut size={14} /></button>
                     <span className="min-w-[2.5rem] text-center text-[11px] font-bold tabular-nums text-slate-600">{Math.round(zoom * 100)}%</span>
@@ -1080,6 +1102,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                     onRevokeWasteNext={onRevokeWasteNext}
                     occupiedMap={liveOccupiedMap}
                     shifts={calShifts}
+                    holidayDates={holidayDates}
                     keepStartVisible={false}
                   />
                 </div>

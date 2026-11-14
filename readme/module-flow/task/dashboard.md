@@ -1,38 +1,42 @@
 # Dashboard
 
-Task home (charts, reminders, recent). Hidden from plain users when `HIDE_DASHBOARD_FROM_USERS` is true.
+Task home — Dashboard Builder (`appKey=task`), same idea as IMS / RM Store.  
+Open to all Task roles when `HIDE_DASHBOARD_FROM_USERS = false` in `appConfig.js`.
 
-|               |                                                                         |
-|---------------|-------------------------------------------------------------------------|
-| UI            | `/task/dashboard`                                                       |
-| Permission    | none (role filter in `appConfig.js`)                                    |
-| FE            | `manage/dashboard/`                                                     |
-| BE            | none (uses core stats + activity)                                       |
-| API           | `GET /api/core/auth/stats`, `GET /api/core/activity-logs?app_type=task` |
-| Table         | reads `mst_users`, `mst_activity_logs`                                  |
+**Builder SQL pack:** [dashboard-queries.md](./dashboard-queries.md)
+
+|               |                                                                    |
+|---------------|--------------------------------------------------------------------|
+| UI            | `/task/dashboard`                                                  |
+| Permission    | none (app gate; `HIDE_DASHBOARD_FROM_USERS` in `appConfig.js`)     |
+| FE            | `app/task/dashboard/page.js` → shared `DashboardBuilder`           |
+| BE            | `backend/src/apps/dashboard/`                                      |
+| API           | `POST /api/dashboard/`                                             |
+| Table         | `mst_dashboard_configs`                                            |
 
 **Files**
 
-|               |                                                                              |
-|---------------|------------------------------------------------------------------------------|
-| FE            | `frontend/src/apps/task/manage/dashboard/Page.js`                            |
-| BE            | `backend/src/apps/core/identity/users/` (`getUserStats`), core activity-logs |
+|               |                                                                     |
+|---------------|---------------------------------------------------------------------|
+| FE            | `frontend/src/app/task/dashboard/page.js` + shared dashboard-builder |
+| BE            | `backend/src/apps/dashboard/`                                       |
+| Access toggle | `frontend/src/apps/task/lib/config/appConfig.js`                    |
 
 **CRUD**
 
-|               |            |
-|---------------|------------|
-| Create        | none       |
-| Read          | list / get |
-| Update        | none       |
-| Delete        | none       |
+|               |                                 |
+|---------------|---------------------------------|
+| Create        | none (builder is Admin Console) |
+| Read          | published widgets               |
+| Update        | none                            |
+| Delete        | none                            |
 
 **Linking**
 
-Read-only. No Task writes.
+No task writes from this page.
 
 **Table impact**
 
-| Action        | Writes      |
-|---------------|-------------|
-| Read          | SELECT only |
+| Action        | Writes        |
+|---------------|---------------|
+| Read          | SELECT config |

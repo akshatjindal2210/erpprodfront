@@ -12,6 +12,7 @@ import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
 import { SCAN_SNACK_MSG } from "@/ui/common/Constants";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
 import { manageTrayLinkProgress } from "@/apps/ims/lib/helpers/manageTrayHelper";
+import { formatPipeMetaForExport } from "@/apps/ims/lib/helpers/pipeMetaDisplay";
 import { boxNoUidDisplayLabel, normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { parseTrayScanForApi } from "@/apps/ims/lib/helpers/trayHelper";
 import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
@@ -54,12 +55,20 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
   const linkedCount = links.length;
   const isComplete = required > 0 ? linkedCount >= required : linkedCount > 0;
   const isTrayStep = scanStep === "tray" && Boolean(pendingSticker);
+  const isRegisterEdit = Boolean(record?.editRegister && record?.register_id && !readOnly);
+  const registerType = String(record?.type ?? record?.entry_type ?? "").trim().toLowerCase();
+  const isReassignEdit = isRegisterEdit && registerType === "reassign";
+  const isReceiveEdit = isRegisterEdit && registerType === "receive";
 
   const loadDetail = useCallback(async () => {
-    if (!record?.id) return;
+    const registerId = record?.register_id ?? (readOnly ? record?.id : null);
+    if (!record?.packing_number && registerId == null && record?.id == null) return;
     setLoading(true);
     try {
-      const res = await manageTrayService.get(record.packing_number || record.id);
+      const pn = record.packing_number || record.id;
+      const res = await manageTrayService.get(registerId ?? pn, {
+        ...(registerId ? { register_id: registerId } : {}),
+      });
       const data = res?.data ?? {};
       setLinks(
         (data.links || []).map((row, idx) => ({
@@ -68,7 +77,12 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           box_uid: row.box_uid,
           tray_id: row.tray_id,
           tray_code: row.tray_code,
+          packing_number: row.packing_number ?? data.packing_number,
           qty: row.qty,
+          from_tray_code: row.from_tray ?? row.from_tray_code ?? null,
+          acc_code: row.acc_code ?? null,
+          acc_name: row.acc_name ?? null,
+          out_uid: row.out_uid ?? null,
         }))
       );
     } catch (err) {
@@ -77,7 +91,7 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
     } finally {
       setLoading(false);
     }
-  }, [record?.id]);
+  }, [record?.id, record?.packing_number, record?.register_id, readOnly, record?.editRegister]);
 
   useEffect(() => {
     if (open && !prevOpenRef.current) {
@@ -86,15 +100,26 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
       setIsScannerOpen(false);
       scanBusyRef.current = false;
       setSnackbar(INITIAL_SNACK);
+      setLinks([]);
       if (isLaserScanEnabled() && !keyboardType) blurActiveElement();
     }
     prevOpenRef.current = open;
   }, [open, keyboardType]);
 
   useEffect(() => {
-    if (!open || !record?.id) return;
-    void loadDetail();
-  }, [open, record?.id, loadDetail]);
+    if (!open || (!record?.packing_number && record?.register_id == null && record?.id == null)) return;
+    const registerId = record?.register_id ?? (readOnly ? record?.id : null);
+    if (readOnly || registerId || record?.editRegister) {
+      void loadDetail();
+      return;
+    }
+    if (record?.replaceOnSave) {
+      void loadDetail();
+      return;
+    }
+    setLinks([]);
+    setLoading(false);
+  }, [open, record?.id, record?.packing_number, record?.register_id, record?.replaceOnSave, readOnly, loadDetail]);
 
   const removeLink = useCallback((clientId) => {
     setLinks((prev) => prev.filter((row) => row.clientId !== clientId));
@@ -109,18 +134,152 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
   const processScan = useCallback(
     async (rawInput) => {
       const raw = normalizeScanInput(rawInput);
-      if (!raw || !record?.id || scanBusyRef.current || saving || loading) return;
+      if (!raw || scanBusyRef.current || saving || loading) return;
+      if (!isRegisterEdit && !record?.packing_number && record?.id == null) return;
       scanBusyRef.current = true;
       setScanning(true);
 
       try {
+        // Receive edit: scan customer-end tray (preview only; clear on Save).
+        if (isReceiveEdit) {
+          const { normalizedRaw, valid } = parseTrayScanForApi(rawInput);
+          if (!valid) {
+            showScanToast("error", "mt-rcv-invalid", "Invalid tray scan.", 2000);
+            return;
+          }
+          const res = await manageTrayService.previewReceive(normalizedRaw);
+          if (res?.success === false) throw new Error(res?.message || "Receive preview failed.");
+          const data = res?.data;
+          if (!data?.tray_id || !data?.tray_code || !data?.box_no_uid) {
+            throw new Error("Tray not ready to receive.");
+          }
+          if (links.some((l) => l.box_no_uid === data.box_no_uid || l.tray_code === data.tray_code)) {
+            showScanToast("error", `mt-dup-rcv-${data.tray_code}`, "This tray is already on the list.", 1800);
+            return;
+          }
+          setLinks((prev) => [
+            {
+              clientId: `tmp-${Date.now()}-${prev.length}`,
+              box_no_uid: data.box_no_uid,
+              box_uid: data.box_uid ?? null,
+              tray_id: data.tray_id,
+              tray_code: data.tray_code,
+              packing_number: data.packing_number,
+              qty: data.qty,
+              acc_code: data.acc_code ?? null,
+              acc_name: data.acc_name ?? null,
+              out_uid: data.out_uid ?? null,
+            },
+            ...prev,
+          ]);
+          void playScanSuccessBeep();
+          showScanSuccess(
+            `mt-rcv-${data.tray_code}`,
+            `${data.tray_code}${data.acc_name ? ` · ${data.acc_name}` : ""}`,
+            2000
+          );
+          if (!keyboardType) blurActiveElement();
+          return;
+        }
+
+        // Reassign edit: source tray → target tray (box already on a tray).
+        if (isReassignEdit) {
+          if (scanStep === "sticker") {
+            const { normalizedRaw, valid } = parseTrayScanForApi(rawInput);
+            if (!valid) {
+              showScanToast("error", "mt-re-from-invalid", "Invalid source tray scan.", 2000);
+              return;
+            }
+            const res = await manageTrayService.scanReassignFromTray(normalizedRaw);
+            if (res?.success === false) throw new Error(res?.message || "Source tray scan failed.");
+            const data = res?.data;
+            if (!data?.tray_id || !data?.box_no_uid) throw new Error("Tray not ready to move.");
+            if (links.some((l) => l.box_no_uid === data.box_no_uid)) {
+              showScanToast("error", `mt-dup-sticker-${data.box_no_uid}`, "This sticker is already on the list.", 1800);
+              return;
+            }
+            setPendingSticker({
+              box_no_uid: data.box_no_uid,
+              box_uid: data.box_uid ?? null,
+              packing_number: data.packing_number,
+              qty: data.qty,
+              from_tray_id: data.tray_id,
+              from_tray_code: data.tray_code,
+            });
+            setScanStep("tray");
+            void playScanSuccessBeep();
+            showScanSuccess(
+              `mt-re-from-${data.tray_code}`,
+              `${data.tray_code} — scan target tray`,
+              2800
+            );
+            if (!keyboardType) blurActiveElement();
+            return;
+          }
+
+          if (!pendingSticker?.from_tray_id || !pendingSticker?.box_no_uid) {
+            setScanStep("sticker");
+            showScanToast("error", "mt-re-need-from", "Scan source tray first.", 2000);
+            return;
+          }
+          const { normalizedRaw, valid } = parseTrayScanForApi(rawInput);
+          if (!valid) {
+            showScanToast("error", "mt-re-to-invalid", "Invalid target tray scan.", 2000);
+            return;
+          }
+          const res = await manageTrayService.scanReassignTray(normalizedRaw, {
+            from_tray_id: pendingSticker.from_tray_id,
+            box_no_uid: pendingSticker.box_no_uid,
+          });
+          if (res?.success === false) throw new Error(res?.message || "Target tray scan failed.");
+          const tray = res?.data;
+          if (!tray?.tray_id || !tray?.tray_code) throw new Error("Tray not found.");
+          if (
+            String(tray.tray_code).trim().toUpperCase() ===
+            String(pendingSticker.from_tray_code || "").trim().toUpperCase()
+          ) {
+            showScanToast("error", "mt-re-same-tray", "Target tray must be different.", 2000);
+            return;
+          }
+          if (links.some((l) => l.tray_code === tray.tray_code)) {
+            showScanToast("error", `mt-dup-tray-${tray.tray_code}`, "This tray is already on the list.", 1800);
+            return;
+          }
+
+          setLinks((prev) => [
+            {
+              clientId: `tmp-${Date.now()}-${prev.length}`,
+              box_no_uid: pendingSticker.box_no_uid,
+              box_uid: pendingSticker.box_uid,
+              tray_id: tray.tray_id,
+              tray_code: tray.tray_code,
+              packing_number: pendingSticker.packing_number,
+              qty: pendingSticker.qty,
+              from_tray_code: pendingSticker.from_tray_code,
+            },
+            ...prev,
+          ]);
+          setPendingSticker(null);
+          setScanStep("sticker");
+          void playScanSuccessBeep();
+          showScanSuccess(
+            `mt-re-to-${tray.tray_code}`,
+            `${pendingSticker.from_tray_code} → ${tray.tray_code}`,
+            2000
+          );
+          if (!keyboardType) blurActiveElement();
+          return;
+        }
+
         if (scanStep === "sticker") {
-          const res = await manageTrayService.scanSticker(record.packing_number || record.id, raw);
+          const res = isRegisterEdit
+            ? await manageTrayService.scanAssignSticker(raw)
+            : await manageTrayService.scanSticker(record.packing_number || record.id, raw);
           if (res?.success === false) throw new Error(res?.message || "Sticker scan failed.");
           const data = res?.data;
           if (!data?.box_no_uid) throw new Error("Sticker not found.");
           if (links.some((l) => l.box_no_uid === data.box_no_uid)) {
-            showScanToast("error", `mt-dup-sticker-${data.box_no_uid}`, "This sticker is already linked.", 1800);
+            showScanToast("error", `mt-dup-sticker-${data.box_no_uid}`, "This sticker is already on the list.", 1800);
             return;
           }
           setPendingSticker(data);
@@ -141,17 +300,18 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           return;
         }
 
-        const { normalizedRaw, lookupKey: trayKey, valid } = parseTrayScanForApi(rawInput);
+        const { normalizedRaw, valid } = parseTrayScanForApi(rawInput);
         if (!valid) {
           showScanToast("error", "mt-tray-invalid", "Invalid tray scan.", 2000);
           return;
         }
-        const res = await manageTrayService.scanTray(record.packing_number || record.id, normalizedRaw);
+        const trayPn = pendingSticker.packing_number || record.packing_number || record.id;
+        const res = await manageTrayService.scanTray(trayPn, normalizedRaw);
         if (res?.success === false) throw new Error(res?.message || "Tray scan failed.");
         const tray = res?.data;
         if (!tray?.tray_code) throw new Error("Tray not found.");
         if (links.some((l) => l.tray_code === tray.tray_code)) {
-          showScanToast("error", `mt-dup-tray-${tray.tray_code}`, "This tray is already linked to another sticker.", 1800);
+          showScanToast("error", `mt-dup-tray-${tray.tray_code}`, "This tray is already on the list.", 1800);
           return;
         }
 
@@ -162,6 +322,7 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
             box_uid: pendingSticker.box_uid,
             tray_id: tray.tray_id,
             tray_code: tray.tray_code,
+            packing_number: pendingSticker.packing_number || trayPn,
             qty: pendingSticker.qty,
           },
           ...prev,
@@ -169,7 +330,7 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
         setPendingSticker(null);
         setScanStep("sticker");
         void playScanSuccessBeep();
-        showScanSuccess(`mt-linked-${tray.tray_code}`, `Linked to ${tray.tray_code}`, 2000);
+        showScanSuccess(`mt-linked-${tray.tray_code}`, `Assigned to ${tray.tray_code}`, 2000);
         if (!keyboardType) blurActiveElement();
       } catch (err) {
         showScanToast("error", "mt-scan-failed", err?.message || "Scan failed.", 2200);
@@ -178,7 +339,21 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
         setScanning(false);
       }
     },
-    [record?.id, saving, loading, scanStep, pendingSticker, links, keyboardType, showScanToast, showScanSuccess]
+    [
+      record?.id,
+      record?.packing_number,
+      isRegisterEdit,
+      isReassignEdit,
+      isReceiveEdit,
+      saving,
+      loading,
+      scanStep,
+      pendingSticker,
+      links,
+      keyboardType,
+      showScanToast,
+      showScanSuccess,
+    ]
   );
 
   processScanRef.current = processScan;
@@ -197,8 +372,11 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
   );
 
   const laserPreviewLabel = useCallback(
-    (raw) => (isTrayStep ? String(raw ?? "").trim().toUpperCase() : boxNoUidDisplayLabel(raw)),
-    [isTrayStep]
+    (raw) =>
+      isTrayStep || isReassignEdit || isReceiveEdit
+        ? String(raw ?? "").trim().toUpperCase()
+        : boxNoUidDisplayLabel(raw),
+    [isTrayStep, isReassignEdit, isReceiveEdit]
   );
 
   const handleKeyboardEnter = useCallback((code) => {
@@ -234,36 +412,44 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
   });
 
   const save = useCallback(
-    async (submit = false) => {
-      if (!record?.id || saving || loading) return;
+    async () => {
+      if ((!record?.packing_number && !record?.id) || saving || loading) return;
       if (!linkedCount) {
         toast.error("Scan at least one sticker and tray.");
         return;
       }
-      if (submit && !isComplete) {
-        toast.error(required > 0 ? `Link all stickers (${linkedCount}/${required}).` : "Scan at least one sticker and tray.");
-        return;
-      }
       setSaving(true);
       try {
-        const payloadLinks = links.map(({ box_no_uid, box_uid, tray_id, tray_code, qty }) => ({
-          box_no_uid,
-          box_uid,
-          tray_id,
-          tray_code,
-          qty,
-        }));
-        const res = await manageTrayService.saveLinks(record.packing_number || record.id, { links: payloadLinks, submit });
-        toast.success(res?.message || (submit ? "Links saved." : "Draft saved."));
+        const payloadLinks = links.map(
+          ({ box_no_uid, box_uid, tray_id, tray_code, qty, packing_number, from_tray_code, acc_code, acc_name, out_uid }) => ({
+            box_no_uid,
+            box_uid,
+            tray_id,
+            tray_code,
+            qty,
+            packing_number,
+            ...(from_tray_code ? { from_tray_code } : {}),
+            ...(acc_code != null && String(acc_code).trim() !== "" ? { acc_code } : {}),
+            ...(acc_name ? { acc_name } : {}),
+            ...(out_uid ? { out_uid } : {}),
+          })
+        );
+        const registerId = record?.register_id;
+        const res = await manageTrayService.saveLinks(record.packing_number || record.id || registerId, {
+          links: payloadLinks,
+          replace_all: Boolean(record?.replaceOnSave),
+          ...(registerId && isRegisterEdit ? { register_id: registerId } : {}),
+        });
+        toast.success(res?.message || "Saved.");
         onSuccess?.(res?.data);
         onClose?.();
       } catch (err) {
-        toast.error(err?.message || (submit ? "Submit failed." : "Save failed."));
+        toast.error(err?.message || "Save failed.");
       } finally {
         setSaving(false);
       }
     },
-    [record?.id, saving, loading, linkedCount, isComplete, required, links, onSuccess, onClose]
+    [record?.id, record?.packing_number, record?.register_id, isRegisterEdit, saving, loading, linkedCount, links, onSuccess, onClose]
   );
 
   const scanDisabled = loading || saving || readOnly;
@@ -303,18 +489,12 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
       {readOnly ? null : (
       <button
         type="button"
-        onClick={() => void save(isComplete)}
+        onClick={() => void save()}
         disabled={saving || loading || !linkedCount}
         title="Ctrl+S"
         className="min-w-[140px] px-6 py-2 text-sm font-bold text-white rounded-xl shadow-lg bg-red-600 hover:bg-red-700 disabled:bg-slate-300 transition-all active:scale-95"
       >
-        {saving
-          ? isComplete
-            ? "Submitting..."
-            : "Saving..."
-          : isComplete
-            ? "Submit"
-            : `Save draft (${linkedCount}/${required || "?"})`}
+        {saving ? "Saving..." : `Save (${linkedCount}${!isRegisterEdit && required > 0 ? `/${required}` : ""})`}
       </button>
       )}
     </div>
@@ -326,14 +506,26 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
       onClose={onClose}
       onSubmit={() => {
         if (readOnly || saving || loading) return;
-        void save(isComplete);
+        void save();
       }}
       closeOnOutside={!saving}
-      title={readOnly ? "Submitted links" : "Link sticker to tray"}
+      title={
+        readOnly
+          ? `Register #${record?.register_id ?? record?.id ?? "—"}`
+          : isReceiveEdit
+            ? `Edit receive #${record?.register_id ?? "—"}`
+            : isRegisterEdit
+              ? `Edit #${record?.register_id ?? "—"}`
+              : "Assign sticker to tray"
+      }
       description={
         readOnly
-          ? `${record?.packing_number || "—"} · saved links. This does not change.`
-          : `${record?.packing_number || "—"} · ${linkedCount}/${required || "?"} linked`
+          ? `${formatPipeMetaForExport(record?.packing_number || record?.packing_numbers)} · ${linkedCount} line(s)`
+          : isReceiveEdit
+            ? `Add/remove trays, Save — ${linkedCount} line(s)`
+            : isRegisterEdit
+              ? `List change karo, Save — ${linkedCount} line(s)`
+              : `${record?.packing_number || "—"} · ${linkedCount}/${required || "?"} on tray`
       }
       maxWidth="max-w-2xl"
       bodyScrollable={false}
@@ -344,8 +536,18 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           open={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
           readerId={MANAGE_TRAY_SCANNER_ID}
-          frameClassName={isTrayStep ? "border-4 border-sky-400" : "border-4 border-slate-500"}
-          hint={isTrayStep ? "Scan tray QR" : "Scan box sticker QR"}
+          frameClassName={isTrayStep || isReceiveEdit ? "border-4 border-sky-400" : "border-4 border-slate-500"}
+          hint={
+            isReceiveEdit
+              ? "Scan customer tray QR"
+              : isReassignEdit
+                ? isTrayStep
+                  ? "Scan target tray QR"
+                  : "Scan source tray QR"
+                : isTrayStep
+                  ? "Scan tray QR"
+                  : "Scan box sticker QR"
+          }
           torchSupported={torchSupported}
           torchOn={torchOn}
           onToggleTorch={toggleTorch}
@@ -355,28 +557,37 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           <>
             {/* 1) What to do now */}
             <div
-              className={`shrink-0 rounded-xl border px-4 py-4 ${isTrayStep ? "border-sky-200 bg-sky-50/80" : "border-slate-200 bg-slate-50"}`}
+              className={`shrink-0 rounded-xl border px-4 py-4 ${isTrayStep || isReceiveEdit ? "border-sky-200 bg-sky-50/80" : "border-slate-200 bg-slate-50"}`}
               role="status"
             >
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${isTrayStep ? "bg-sky-600 text-white" : "bg-slate-800 text-white"}`}
+                  className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${isTrayStep || isReceiveEdit ? "bg-sky-600 text-white" : "bg-slate-800 text-white"}`}
                 >
                   {scanning ? (
                     <Loader2 size={22} className="animate-spin" />
-                  ) : isTrayStep ? (
+                  ) : isTrayStep || isReceiveEdit ? (
                     <Layers size={22} />
                   ) : (
                     <Package size={22} />
                   )}
                 </div>
-                <p className={`text-xl font-bold tracking-tight ${isTrayStep ? "text-sky-900" : "text-slate-900"}`}>
-                  {isTrayStep ? "Scan tray" : "Scan box"}
+                <p className={`text-xl font-bold tracking-tight ${isTrayStep || isReceiveEdit ? "text-sky-900" : "text-slate-900"}`}>
+                  {isReceiveEdit
+                    ? "Scan tray to receive"
+                    : isReassignEdit
+                      ? isTrayStep
+                        ? "Scan target tray"
+                        : "Scan source tray"
+                      : isTrayStep
+                        ? "Scan tray"
+                        : "Scan box"}
                 </p>
               </div>
             </div>
 
-            {/* 2) Box | Tray details */}
+            {/* 2) Box | Tray details (assign / reassign only) */}
+            {isReceiveEdit ? null : (
             <div className="shrink-0 grid grid-cols-2 gap-2.5">
               <div
                 className={`rounded-xl border p-3 ${
@@ -390,7 +601,9 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-1.5">
                     <Package size={14} className={pendingSticker || !isTrayStep ? "text-slate-700" : "text-slate-400"} />
-                    <p className="text-[11px] font-semibold text-slate-700">Box</p>
+                    <p className="text-[11px] font-semibold text-slate-700">
+                      {isReassignEdit ? "From tray" : "Box"}
+                    </p>
                   </div>
                   {pendingSticker ? (
                     <button
@@ -412,7 +625,16 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                 </div>
                 {pendingSticker ? (
                   <div className="space-y-1">
-                    <p className="text-sm font-bold font-mono text-slate-900 break-all leading-snug">
+                    {isReassignEdit && pendingSticker.from_tray_code ? (
+                      <p className="text-sm font-bold font-mono text-slate-900 break-all leading-snug">
+                        {pendingSticker.from_tray_code}
+                      </p>
+                    ) : null}
+                    <p
+                      className={`font-mono break-all leading-snug ${
+                        isReassignEdit ? "text-[11px] font-semibold text-slate-700" : "text-sm font-bold text-slate-900"
+                      }`}
+                    >
                       {pendingSticker.box_no_uid}
                     </p>
                     <p className="text-[11px] text-slate-600">
@@ -421,7 +643,13 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                   </div>
                 ) : (
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {!isTrayStep ? "Waiting for scan" : "No box scanned"}
+                    {!isTrayStep
+                      ? isReassignEdit
+                        ? "Waiting for source tray"
+                        : "Waiting for scan"
+                      : isReassignEdit
+                        ? "No source tray"
+                        : "No box scanned"}
                   </p>
                 )}
               </div>
@@ -434,7 +662,9 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-1.5">
                     <Layers size={14} className={isTrayStep ? "text-sky-600" : "text-slate-400"} />
-                    <p className={`text-[11px] font-semibold ${isTrayStep ? "text-sky-800" : "text-slate-500"}`}>Tray</p>
+                    <p className={`text-[11px] font-semibold ${isTrayStep ? "text-sky-800" : "text-slate-500"}`}>
+                      {isReassignEdit ? "To tray" : "Tray"}
+                    </p>
                   </div>
                   <span className={`text-[9px] font-semibold uppercase ${isTrayStep ? "text-sky-700" : "text-slate-400"}`}>
                     {isTrayStep ? "Active" : "Next"}
@@ -449,10 +679,13 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                     </p>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-slate-400 mt-1">Scan box first</p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {isReassignEdit ? "Scan source tray first" : "Scan box first"}
+                  </p>
                 )}
               </div>
             </div>
+            )}
 
             {/* 3) Scanner */}
             <div className="shrink-0 space-y-2">
@@ -464,9 +697,19 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                       onClick={startScanner}
                       disabled={scanDisabled}
                       className={`h-11 px-3 rounded-xl text-white inline-flex items-center justify-center gap-1.5 ${scanBtnFill} ${
-                        isTrayStep ? "bg-sky-600" : "bg-slate-800"
+                        isTrayStep || isReceiveEdit ? "bg-sky-600" : "bg-slate-800"
                       } disabled:opacity-60`}
-                      title={isTrayStep ? "Scan tray QR" : "Scan box QR"}
+                      title={
+                        isReceiveEdit
+                          ? "Scan customer tray QR"
+                          : isReassignEdit
+                            ? isTrayStep
+                              ? "Scan target tray QR"
+                              : "Scan source tray QR"
+                            : isTrayStep
+                              ? "Scan tray QR"
+                              : "Scan box QR"
+                      }
                     >
                       <QrCode size={16} />
                       <span className="text-[10px] font-black uppercase">QR</span>
@@ -482,7 +725,17 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                       formatPreview={laserPreviewLabel}
                       compact
                       heightClass="h-11"
-                      armButtonLabel={isTrayStep ? "Scan Tray" : "Scan Box"}
+                      armButtonLabel={
+                        isReceiveEdit
+                          ? "Scan Tray"
+                          : isReassignEdit
+                            ? isTrayStep
+                              ? "Scan Target"
+                              : "Scan Source"
+                            : isTrayStep
+                              ? "Scan Tray"
+                              : "Scan Box"
+                      }
                       fill={scanBtnCount > 0}
                       autoArmOnActive={false}
                     />
@@ -492,14 +745,32 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
               {keyboardType ? (
                 <form onSubmit={handleScanSubmit} className="relative w-full min-w-0">
                   <label className="text-xs font-medium text-slate-600 ml-0.5 mb-1.5 block">
-                    {isTrayStep ? "Tray code" : "Box sticker"}
+                    {isReceiveEdit
+                      ? "Tray code"
+                      : isReassignEdit
+                        ? isTrayStep
+                          ? "Target tray"
+                          : "Source tray"
+                        : isTrayStep
+                          ? "Tray code"
+                          : "Box sticker"}
                   </label>
                   <div className="relative">
                     <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400 z-10" />
                     <ScanEnterInput
                       ref={inputRef}
                       onEnter={handleKeyboardEnter}
-                      placeholder={isTrayStep ? "Scan or type tray code" : "Scan or type box sticker"}
+                      placeholder={
+                        isReceiveEdit
+                          ? "Scan or type customer tray"
+                          : isReassignEdit
+                            ? isTrayStep
+                              ? "Scan or type target tray"
+                              : "Scan or type source tray"
+                            : isTrayStep
+                              ? "Scan or type tray code"
+                              : "Scan or type box sticker"
+                      }
                       className="w-full h-11 pl-10 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-800 outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
                     />
                     <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
@@ -524,7 +795,7 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50">
             <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide">
               Linked this session ({linkedCount}
-              {required > 0 ? `/${required}` : ""})
+              {!isRegisterEdit && required > 0 ? `/${required}` : ""})
             </p>
             {linkedCount > 0 && !scanDisabled ? (
               <button
@@ -545,7 +816,13 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-1.5 space-y-1">
               {linkedCount === 0 ? (
-                <p className="text-[11px] text-slate-400 text-center py-6">No pairs yet. Scan box, then tray.</p>
+                <p className="text-[11px] text-slate-400 text-center py-6">
+                  {isReceiveEdit
+                    ? "No trays yet. Scan a customer-end tray to add."
+                    : isReassignEdit
+                      ? "No moves yet. Scan source tray, then target tray."
+                      : "No pairs yet. Scan box, then tray."}
+                </p>
               ) : (
                 links.map((row, idx) => (
                   <div
@@ -554,9 +831,23 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[9px] font-semibold text-slate-400 shrink-0">{linkedCount - idx}.</span>
+                      {row.packing_number ? (
+                        <span className="text-[9px] font-bold text-violet-600 shrink-0">{row.packing_number}</span>
+                      ) : null}
+                      {row.from_tray_code ? (
+                        <>
+                          <span className="font-mono text-[10px] font-semibold text-slate-500 truncate">
+                            {row.from_tray_code}
+                          </span>
+                          <span className="text-slate-300 shrink-0">→</span>
+                        </>
+                      ) : null}
                       <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{row.box_no_uid}</span>
                       <span className="text-slate-300 shrink-0">→</span>
                       <span className="font-mono text-[11px] font-semibold text-sky-700 truncate">{row.tray_code}</span>
+                      {row.acc_name ? (
+                        <span className="text-[10px] text-slate-500 truncate shrink-0 max-w-[7rem]">{row.acc_name}</span>
+                      ) : null}
                     </div>
                     {!scanDisabled ? (
                       <button

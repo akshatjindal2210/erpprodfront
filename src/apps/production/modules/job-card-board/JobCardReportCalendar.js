@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, jcRemainHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
@@ -70,8 +70,8 @@ function maxJcOnMachine(occupiedMap, machineKey, dateKeys, shiftList) {
 }
 
 /**
- * Machine load from JC estimates on that machine (not manpower assign):
- * JC count · sum(need shifts) · (need hours)
+ * Machine plan load (JC estimates on that machine — not manpower paint):
+ * JC count · plan shifts/hours · remain hours (after logged).
  */
 function machinePlanStats(machineKey, cards = [], hoursPerShift = SHIFT_HOURS) {
   const mid = String(machineKey);
@@ -81,12 +81,19 @@ function machinePlanStats(machineKey, cards = [], hoursPerShift = SHIFT_HOURS) {
   });
   let shifts = 0;
   let hours = 0;
+  let remain = 0;
   for (const c of machineCards) {
     const s = resolveCardShiftStats(c, hoursPerShift);
     shifts += s.shifts;
     hours += s.hours;
+    remain += jcRemainHours(c);
   }
-  return { jc: machineCards.length, shifts, hours: Math.round(hours * 10) / 10 };
+  return {
+    jc: machineCards.length,
+    shifts,
+    hours: Math.round(hours * 10) / 10,
+    remain: Math.round(remain * 10) / 10,
+  };
 }
 
 function useShiftWidth() {
@@ -110,12 +117,11 @@ export const TODAY_COLUMN = {
 
 const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-function isWeekendYmd(ymd) {
+function isSundayYmd(ymd) {
   if (!ymd || ymd.length < 10) return false;
   const d = new Date(`${ymd.slice(0, 10)}T12:00:00`);
   if (Number.isNaN(d.getTime())) return false;
-  const day = d.getDay();
-  return day === 0 || day === 6;
+  return d.getDay() === 0;
 }
 
 function weekdayLong(ymd) {
@@ -208,6 +214,12 @@ export function buildProcessMachineRows(
 ) {
   const macName = new Map(machines.map((m) => [String(m.id), m.name || m.code || `Machine ${m.id}`]));
   const macCode = new Map(machines.map((m) => [String(m.id), m.code || String(m.id)]));
+  /** Scoped master list from board/calendar load — do not re-add machines only seen in process_plan. */
+  const allowedMacIds = new Set((machines || []).map((m) => String(m.id)).filter((id) => id && id !== "undefined" && id !== "null"));
+  const allowScopedMachine = (mid) => {
+    if (mid == null || mid === "" || mid === UNASSIGNED) return true;
+    return allowedMacIds.has(String(mid));
+  };
   const processNameById = new Map(
     (processOptions || []).map((o) => [String(o.value), o.label || String(o.value)])
   );
@@ -218,13 +230,14 @@ export function buildProcessMachineRows(
     return machineIds.map((raw) => {
       const mid = String(raw);
       if (mid === UNASSIGNED) return { id: null, name: "Unassigned", code: "" };
+      if (!allowScopedMachine(mid)) return null;
       const m = machines.find((x) => String(x.id) === mid);
       return {
         id: m?.id ?? (Number(mid) || mid),
         name: m?.name || macName.get(mid) || mid,
         code: m?.code || macCode.get(mid) || mid,
       };
-    });
+    }).filter(Boolean);
   };
 
   // Seed empty planning rows only when Process filter is set (never a fake "Machines" group).
@@ -279,6 +292,7 @@ export function buildProcessMachineRows(
       for (const m of stage?.machines || []) {
         const id = Number(m.machine_id);
         if (!id) continue;
+        if (!allowScopedMachine(id)) continue;
         if (!allowMachineKey(String(id), machineIds)) continue;
         addMachineToGroup(
           group,
@@ -292,6 +306,7 @@ export function buildProcessMachineRows(
       if (String(p.processId || 0) !== String(homePid)) continue;
       group.cardCount += 1;
       const mid = card.machine_id == null ? UNASSIGNED : String(card.machine_id);
+      if (!allowScopedMachine(mid)) continue;
       if (!allowMachineKey(mid, machineIds)) continue;
       addMachineToGroup(
         group,
@@ -1068,6 +1083,8 @@ export default function JobCardReportCalendar({
   occupiedMap = null,
   /** Settings → Shifts codes only (empty = add shifts in Settings). */
   shifts = [],
+  /** Holidays `{ date, name }[]` — Sunday + holiday header red; hover shows name. */
+  holidayDates = [],
   /** If true, pin scroll at range start; else open on today (past dates still scrollable left). */
   keepStartVisible = false,
 }) {
@@ -1087,6 +1104,19 @@ export default function JobCardReportCalendar({
       })),
     [shifts]
   );
+  const { holidaySet, holidayNameByYmd } = useMemo(() => {
+    const set = new Set();
+    const names = new Map();
+    for (const row of holidayDates || []) {
+      const ymd = String(row?.date ?? row ?? "").slice(0, 10);
+      if (!ymd) continue;
+      set.add(ymd);
+      const name = String(row?.name || "").trim();
+      if (name) names.set(ymd, name);
+    }
+    return { holidaySet: set, holidayNameByYmd: names };
+  }, [holidayDates]);
+  const isRedDay = (ymd) => isSundayYmd(ymd) || holidaySet.has(ymd);
   /** Day width = only that day's active shifts (no empty phantom columns). */
   const dateWidthOf = useCallback(
     (ymd) => shiftW * Math.max(1, shiftsForDate(shiftList, ymd).length),
@@ -1354,7 +1384,7 @@ export default function JobCardReportCalendar({
     >
       <div className="flex h-[16px] border-b" style={{ borderColor: C.softLine }}>
         {dateKeys.map((ymd) => {
-          const weekend = isWeekendYmd(ymd);
+          const redDay = isRedDay(ymd);
           const isToday = ymd === today;
           return (
             <div
@@ -1364,13 +1394,13 @@ export default function JobCardReportCalendar({
               style={{
                 width: dateWidthOf(ymd),
                 borderColor: C.softLine,
-                backgroundColor: isToday ? C.today : weekend ? C.week : C.soft,
+                backgroundColor: isToday ? C.today : redDay ? C.week : C.soft,
               }}
             >
               <span
-                className={`text-[8px] leading-none ${isToday || weekend ? "font-black" : "font-bold"}`}
+                className={`text-[8px] leading-none ${isToday || redDay ? "font-black" : "font-bold"}`}
                 style={{
-                  color: weekend ? C.weekFg : isToday ? C.todayFg : C.softMuted,
+                  color: redDay ? C.weekFg : isToday ? C.todayFg : C.softMuted,
                 }}
               >
                 {weekdayLong(ymd)}
@@ -1381,24 +1411,25 @@ export default function JobCardReportCalendar({
       </div>
       <div className="flex h-[18px] border-b" style={{ borderColor: C.softLine }}>
         {dateKeys.map((ymd) => {
-          const weekend = isWeekendYmd(ymd);
+          const redDay = isRedDay(ymd);
           const isToday = ymd === today;
           const dmy = formatDocDate(ymd) || "—";
+          const holidayName = holidayNameByYmd.get(ymd);
           return (
             <div
               key={`dn-${ymd}`}
-              title={`${weekdayLong(ymd)} · ${dmy}`}
+              title={`${weekdayLong(ymd)} · ${dmy}${holidayName ? ` · Holiday: ${holidayName}` : ""}`}
               className="flex shrink-0 items-center justify-center border-r px-0.5"
               style={{
                 width: dateWidthOf(ymd),
                 borderColor: C.softLine,
-                backgroundColor: isToday ? C.today : weekend ? C.week : C.soft,
+                backgroundColor: isToday ? C.today : redDay ? C.week : C.soft,
               }}
             >
               <span
                 className="text-center text-[9px] font-bold tabular-nums leading-tight"
                 style={{
-                  color: weekend ? C.weekFg : isToday ? C.todayFg : C.softFg,
+                  color: redDay ? C.weekFg : isToday ? C.todayFg : C.softFg,
                 }}
               >
                 {dmy}
@@ -1409,7 +1440,7 @@ export default function JobCardReportCalendar({
       </div>
       <div className="flex" style={{ height: HEADER_H - 34 }}>
         {dateKeys.map((ymd) => {
-          const weekend = isWeekendYmd(ymd);
+          const redDay = isRedDay(ymd);
           const isToday = ymd === today;
           const count = dayCardCount.get(ymd) || 0;
           const dayShifts = shiftsForDate(shiftList, ymd);
@@ -1427,7 +1458,7 @@ export default function JobCardReportCalendar({
                   style={{
                     width: shiftW,
                     borderColor: C.softLine,
-                    backgroundColor: isToday ? C.today : weekend ? C.week : C.soft2,
+                    backgroundColor: isToday ? C.today : redDay ? C.week : C.soft2,
                   }}
                 >
                   <span
@@ -1493,7 +1524,7 @@ export default function JobCardReportCalendar({
                 {group.machines.map((mac, mIdx) => {
                   const rowBg = mIdx % 2 === 1 ? C.bg3 : C.bg;
                   const minJcDt = machineMinJobcarddt(cards, mac.machineKey);
-                  const stats = machineStatsMap.get(mac.machineKey) || { jc: 0, shifts: 0, hours: 0 };
+                  const stats = machineStatsMap.get(mac.machineKey) || { jc: 0, shifts: 0, hours: 0, remain: 0 };
                   const rowH = rowHeightForJcCount(
                     maxJcOnMachine(occupiedMap, mac.machineKey, dateKeys, shiftList)
                   );
@@ -1522,7 +1553,7 @@ export default function JobCardReportCalendar({
                         type="button"
                         className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-1.5 py-1 pl-2 text-left"
                         style={{ color: C.fg }}
-                        title={`${macLabel} · load ${stats.jc} JC · ${stats.shifts} shifts (${stats.hours}h)`}
+                        title={`${macLabel} · ${stats.jc} JC · plan ${stats.hours}h · left ${stats.remain}h`}
                         onMouseEnter={(e) => {
                           e.currentTarget.style.backgroundColor = C.bg2;
                         }}
@@ -1552,7 +1583,7 @@ export default function JobCardReportCalendar({
                           className="min-w-0 w-full truncate text-[11px] font-semibold tabular-nums leading-tight"
                           style={{ color: stats.jc || stats.shifts ? C.muted : C.softMuted }}
                         >
-                          {stats.jc} JC · {stats.shifts} shifts ({stats.hours}h)
+                          {stats.jc} JC · plan {stats.hours}h · left {stats.remain}h
                         </span>
                       </button>
                     </div>

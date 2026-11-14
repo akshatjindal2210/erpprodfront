@@ -487,7 +487,8 @@ export default function RmInventoryAuditPage() {
   }, [defaultLocationUserFilter, resetSearch]);
 
   const { openNewModal, openEditModal, openDeleteModal, tableHotkeyProps } = useListDrawerHotkeys({
-    module: "audit",
+    module: "rm_inventory_audit",
+    addAction: "authorize",
     modalOpen: modalOpen || executionOpen || comparisonOpen || reassignOpen || !!deleteItem,
     selectedId: selected,
     getSelectedRow,
@@ -645,9 +646,9 @@ export default function RmInventoryAuditPage() {
               <>
               {!isAuditScannerOnly && (
                 <>
-              <ActionButton module="audit" action="authorize" label="New" icon={Plus} onClick={openNewModal} className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none" />
+              <ActionButton module="rm_inventory_audit" action="authorize" label="New" icon={Plus} onClick={openNewModal} className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none" />
               <ActionButton 
-                module="audit" 
+                module="rm_inventory_audit" 
                 action="edit" 
                 variant="outline" 
                 label="Edit" 
@@ -668,7 +669,7 @@ export default function RmInventoryAuditPage() {
                 className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none" 
               />
               <ActionButton
-                module="audit"
+                module="rm_inventory_audit"
                 action="authorize"
                 variant="outline"
                 label="Activate"
@@ -700,7 +701,7 @@ export default function RmInventoryAuditPage() {
               )}
               
               <ActionButton 
-                module="audit" 
+                module="rm_inventory_audit" 
                 action="add" 
                 variant="primary" 
                 label="Start Audit" 
@@ -748,7 +749,7 @@ export default function RmInventoryAuditPage() {
 
               {!isAuditScannerOnly && (
               <ActionButton
-                module="audit"
+                module="rm_inventory_audit"
                 action="view"
                 variant="outline"
                 label="Comparison"
@@ -773,7 +774,7 @@ export default function RmInventoryAuditPage() {
 
               {!isAuditScannerOnly && (
               <ActionButton 
-                module="audit" 
+                module="rm_inventory_audit" 
                 action="delete" 
                 variant="danger" 
                 label="Delete" 
