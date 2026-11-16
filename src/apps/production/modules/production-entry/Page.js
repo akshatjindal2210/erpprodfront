@@ -19,6 +19,7 @@ import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import { auditPair } from "@/platform/utils/list/auditListUi";
+import { isMobileDevice } from "@/platform/utils/pwa/pwa";
 import { entryService } from "@/apps/production/lib/services/entry";
 import EntryModal from "./EntryModal";
 
@@ -73,6 +74,7 @@ export default function ProductionEntryPage() {
   const [modalMode, setModalMode] = useState("add");
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
+  const [phoneMode, setPhoneMode] = useState(false);
 
   /** Keep From/To inside view-days window when permission days apply. */
   useEffect(() => {
@@ -122,13 +124,25 @@ export default function ProductionEntryPage() {
   const selectedRecord = useMemo(() => filteredRows.find((r) => r.docno === selected), [filteredRows, selected]);
   const getSelectedRow = useCallback(() => filteredRows.find((r) => r.docno === selected), [filteredRows, selected]);
 
+  const openAddEntry = useCallback(() => {
+    setPhoneMode(isMobileDevice());
+    setEditItem(null);
+    setModalMode("add");
+    setModalOpen(true);
+  }, []);
+
   const { openNewModal, openEditModal, tableHotkeyProps } = useListDrawerHotkeys({
     module: MODULE,
     modalOpen: modalOpen || !!deleteItem,
     selectedId: selected,
     getSelectedRow,
-    openAdd: useCallback(() => { setEditItem(null); setModalMode("add"); setModalOpen(true); }, []),
-    openEdit: useCallback((row) => { setEditItem(row); setModalMode("edit"); setModalOpen(true); }, []),
+    openAdd: openAddEntry,
+    openEdit: useCallback((row) => {
+      setPhoneMode(isMobileDevice());
+      setEditItem(row);
+      setModalMode("edit");
+      setModalOpen(true);
+    }, []),
     openDelete: useCallback((row) => setDeleteItem(row), []),
     canDeleteSelection: useCallback(() => !!selected, [selected]),
   });
@@ -240,6 +254,7 @@ export default function ProductionEntryPage() {
           open={modalOpen}
           mode={modalMode}
           editData={editItem}
+          phoneMode={phoneMode}
           onClose={() => setModalOpen(false)}
           onSuccess={() => { fetchRows(); setSelected(null); }}
         />

@@ -114,6 +114,7 @@ export default function BinBatchDrawer({
   const [binSearch, setBinSearch] = useState("");
   const [sort, setSort] = useState({ sortKey: "", sortDir: "asc" });
   const [weightDraft, setWeightDraft] = useState({});
+  const [bulkWeight, setBulkWeight] = useState("");
   const [weightBusy, setWeightBusy] = useState(false);
   const selectAllRef = useRef(null);
   const weightInputRefs = useRef({});
@@ -121,6 +122,7 @@ export default function BinBatchDrawer({
   useEffect(() => {
     if (!isOpen) {
       setWeightDraft({});
+      setBulkWeight("");
       return;
     }
     const next = {};
@@ -130,7 +132,24 @@ export default function BinBatchDrawer({
       }
     }
     setWeightDraft(next);
+    setBulkWeight("");
   }, [isOpen, bins]);
+
+  const applyBulkWeight = useCallback(
+    (raw) => {
+      const value = String(raw ?? "");
+      setBulkWeight(value);
+      setWeightDraft((prev) => {
+        const next = { ...prev };
+        for (const row of bins) {
+          if (row?.id == null || isBinDeleted(row)) continue;
+          next[row.id] = value;
+        }
+        return next;
+      });
+    },
+    [bins]
+  );
 
   const selectedBin = useMemo(() => bins.find((row) => row.id === selectedBinId), [bins, selectedBinId]);
   const visibleBins = useMemo(() => {
@@ -374,7 +393,25 @@ export default function BinBatchDrawer({
       ],
       ["Code", "code", (v) => <span className="font-mono font-black text-indigo-600 text-[11px] uppercase">{v || "—"}</span>, { fixed: true, width: "120px" }],
       [
-        "Weight",
+        <div
+          key="weight-hdr"
+          className="flex flex-col gap-1 normal-case tracking-normal"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="text-[10px] font-bold uppercase tracking-tight text-slate-500">Weight</span>
+          <input
+            type="number"
+            min="0"
+            step="0.001"
+            className={`${OK_INPUT} h-7 w-full max-w-[5.5rem] px-2 text-[11px] font-mono rounded-lg`}
+            value={bulkWeight}
+            placeholder="All kg"
+            title="Type once — applies to all bins. Change any row after if needed."
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onChange={(e) => applyBulkWeight(e.target.value)}
+          />
+        </div>,
         "weight",
         (_v, row) => (
           <input
@@ -387,12 +424,13 @@ export default function BinBatchDrawer({
             className={`${OK_INPUT} h-8 w-full max-w-[5.5rem] px-2 text-[11px] font-mono rounded-lg`}
             value={weightDraft[row.id] ?? ""}
             placeholder="kg"
+            disabled={isBinDeleted(row)}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             onChange={(e) => setWeightDraft((prev) => ({ ...prev, [row.id]: e.target.value }))}
           />
         ),
-        { width: "110px" },
+        { width: "120px", sortable: false },
       ],
       ["Bin Status", "status", (_v, row) => {
         const meta = getBinStatusMeta(getBinEffectiveStatus(row));
@@ -401,7 +439,7 @@ export default function BinBatchDrawer({
       ["Updated By", "updated_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
       ["Updated At", "updated_at", (v, row) => <span className="text-[10px] text-slate-400">{row?.updated_by_name ? formatDateTime(v) : "—"}</span>, { width: "140px" }],
     ],
-    [allChecked, visibleSelectable, checkedBinIds, printBusy, statusBusy, weightDraft]
+    [allChecked, visibleSelectable, checkedBinIds, printBusy, statusBusy, weightDraft, bulkWeight, applyBulkWeight]
   );
 
   useEscapeKey(() => {

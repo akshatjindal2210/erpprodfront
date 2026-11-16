@@ -31,6 +31,7 @@ export const PRODUCTION_NAV_REGISTRY = [
     ],
   },
   { id: "production-entry", name: "Production Entry", icon: <ClipboardPen size={16} />, href: ROUTES.PRODUCTION_ENTRY, module: "production_entry" },
+  { id: "bin-management", name: "Bin Management", icon: <Package size={16} />, href: ROUTES.PRODUCTION_BIN_MANAGE, module: "production_bin_manage" },
   { id: "manpower", name: "Manpower", icon: <Users size={16} />, href: ROUTES.PRODUCTION_MANPOWER, module: "production_manpower" },
   {
     id: "production-logs-group",

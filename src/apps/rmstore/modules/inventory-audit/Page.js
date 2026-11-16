@@ -820,9 +820,6 @@ export default function RmInventoryAuditPage() {
             onSearchChange={setTempSearch}
             searchPlaceholder={isLocationView ? "Search location, audit id, person..." : "Search remarks, person..."}
             searchLabel={isLocationView ? "Search Locations" : "Search Audits"}
-            searchVariant="quick"
-            applyOnSearchEnter
-            applyExtrasOnChange={false}
           />
         </ListPageFilterStrip>
 

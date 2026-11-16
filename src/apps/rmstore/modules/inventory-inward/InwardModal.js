@@ -593,14 +593,12 @@ export default function InwardModal({ open, onClose, onSuccess, mode = "add", ed
 
     const allFlat = flatCoilsByLocation(locationsRef.current);
     const dup = allFlat.find((x) => stickerUidsMatch(x.coilUid, uid));
-    if (dup) {
-      if (dup.locIndex === li) {
-        showScanToast("error", `dup-${uid}`, MSG.COIL_DUPLICATE(uid), 1800);
-      } else {
-        showScanToast("error", `dup-other-${uid}`, MSG.COIL_DUPLICATE_OTHER(dup.locName), 2200);
-      }
+    if (dup && dup.locIndex === li) {
+      showScanToast("error", `dup-${uid}`, MSG.COIL_DUPLICATE(uid), 1800);
       return;
     }
+    // Same session shift: coil already under another location → move to this location.
+    const shiftingFrom = dup && dup.locIndex !== li ? dup.locIndex : null;
 
     setValidatingCoil(true);
     setLastActiveLocIdx(li);
@@ -612,6 +610,15 @@ export default function InwardModal({ open, onClose, onSuccess, mode = "add", ed
         return;
       }
       const status = String(coil.status || "active").toLowerCase();
+      if (status === "out" || coil.out_uid != null) {
+        showScanToast(
+          "error",
+          "coil-shopfloor",
+          `Coil ${uid} is on Shop Floor. For IPR reject return, use Store In → Unassigned → Receive Pending (not New Store In).`,
+          3200
+        );
+        return;
+      }
       if (status !== "active" && !(status === "rejected" && coil.ipr_uid)) {
         const zone = resolveCoilLocationLabel(coil);
         const ref = resolveCoilLocationDetail(coil);
@@ -626,10 +633,24 @@ export default function InwardModal({ open, onClose, onSuccess, mode = "add", ed
         return;
       }
       setLocations((prev) =>
-        prev.map((loc, i) => (i === li ? { ...loc, coils: [...loc.coils, coil] } : loc))
+        prev.map((loc, i) => {
+          if (shiftingFrom != null && i === shiftingFrom) {
+            return { ...loc, coils: loc.coils.filter((c) => !stickerUidsMatch(c.coil_no_uid || c.coilUid, uid)) };
+          }
+          if (i === li) return { ...loc, coils: [...loc.coils, coil] };
+          return loc;
+        })
       );
       setLocHasError((prev) => prev.map((e, i) => (i === li ? false : e)));
-      showScanSuccess("coil-ok", `Added ${coil.coil_no_uid}`, 1600);
+      if (shiftingFrom != null) {
+        showScanSuccess(
+          "coil-moved",
+          `Moved ${coil.coil_no_uid} → ${locRow.name || locRow.location_no || "new location"}`,
+          1800
+        );
+      } else {
+        showScanSuccess("coil-ok", `Added ${coil.coil_no_uid}`, 1600);
+      }
     } catch (err) {
       showScanToast("error", "coil-err", err?.message || MSG.COIL_NOT_FOUND);
     } finally {

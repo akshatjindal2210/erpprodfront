@@ -80,7 +80,12 @@ export default function LocationFinderDrawer({ open, onClose, permissionModule =
         sortBy: "coil_uid",
         order: "DESC",
       });
-      return Array.isArray(res?.data) ? res.data : [];
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      // Match rack capacity: only coils physically in store (not shop-floor / consumed).
+      return rows.filter((c) => {
+        const st = String(c?.status || "active").toLowerCase();
+        return (st === "active" || st === "rejected") && !c?.out_uid;
+      });
     } catch {
       return [];
     }
@@ -160,7 +165,10 @@ export default function LocationFinderDrawer({ open, onClose, permissionModule =
         }
         setCoilData(coil);
 
-        if (!coil.location_id) {
+        const st = String(coil.status || "active").toLowerCase();
+        const onShopFloor = st === "out" || coil.out_uid != null;
+        // Shop-floor coils may keep last rack id — do not treat that as current location.
+        if (onShopFloor || !coil.location_id) {
           void playScanSuccessBeep();
           return;
         }

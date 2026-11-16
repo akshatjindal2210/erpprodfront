@@ -77,11 +77,13 @@ export function getCoilWhereInfo(coil, locationData) {
   const zoneLabel = resolveCoilLocationLabel(coil);
   const detail = resolveCoilLocationDetail(coil);
   const inArea = zone !== "stored";
-  const location = zone === "stored" ? physicalLocation(locationData, coil) : null;
+  // Always prefer live rack (incl. IPR-reject hold after Store In / location shift).
+  const location = physicalLocation(locationData, coil);
+  const hasRack = Boolean(location);
   return {
     zone,
-    title: location && !inArea ? "Coil is here" : "Coil is in this area",
-    intro: location && !inArea ? "Current location" : "Current area",
+    title: hasRack ? "Coil is here" : "Coil is in this area",
+    intro: hasRack ? "Current location" : "Current area",
     zoneLabel: inArea ? zoneLabel : null,
     zoneDetail: inArea && detail && detail !== zoneLabel ? detail : null,
     location,
@@ -89,7 +91,7 @@ export function getCoilWhereInfo(coil, locationData) {
 }
 
 function emptyLocationHint(info) {
-  if (info.zone === "rejected") return "No rack shown — send this coil from Store Out.";
+  if (info.zone === "rejected") return "No rack yet — receive shop-floor reject, then Store In to a location.";
   if (info.zone === "returned") return "No rack shown — this coil was returned.";
   if (info.zone === "out") return "Store location is not shown. Full record is below.";
   if (info.zone === "consumed") {

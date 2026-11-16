@@ -112,6 +112,7 @@ export const MODULES = {
     { name: "production_job_card", label: "Maintain Job Card" },
     { name: "production_planning", label: "Production Planning" },
     { name: "production_entry", label: "Production Entry" },
+    { name: "production_bin_manage", label: "Bin Management" },
     { name: "production_manpower", label: "Manpower" },
     { name: "production_tooling", label: "Tooling" },
     { name: "production_bin_master", label: "Bin Master" },

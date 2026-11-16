@@ -144,6 +144,8 @@ export async function persistItemProcessPlan({
   service, editData, isEdit, isApprove, itemDcode, stages, connectingProcessId,
   trailingRequiredLabel = "Connecting Stage",
   allowEmptyStages = false,
+  /** Item RM Master wires — stamped onto empty RM-wire processes on save. */
+  defaultRm = [],
   /** Add/clone picked an item that already has a plan — must call /update (needs edit). */
   existingPlanId = null,
   statusOverride, draftApproved, wasAuthorized, canApprove,
@@ -159,7 +161,7 @@ export async function persistItemProcessPlan({
   if (statusOverride !== null) finalApproved = statusOverride;
   else if ((isEdit || existingPlanId) && wasAuthorized) finalApproved = false;
 
-  const process = buildProcessPayload(stages, itemDcode);
+  const process = buildProcessPayload(stages, itemDcode, defaultRm);
   if (connectingProcessId !== undefined) process.connecting_process_id = connectingProcessId || null;
   const body = { item_dcode: itemDcode, process };
   const updateId = Number(isEdit || isApprove ? editData?.id : existingPlanId) || 0;

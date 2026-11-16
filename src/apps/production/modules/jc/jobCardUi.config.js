@@ -10,30 +10,30 @@ export const JOB_CARD_PRIME_DETAIL_GRID =
 export const JOB_CARD_PLAN_RM_EMPTY_EDIT = "—";
 export const JOB_CARD_PLAN_RM_EMPTY_VIEW = "--";
 
-export const JOB_CARD_PLAN_TABLE_MIN_W = 960;
-export const JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS = 1100;
+/** Static Tailwind classes only — dynamic `min-w-[${n}px]` is purged and crushed Process/M/C/RM cells. */
+export const JOB_CARD_PLAN_TABLE_MIN_W_CLASS = "min-w-[1180px]";
+export const JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS_CLASS = "min-w-[1320px]";
 
 export const JOB_CARD_PLAN_COL_WIDTH = {
-  stage: "3.5rem",
-  process: "14%",
-  machine: "16%",
-  rm: "16%",
-  rmRequired: "7rem",
-  rmAvailable: "7rem",
-  tooling: "4.5rem",
-  machineStatus: "9rem",
-  timeRequired: "6.5rem",
+  stage: "3rem",
+  process: "12rem",
+  machine: "13rem",
+  rm: "13rem",
+  rmRequired: "6.5rem",
+  rmAvailable: "6.5rem",
+  tooling: "5rem",
+  machineStatus: "7.5rem",
+  timeRequired: "6rem",
   shiftRequired: "5.5rem",
 };
 
 export const JOB_CARD_PLAN_TH =
   "px-2 py-1.5 text-[10px] font-bold uppercase text-slate-700 bg-slate-100 border-b border-r border-slate-200 align-middle text-left whitespace-nowrap";
 
-export const JOB_CARD_PLAN_TD = "px-2 py-1.5 border-b border-r border-slate-100 align-middle";
+export const JOB_CARD_PLAN_TD = "px-1.5 py-1.5 border-b border-r border-slate-100 align-middle min-w-0 overflow-hidden";
 
 export function jobCardPlanTableMinWidthClass(showMachineStatus = false) {
-  const px = showMachineStatus ? JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS : JOB_CARD_PLAN_TABLE_MIN_W;
-  return `min-w-[${px}px]`;
+  return showMachineStatus ? JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS_CLASS : JOB_CARD_PLAN_TABLE_MIN_W_CLASS;
 }
 
 export function jobCardPlanColgroupWidths(showMachineStatus = false) {

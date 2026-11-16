@@ -162,13 +162,15 @@ export function validateStages(stages, { allowEmpty = false } = {}) {
   return null;
 }
 
-export function buildProcessPayload(stages, itemDcode) {
+export function buildProcessPayload(stages, itemDcode, defaultRm = []) {
+  const fallbackRm = normalizeRmItems(defaultRm);
   return {
     item_dcode: itemDcode,
     stages: stages.map((stage, sIdx) => ({
       stage_no: sIdx + 1,
       processes: stage.processes.map((p, pIdx) => {
         const allMc = needsMachines(p) && (p.all_mc === true || isAllMcPick(p.machines));
+        const savedRm = asList(p.rm_items);
         return {
           process_id: p.process_id,
           process_name: p.process_name,
@@ -176,8 +178,9 @@ export function buildProcessPayload(stages, itemDcode) {
           all_mc: allMc,
           // All → no machine ids; Machine OFF → empty
           machines: !needsMachines(p) || allMc ? [] : asList(p.machines),
-          // Respect user unselect — do not re-inject Item RM Master defaults on save
-          rm_items: p.rm_wire === false ? [] : asList(p.rm_items),
+          // RM wire ON + empty process RM → persist Item RM Master defaults (UI already shows them locked).
+          // If user cleared selectable RM, savedRm stays [] and we do not re-inject when fallback also empty.
+          rm_items: p.rm_wire === false ? [] : savedRm.length ? savedRm : fallbackRm,
         };
       }),
     })),
@@ -212,12 +215,11 @@ export default function ProcessStagesBlock({
     ...(connectingValue ? [String(connectingValue)] : []),
     ...stages.flatMap((s) => asList(s.processIds).map(String)),
   ]);
-  // Keep trailing picker on the same prime/fg flag as stage pickers (not stage-only).
+  // Connecting Stage = stage CONNECTIVITY only. End Stage = stage END + FG flag.
   const trailingQuery = {
     approved: true,
     stage: trailingStage,
-    ...(processFilters?.prime === true ? { prime: true } : {}),
-    ...(processFilters?.fg === true ? { fg: true } : {}),
+    ...(trailingStage === PROCESS_STAGE.END && processFilters?.fg === true ? { fg: true } : {}),
   };
 
   // Trailing always visible; exactly 1 free option → auto-select; 2+ → user picks.
@@ -573,10 +575,12 @@ function ProcessRow({
   // Controlled from process state only — never fall back to defaultRm in the select,
   // or unselect/clear would snap selection back to Item RM Master defaults.
   const rmValue = asList(proc.rm_items).map((r) => r.rm_item_dcode);
-  // App config `prime_item_rm_wire_selectable`: true → RM dropdown; false/null → read-only defaults.
+  // App config `prime_item_rm_wire_selectable`: true → RM dropdown; false/null → read-only Item RM.
+  // Exception: RM wire ON but Item RM Master empty → always show all-RM dropdown so user can pick.
   const rmOff = proc.rm_wire === false; // Process Master "RM wire" is OFF
   const machineOff = proc.inhouse === false; // Process Master "Machine" is OFF → FG / Prime only
-  const canSelectRm = rmSelectable === true && !readOnly && !rmOff;
+  const hasItemRm = asList(defaultRm).length > 0;
+  const canSelectRm = !readOnly && !rmOff && (rmSelectable === true || !hasItemRm);
   const rmDisplay = rmOff ? [] : asList(proc.rm_items).length ? normalizeRmItems(proc.rm_items) : normalizeRmItems(defaultRm);
 
   return (
@@ -656,7 +660,7 @@ function ProcessRow({
             preserveApiOrder
             usePortal
             value={rmValue}
-            placeholder="RM…"
+            placeholder={hasItemRm ? "RM…" : "All RM…"}
             onChange={onUpdateRm}
             fetchService={(params) => rmHelpers.getRmItemsViews({ ...params, ...perms })}
             getByIdService={async (id) => {

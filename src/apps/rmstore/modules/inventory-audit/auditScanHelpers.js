@@ -219,10 +219,7 @@ function buildLocationListRow(audit, loc) {
 
 /** One UI row per DB assignment — active + clone (previous user) rows. */
 export function expandLocationAssignmentRows(audit, loc, { seeAllForAudit = false, userId = null } = {}) {
-  // Assigned users see locations only after creator activates the audit
-  if (!audit?.approved && !seeAllForAudit) {
-    return [];
-  }
+  // Assignees see their locations even before Activate; Start = assigned + date range.
   if (!canSeeAssignmentUser(seeAllForAudit, userId, loc.assigned_user_id)) {
     return [];
   }
@@ -287,7 +284,6 @@ export function canExecuteAuditLocationRow(locationRow, { userId = null, role = 
   if (!locationRow) return false;
   if (locationRow.is_history_row) return false;
   if (!isLocationEditable({ status: locationRow.location_status })) return false;
-  if (!locationRow.approved) return false;
 
   const isSuperAdmin = String(role || "").toLowerCase() === "super_admin";
   const isAssigned =
@@ -295,14 +291,18 @@ export function canExecuteAuditLocationRow(locationRow, { userId = null, role = 
   if (!isAssigned) return false;
   if (!isWithinAuditDateRangeFromRow(locationRow)) return false;
 
-  const auditStatus = locationRow.status;
-  if (auditStatus === "submitted" || auditStatus === "verified") return false;
+  const auditStatus = String(locationRow.status || "").trim().toLowerCase();
+  if (auditStatus === "submitted" || auditStatus === "verified" || auditStatus === "cancelled") {
+    return false;
+  }
 
+  // Assignees can start within date range even before manager Activate (Activate freezes edit plan).
   return (
-    Boolean(locationRow.approved) &&
-    (auditStatus === "pending" ||
-      auditStatus === "approved" ||
-      auditStatus === "in_progress")
+    auditStatus === "pending" ||
+    auditStatus === "approved" ||
+    auditStatus === "in_progress" ||
+    auditStatus === "draft" ||
+    !auditStatus
   );
 }
 

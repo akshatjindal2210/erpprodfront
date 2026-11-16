@@ -308,6 +308,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         isApprove: isClone ? false : isApprove,
         itemDcode,
         stages,
+        defaultRm,
         ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
         existingPlanId: isAddLike && existingPlanId && (canEdit || canApprove) ? existingPlanId : null,
         statusOverride,

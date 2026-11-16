@@ -4,7 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
-| [v5.2.8.md](./v5.2.8.md) | **Engineering** stage `1–4` · Prime Connecting / FG End Stage · add≠edit · **RM SA** bulk attach · **Store Out** / **Manage Tray** faster + TYPE colors · Packing Entry · login · README |
+| [v5.2.8.md](./v5.2.8.md) | **Engineering** stage `1–4` · Prime/FG End · **Production Bin Management** · Manage Tray JC/qty · **RM SA** bulk · Store Out / Tray faster · Packing · README |
 | [v5.2.7.md](./v5.2.7.md) | **IMS** Manage Tray drop `tray_code` · Box Finder tray scan · trays helper from boxes · Task dashboard-final docs |
 | [v5.2.6.md](./v5.2.6.md) | Excel export · IPR Issued reassign · User attribute Apply · CL Sunday/holiday · Planning attribute machines · **12 Nov:** Entry qty lock · Load Wise · shift-end cron · per-machine logged_hours |
 | [v5.2.5.md](./v5.2.5.md) | Engineering Clone · Admin Attribute · Training · HRMS Live Attendance · **live permission socket** · Production Entry · Manage Tray · JC Calendar + list filters · CL holiday |

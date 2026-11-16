@@ -1,18 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import dayjs from "dayjs";
-import { AlertCircle, Loader2, MessageSquareQuote } from "lucide-react";
+import { AlertCircle, CameraOff, Loader2, MessageSquareQuote, QrCode, ScanLine } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
+import LaserScanField from "@/ui/common/scan/LaserScanField";
+import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
+import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
+import Snackbar from "@/ui/primitives/Snackbar";
 import { FormLabel, ERR_INPUT, OK_INPUT } from "@/ui/common/Constants";
 import DateTimePicker, { addDaysYmd, isOvernightHm, toHm, toTimeSql } from "@/ui/common/date/DateTimePicker";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
+import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
+import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
+import { isLaserScanEnabled } from "@/platform/utils/device/deviceScanSettings";
+import { playScanSuccessBeep, prepareQrScanSession } from "@/platform/utils/global/scanFeedback";
+import { SCAN_SNACK_MSG, useScanSnackbarActions } from "@/platform/utils/global";
 import { selectUser } from "@/platform/store/slices/authSlice";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY } from "@/apps/production/lib/helpers/masterListUi";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
@@ -20,7 +29,14 @@ import { processMasterService } from "@/apps/engineering/lib/services/processMas
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { entryService } from "@/apps/production/lib/services/entry";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
+import { binManageService } from "@/apps/production/lib/services/binManage";
+import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
+import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
+import { binModeForStage, binModeLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
+
+const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
+const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
 
 /** Same employee row shape as planning ShiftOpDrawer. */
 const mapEmpOp = (r) => ({
@@ -121,6 +137,10 @@ const deptCode = (v) => {
   const n = Number(v);
   return n === 1 ? 1 : 0;
 };
+/** UI off for now — backend still gets Production (0). Flip on when more depts / prod-no flow ship. */
+const SHOW_DEPT_FIELD = false;
+const SHOW_PROD_NO_FIELD = false;
+const DEFAULT_DEPT = 0; // Production
 const FIELD_ORDER = ["dept", "docdt", "shift", "start_dt", "end_dt", "jc", "itemdcode", "machine", "operator", "prd_qty", "rej_qty"];
 const INP =
   "min-h-9 h-9 sm:h-[38px] w-full text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 font-medium";
@@ -165,7 +185,7 @@ const EMPTY = {
   docdt: "",
   start_dt: "",
   end_dt: "",
-  shift: 1,
+  shift: null,
   jc: "",
   itemdcode: null,
   item_label: "",
@@ -295,7 +315,7 @@ function toForm(row) {
   return {
     ...EMPTY,
     dept: deptCode(row.dept),
-    shift: Number(row.shift) || 1,
+    shift: Number(row.shift) >= 1 ? Number(row.shift) : null,
     jc: row.jc || "",
     itemdcode: num(row.itemdcode),
     item_label: row.item_label || "",
@@ -356,7 +376,7 @@ function FieldErr({ msg }) {
   ) : null;
 }
 
-export default function EntryModal({ open, mode = "add", editData, onClose, onSuccess }) {
+export default function EntryModal({ open, mode = "add", editData, phoneMode = false, onClose, onSuccess }) {
   const isEdit = mode === "edit";
   const sopAction = isEdit ? "edit" : "add";
   const helper = useMemo(() => helperPerms(MODULE, sopAction), [sopAction]);
@@ -368,6 +388,8 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     return dateBounds(days);
   }, [canAccess, isEdit]);
   const canPickAnyOperator = isSa;
+  /** Phone add: hide dept / production no; scan machine; reveal rest after machine. */
+  const isPhone = Boolean(phoneMode);
 
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState({});
@@ -375,6 +397,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
   const [shifts, setShifts] = useState([]);
   const [jcMachines, setJcMachines] = useState([]);
   const [jcItems, setJcItems] = useState([]);
+  const [machineJcList, setMachineJcList] = useState([]);
   const [manpowerOps, setManpowerOps] = useState([]);
   const [overnight, setOvernight] = useState(false);
   const [runProcDept, setRunProcDept] = useState("");
@@ -383,11 +406,42 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
   const [qcEmpCode, setQcEmpCode] = useState(null);
   const [prodNo, setProdNo] = useState("");
   const [loadingProdNo, setLoadingProdNo] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [scanningMachine, setScanningMachine] = useState(false);
+  const [machineLabel, setMachineLabel] = useState("");
+  const [procStage, setProcStage] = useState(PROCESS_STAGE.MID);
+  const [startBin, setStartBin] = useState(null);
+  const [endBin, setEndBin] = useState(null);
+  /** Phone scan target: machine | start_bin | end_bin */
+  const [phoneScanTarget, setPhoneScanTarget] = useState("machine");
+  const [snackbar, setSnackbar] = useState(INITIAL_SNACK);
   const jcCacheRef = useRef(null);
   const jcPlanRef = useRef([]);
   const sopAckRef = useRef(null);
   const formRef = useRef(null);
   const lastProdNoRef = useRef("");
+  const machineScanRef = useRef(async () => {});
+  const toastRef = useRef({});
+  const scanBusyRef = useRef(false);
+  const startBinRef = useRef(null);
+
+  const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
+  const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
+  const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
+  const showLaser = laserScan || isLaserScanEnabled();
+  const showAfterMachine = !isPhone || Number(form.machine) > 0;
+  const showAfterJc = !isPhone || Boolean(String(form.jc || "").trim());
+  const binMode = binModeForStage(procStage);
+  const binsReady =
+    !isPhone ||
+    (binMode === "assign" && Number(endBin?.id) > 0) ||
+    (binMode === "relieve" && Number(startBin?.id) > 0) ||
+    (binMode === "transfer" && Number(startBin?.id) > 0 && Number(endBin?.id) > 0);
+  const showAfterBins = !isPhone || binsReady;
+
+  useEffect(() => {
+    startBinRef.current = startBin;
+  }, [startBin]);
 
   const selectedOperatorIds = useMemo(
     () =>
@@ -416,16 +470,25 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     if (dateRange.min && next.docdt && next.docdt < dateRange.min) next.docdt = dateRange.min;
     if (!next.start_dt) next.start_dt = next.docdt || today();
     next.end_dt = clampEndYmd(next.start_dt, next.end_dt || next.start_dt);
+    // Department field hidden — always Production until SHOW_DEPT_FIELD is turned on.
+    if (!SHOW_DEPT_FIELD) next = { ...next, dept: DEFAULT_DEPT };
     setForm(next);
     setErrors({});
     setJcMachines([]);
     setJcItems([]);
+    setMachineJcList([]);
     setManpowerOps([]);
     setOvernight(false);
     setRunProcDept("");
     setQcEmpCode(null);
     setProdNo("");
     setLoadingProdNo(false);
+    setCameraOn(false);
+    setMachineLabel("");
+    setProcStage(PROCESS_STAGE.MID);
+    setStartBin(null);
+    setEndBin(null);
+    setPhoneScanTarget("machine");
     lastProdNoRef.current = "";
     jcCacheRef.current = null;
     jcPlanRef.current = [];
@@ -436,14 +499,20 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
         if (!alive) return;
         const list = Array.isArray(res?.data) ? res.data : [];
         setShifts(list);
-        if (!isEdit && list[0]) {
+        if (!isEdit) {
+          // Only real Shift Master rows — no fake S1. Empty master → leave shift blank.
           const s = list[0];
+          if (!s) {
+            setOvernight(false);
+            setForm((f) => ({ ...f, shift: null }));
+            return;
+          }
           setOvernight(!!s.overnight);
           setForm((f) => {
             const startDt = f.start_dt || f.docdt || today();
             return {
               ...f,
-              shift: Number(s.id) || 1,
+              shift: Number(s.id) >= 1 ? Number(s.id) : null,
               start_time: toHm(s.start_time) || f.start_time,
               end_time: toHm(s.end_time) || f.end_time,
               start_dt: startDt,
@@ -458,7 +527,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     return () => {
       alive = false;
     };
-  }, [open, isEdit, editData?.docno, dateRange.min, dateRange.max]);
+  }, [open, isEdit, editData?.docno, dateRange.min, dateRange.max, isPhone]);
 
   useEffect(() => {
     if (!open) return;
@@ -565,6 +634,9 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
       setJcMachines([]);
       jcPlanRef.current = [];
       if (!keepMachine) setRunProcDept("");
+      setStartBin(null);
+      setEndBin(null);
+      setProcStage(PROCESS_STAGE.MID);
       setForm((f) => ({
         ...f,
         jc: "",
@@ -589,6 +661,9 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     if (!keepMachine) setRunProcDept("");
     clearErr("jc");
     await loadPlan(jc);
+    if (isPhone && keepMachine && Number(form.machine) > 0) {
+      await syncPhoneAfterJc(jc, form.machine);
+    }
   };
 
   const opsToFields = (list = []) => ({
@@ -635,10 +710,22 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
   const loadManpowerOps = async (maccode, date, preferredShift, { notifyEmpty = true, tryAllShifts = false } = {}) => {
     const mac = Number(maccode);
     const docdt = String(date || "").slice(0, 10);
-    const prefer = Number(preferredShift) >= 1 ? Number(preferredShift) : Number(shifts[0]?.id) || 1;
+    const prefer =
+      Number(preferredShift) >= 1
+        ? Number(preferredShift)
+        : Number(shifts[0]?.id) >= 1
+          ? Number(shifts[0].id)
+          : null;
     const shiftIds = tryAllShifts
-      ? [prefer, ...shifts.map((s) => Number(s.id)).filter((id) => id >= 1 && id !== prefer)]
-      : [prefer];
+      ? [...new Set([prefer, ...shifts.map((s) => Number(s.id))].filter((id) => Number(id) >= 1))]
+      : prefer != null
+        ? [prefer]
+        : [];
+    if (!shiftIds.length) {
+      setManpowerOps([]);
+      if (notifyEmpty) toast.info("No shift in Shift Master.");
+      return { ops: [], shift: null, shiftMeta: null };
+    }
     const seen = new Set();
     const merged = [];
     let failed = false;
@@ -743,6 +830,55 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     }
   };
 
+  /** Phone: Process Master stage → bin scan mode (START / MID / END). */
+  const loadProcStage = async (proccode) => {
+    const id = num(proccode);
+    if (!(id > 0)) {
+      setProcStage(PROCESS_STAGE.MID);
+      return PROCESS_STAGE.MID;
+    }
+    try {
+      const p = (await processMasterService.getViewById(id, helper))?.data || {};
+      const stage = Number(p.stage) || PROCESS_STAGE.MID;
+      setProcStage(stage);
+      return stage;
+    } catch {
+      setProcStage(PROCESS_STAGE.MID);
+      return PROCESS_STAGE.MID;
+    }
+  };
+
+  const resetPhoneBins = (stage = PROCESS_STAGE.MID) => {
+    setStartBin(null);
+    setEndBin(null);
+    const mode = binModeForStage(stage);
+    setPhoneScanTarget(mode === "assign" ? "end_bin" : "start_bin");
+  };
+
+  /** After JC + machine: resolve run/next from plan, then process stage for bins. */
+  const syncPhoneAfterJc = async (jc, maccode) => {
+    const plan = await loadPlan(jc);
+    const mac = Number(maccode);
+    const line = plan.find((r) => Number(r.maccode) === mac) || null;
+    let run_proc = num(line?.proccode);
+    let next_proc = null;
+    const stageNo = Number(line?.stage_no);
+    if (Number.isFinite(stageNo)) next_proc = num(plan.find((r) => Number(r.stage_no) === stageNo + 1)?.proccode);
+    if (!(run_proc > 0)) {
+      try {
+        const m = (await machineMasterService.getViewById(mac, helper))?.data || {};
+        run_proc = num(m.macproccode) || null;
+      } catch {
+        /* keep */
+      }
+    }
+    setForm((f) => ({ ...f, run_proc, next_proc }));
+    await loadProcessDept(run_proc);
+    const stage = await loadProcStage(run_proc);
+    resetPhoneBins(stage);
+    return stage;
+  };
+
   /** Display-only labels for locked Run / Next process fields (Entry modal only). */
   useEffect(() => {
     let alive = true;
@@ -807,6 +943,12 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     if (!maccode) {
       setManpowerOps([]);
       setRunProcDept("");
+      setMachineJcList([]);
+      setMachineLabel("");
+      setStartBin(null);
+      setEndBin(null);
+      setProcStage(PROCESS_STAGE.MID);
+      setPhoneScanTarget("machine");
       setForm((f) => ({
         ...f,
         machine: null,
@@ -817,7 +959,11 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
         next_proc: null,
         operator_id: "",
         operator: "",
+        jc: "",
+        itemdcode: null,
+        item_label: "",
       }));
+      setJcItems([]);
       return;
     }
 
@@ -840,9 +986,12 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
         const nos = ((await entryService.getJcsByMachine(maccode))?.data || [])
           .map((r) => String(r.pjobcardno || "").trim())
           .filter(Boolean);
+        setMachineJcList(nos);
         if (!nos.length) toast.info("No job card linked to this machine.");
-        else await onJc(nos[0], null, { keepMachine: true });
+        else if (nos.length === 1 || !isPhone) await onJc(nos[0], null, { keepMachine: true });
+        // Phone + multiple → user picks JC, then stage + bins open
       } catch {
+        setMachineJcList([]);
         toast.info("No job card linked to this machine.");
       }
     }
@@ -859,6 +1008,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     const mp = await loadManpowerOps(maccode, docdt, form.shift, { tryAllShifts: true });
     if (mp.shiftMeta) setOvernight(!!mp.shiftMeta.overnight);
 
+    setMachineLabel(macLabel(m, maccode));
     setForm((f) => ({
       ...applyManpowerShiftPatch({ ...f, docdt }, mp),
       machine: Number(maccode),
@@ -871,6 +1021,97 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
     clearErr("machine");
     await loadProcessDept(run_proc);
   };
+
+  const processPhoneScan = useCallback(
+    async (rawInput) => {
+      if (!isPhone || !rawInput || scanBusyRef.current || saving) return;
+      scanBusyRef.current = true;
+      setScanningMachine(true);
+      try {
+        if (phoneScanTarget === "machine" || !Number(form.machine)) {
+          const macRow = await resolveMachineFromScan(rawInput, helper);
+          await onMachine(macRow.maccode, macRow);
+          showScanSuccess(`mac-${macRow.maccode}`, macRow.macno || String(macRow.maccode), 2000);
+          void playScanSuccessBeep();
+          return;
+        }
+
+        const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
+        if (!valid) throw new Error("Invalid bin scan.");
+        const res = await binManageService.scan(lookupKey || normalizedRaw);
+        if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
+        const bin = res?.data;
+        if (!bin?.id) throw new Error("Bin not found.");
+
+        const mode = binModeForStage(procStage);
+        if (mode === "assign") {
+          setEndBin(bin);
+          showScanSuccess(`bin-${bin.id}`, `End bin ${bin.code}`, 2000);
+          void playScanSuccessBeep();
+          return;
+        }
+        if (mode === "relieve") {
+          setStartBin(bin);
+          showScanSuccess(`bin-${bin.id}`, `Start bin ${bin.code}`, 2000);
+          void playScanSuccessBeep();
+          return;
+        }
+        // MID transfer: from then to
+        const from = startBinRef.current;
+        if (!from?.id) {
+          setStartBin(bin);
+          setPhoneScanTarget("end_bin");
+          showScanSuccess(`bin-s-${bin.id}`, `From ${bin.code} — scan To bin`, 2500);
+          void playScanSuccessBeep();
+          return;
+        }
+        if (Number(bin.id) === Number(from.id)) {
+          showScanToast("error", "same-bin", "To bin must be different.", 2000);
+          return;
+        }
+        setEndBin(bin);
+        showScanSuccess(`bin-e-${bin.id}`, `To ${bin.code}`, 2000);
+        void playScanSuccessBeep();
+      } catch (err) {
+        showScanToast("error", "phone-scan", err?.message || "Scan failed.", 2400);
+      } finally {
+        setScanningMachine(false);
+        scanBusyRef.current = false;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isPhone, saving, helper, phoneScanTarget, form.machine, procStage, showScanSuccess, showScanToast, form.docdt, form.shift, form.jc]
+  );
+
+  useEffect(() => {
+    machineScanRef.current = processPhoneScan;
+  }, [processPhoneScan]);
+
+  const { torchSupported, torchOn, toggleTorch } = useHtml5QrScanner({
+    active: cameraOn && isPhone,
+    elementId: PHONE_SCANNER_ID,
+    onDecoded: (raw) => {
+      setCameraOn(false);
+      void machineScanRef.current(raw);
+    },
+    fps: 15,
+    qrbox: { width: 250, height: 250 },
+    onCameraFailed: () => {
+      showScanToast("error", "camera", SCAN_SNACK_MSG.CAMERA, 4000);
+      setCameraOn(false);
+    },
+  });
+
+  const phoneScanHint =
+    phoneScanTarget === "machine" || !Number(form.machine)
+      ? "Scan machine QR"
+      : phoneScanTarget === "start_bin"
+        ? binMode === "transfer"
+          ? "Scan From bin"
+          : "Scan Start bin"
+        : binMode === "transfer"
+          ? "Scan To bin"
+          : "Scan End bin";
 
   /**
    * ADD only — Production No = previous prod_entry.docno.
@@ -1018,7 +1259,8 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
 
   const validate = () => {
     const e = {};
-    if (![0, 1].includes(Number(form.dept))) e.dept = "Select department.";
+    if (SHOW_DEPT_FIELD && ![0, 1].includes(Number(form.dept))) e.dept = "Select department.";
+    if (isPhone && !binsReady) e.bin = `Scan ${binModeLabel(binMode)}.`;
     const docDay = String(form.docdt || "").slice(0, 10);
     if (!docDay) e.docdt = "Select date.";
     else if (dateRange.min && docDay < dateRange.min) e.docdt = `Date cannot be before ${dateRange.min}.`;
@@ -1074,7 +1316,8 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
       let endDay = String(form.end_dt || startDay).slice(0, 10);
       if (startHm && endHm && endHm <= startHm && endDay === startDay) endDay = addDaysYmd(startDay, 1);
       const body = {
-        dept: deptCode(form.dept),
+        // Dept UI hidden — always Production until SHOW_DEPT_FIELD is on.
+        dept: SHOW_DEPT_FIELD ? deptCode(form.dept) : DEFAULT_DEPT,
         jc: form.jc || null,
         itemdcode: form.itemdcode || null,
         docdt: startDay,
@@ -1097,10 +1340,51 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
         loose_qty: Math.max(0, target - prd),
         rej_qty: rej,
         ok_qty: Math.max(0, prd - rej),
+        bin: isPhone
+          ? binMode === "assign"
+            ? endBin?.code || null
+            : binMode === "relieve"
+              ? startBin?.code || null
+              : startBin?.code && endBin?.code
+                ? `${startBin.code}→${endBin.code}`
+                : null
+          : null,
         remark: form.remark || null,
       };
       if (isEdit) await entryService.update(editData.docno, body);
       else await entryService.create(body);
+
+      // Phone: bin ledger after entry (START assign · MID transfer · END relieve)
+      if (isPhone && !isEdit) {
+        const qty = Math.max(prd, 1);
+        const jc = String(form.jc || "").trim();
+        if (binMode === "assign") {
+          const res = await binManageService.assign({
+            end_bin: endBin.id,
+            pjobcardno: jc,
+            qty,
+            remark: `Prod entry ${jc}`,
+          });
+          if (res?.success === false) throw new Error(res?.message || "Bin assign failed.");
+        } else if (binMode === "transfer") {
+          const res = await binManageService.transfer({
+            start_bin: startBin.id,
+            end_bin: endBin.id,
+            mode: "partial",
+            qty,
+            remark: `Prod entry ${jc}`,
+          });
+          if (res?.success === false) throw new Error(res?.message || "Bin transfer failed.");
+        } else {
+          const res = await binManageService.relieve({
+            end_bin: startBin.id,
+            qty,
+            remark: `Prod entry ${jc}`,
+          });
+          if (res?.success === false) throw new Error(res?.message || "Bin relieve failed.");
+        }
+      }
+
       toast.success(isEdit ? "Entry updated." : "Entry created.");
       onSuccess?.();
       onClose?.();
@@ -1118,13 +1402,13 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
       onSubmit={save}
       title={isEdit ? `Edit Entry #${editData?.docno || ""}` : "New Production Entry"}
       description="Manual production entry"
-      maxWidth="max-w-4xl"
+      maxWidth={isPhone ? "max-w-md" : "max-w-4xl"}
       footer={
         <div className={IMS_DRAWER_FOOTER_WRAP}>
           <button type="button" className={IMS_DRAWER_BTN_CANCEL} onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving}>
+          <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving || (isPhone && !showAfterBins)}>
             {saving ? <Loader2 size={14} className="animate-spin" /> : null}
             {isEdit ? "Update" : "Create"}
           </button>
@@ -1132,22 +1416,56 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
       }
     >
       <div ref={formRef} className="space-y-4 pb-4">
-        <div className={`grid grid-cols-1 sm:grid-cols-2 ${!isEdit ? "lg:grid-cols-3" : ""} gap-3`}>
-          <div className="space-y-1" data-field="dept">
-            <FormLabel required>Department</FormLabel>
-            <select
-              value={deptCode(form.dept)}
-              onChange={(e) => set("dept", Number(e.target.value))}
-              className={cls(errors.dept)}
-            >
-              {DEPTS.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
+        {/* Future: Job Work / more depts — set SHOW_DEPT_FIELD = true */}
+        {SHOW_DEPT_FIELD || (SHOW_PROD_NO_FIELD && !isEdit) ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {SHOW_DEPT_FIELD ? (
+              <div className="space-y-1" data-field="dept">
+                <FormLabel required>Department</FormLabel>
+                <select
+                  value={deptCode(form.dept)}
+                  onChange={(e) => set("dept", Number(e.target.value))}
+                  className={cls(errors.dept)}
+                >
+                  {DEPTS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            {/* Future: previous entry # → next stage — set SHOW_PROD_NO_FIELD = true */}
+            {SHOW_PROD_NO_FIELD && !isEdit ? (
+              <div className="space-y-1">
+                <FormLabel>Production No</FormLabel>
+                <input
+                  type="number"
+                  min={1}
+                  value={prodNo}
+                  onChange={(e) => {
+                    setProdNo(e.target.value);
+                    lastProdNoRef.current = "";
+                  }}
+                  onBlur={onProdNoLookup}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="Previous entry #"
+                  disabled={loadingProdNo}
+                  className={cls()}
+                />
+              </div>
+            ) : null}
           </div>
-          <div className="space-y-1" data-field="docdt">
+        ) : null}
+
+        {/* Laptop: Date · Shift · Start · End one row; phone stacks */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="space-y-1 min-w-0" data-field="docdt">
             <FormLabel required>Date</FormLabel>
             <input
               type="date"
@@ -1176,42 +1494,24 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
             />
             <FieldErr msg={errors.docdt} />
           </div>
-          {/* Add only — type previous prod_entry.docno; blur/Enter loads next stage (onProdNoLookup). */}
-          {!isEdit ? (
-            <div className="space-y-1">
-              <FormLabel>Production No</FormLabel>
-              <input
-                type="number"
-                min={1}
-                value={prodNo}
-                onChange={(e) => {
-                  setProdNo(e.target.value);
-                  lastProdNoRef.current = "";
-                }}
-                onBlur={onProdNoLookup}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                  }
-                }}
-                placeholder="Previous entry #"
-                disabled={loadingProdNo}
-                className={cls()}
-              />
-            </div>
-          ) : null}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div className="space-y-1" data-field="shift">
+          <div className="space-y-1 min-w-0" data-field="shift">
             <FormLabel required>Shift</FormLabel>
             <select
-              value={Number(form.shift) >= 1 ? Number(form.shift) : Number(shifts[0]?.id) || 1}
-              onChange={(e) => applyShift(Number(e.target.value))}
+              value={Number(form.shift) >= 1 ? Number(form.shift) : ""}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "") {
+                  setForm((f) => ({ ...f, shift: null }));
+                  clearErr("shift");
+                  return;
+                }
+                void applyShift(Number(v));
+              }}
               className={cls(errors.shift)}
+              disabled={!shifts.length}
             >
-              {(shifts.length ? shifts : [{ id: 1, code: "S1" }]).map((s) => (
+              <option value="">{shifts.length ? "Select shift..." : "No shift in master"}</option>
+              {shifts.map((s) => (
                 <option key={s.id} value={s.id}>
                   {shiftOptionLabel(s)}
                 </option>
@@ -1231,7 +1531,7 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
             />
             <FieldErr msg={errors.start_dt} />
           </div>
-          <div className="space-y-1 min-w-0 sm:col-span-2 lg:col-span-1" data-field="end_dt">
+          <div className="space-y-1 min-w-0" data-field="end_dt">
             <FormLabel required>End Time</FormLabel>
             <DateTimePicker
               valueYmd={form.end_dt || form.docdt || form.start_dt}
@@ -1252,103 +1552,273 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="machine">
-              <SearchableSelect
-                label="Machine"
-                required
-                placeholder="Select machine..."
-                value={form.machine}
-                onChange={onMachine}
-                dataKey="maccode"
-                labelKey="label"
-                labelOnlyDisplay
-                fetchService={async (p) => {
-                  const res = await machineMasterService.getViews({ ...p, ...helper, filters: { approved: true } });
-                  let data = (Array.isArray(res?.data) ? res.data : []).map((m) => ({ ...m, label: macLabel(m) }));
-                  if (form.jc && jcMachines.length) data = data.filter((m) => jcMachines.includes(Number(m.maccode)));
-                  return { data, total: data.length };
-                }}
-                getByIdService={async (id) => {
-                  const m = (await machineMasterService.getViewById(id, helper))?.data || { maccode: id };
-                  return { ...m, label: macLabel(m, id) };
-                }}
-              />
+              {isPhone ? (
+                <>
+                  <FormLabel required>Machine</FormLabel>
+                  {form.machine ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <p className="text-sm font-bold text-slate-800 truncate">
+                        {machineLabel || form.machine}
+                      </p>
+                      <button
+                        type="button"
+                        className="text-[10px] font-bold uppercase text-rose-500 shrink-0"
+                        onClick={() => void onMachine(null)}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-slate-500">Scan machine QR to continue</p>
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1 space-y-1.5">
+                          {showLaser && (
+                            <LaserScanField
+                              active={open && showLaser && !saving}
+                              onScanned={(v) => void processPhoneScan(v)}
+                              requireArmButton={false}
+                            />
+                          )}
+                          {keyboardType && (
+                            <div className="relative">
+                              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                              <ScanEnterInput
+                                placeholder="Scan or type machine…"
+                                onEnter={(v) => void processPhoneScan(v)}
+                                className="w-full h-11 pl-10 pr-3 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20"
+                              />
+                            </div>
+                          )}
+                          {!showLaser && !keyboardType && (
+                            <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
+                          )}
+                        </div>
+                        {showPhoneQr ? (
+                          <button
+                            type="button"
+                            disabled={saving || scanningMachine}
+                            onClick={() => {
+                              prepareQrScanSession();
+                              setCameraOn(true);
+                            }}
+                            className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
+                            title="Camera QR"
+                          >
+                            {scanningMachine ? <Loader2 size={16} className="animate-spin" /> : <QrCode size={18} />}
+                          </button>
+                        ) : (
+                          <span className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                            <CameraOff size={16} />
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <SearchableSelect
+                  label="Machine"
+                  required
+                  placeholder="Select machine..."
+                  value={form.machine}
+                  onChange={onMachine}
+                  dataKey="maccode"
+                  labelKey="label"
+                  labelOnlyDisplay
+                  fetchService={async (p) => {
+                    const res = await machineMasterService.getViews({ ...p, ...helper, filters: { approved: true } });
+                    let data = (Array.isArray(res?.data) ? res.data : []).map((m) => ({ ...m, label: macLabel(m) }));
+                    if (form.jc && jcMachines.length) data = data.filter((m) => jcMachines.includes(Number(m.maccode)));
+                    return { data, total: data.length };
+                  }}
+                  getByIdService={async (id) => {
+                    const m = (await machineMasterService.getViewById(id, helper))?.data || { maccode: id };
+                    return { ...m, label: macLabel(m, id) };
+                  }}
+                />
+              )}
               <FieldErr msg={errors.machine} />
             </div>
-            <div className="grid grid-cols-3 gap-2 min-w-0">
-              <div className="space-y-1 min-w-0">
-                <FormLabel>Cavity</FormLabel>
-                <input value={form.cavity} readOnly disabled className={DIS_INP} />
+            {showAfterMachine ? (
+              <div className="grid grid-cols-3 gap-2 min-w-0">
+                <div className="space-y-1 min-w-0">
+                  <FormLabel>Cavity</FormLabel>
+                  <input value={form.cavity} readOnly disabled className={DIS_INP} />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <FormLabel>Cycle (sec)</FormLabel>
+                  <input type="number" value={form.cycle} readOnly disabled className={DIS_INP} />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <FormLabel>Industry 4.0</FormLabel>
+                  <input
+                    value={form.industry_4_0 || "—"}
+                    readOnly
+                    disabled
+                    title={form.industry_4_0 || undefined}
+                    className={DIS_INP}
+                  />
+                </div>
               </div>
-              <div className="space-y-1 min-w-0">
-                <FormLabel>Cycle (sec)</FormLabel>
-                <input type="number" value={form.cycle} readOnly disabled className={DIS_INP} />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <FormLabel>Industry 4.0</FormLabel>
-                <input
-                  value={form.industry_4_0 || "—"}
-                  readOnly
-                  disabled
-                  title={form.industry_4_0 || undefined}
-                  className={DIS_INP}
-                />
-              </div>
-            </div>
+            ) : null}
           </div>
 
+          {showAfterMachine ? (
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="jc">
-              <SearchableSelect
-                label="Job Card"
-                required
-                placeholder="Search job card..."
-                value={form.jc || null}
-                onChange={onJc}
-                dataKey="pjobcardno"
-                labelKey="label"
-                subLabelKey="item_desc"
-                preserveApiOrder
-                fetchService={async ({ search = "" } = {}) => {
-                  const q = String(search || "").trim().toLowerCase();
-                  let data = await loadJc();
-                  if (q) data = data.filter((r) => [r.pjobcardno, r.item_code, r.item_desc, r.label].some((v) => String(v || "").toLowerCase().includes(q)));
-                  return { data, total: data.length };
-                }}
-                getByIdService={async (id) => (await loadJc()).find((r) => r.pjobcardno === String(id)) || { pjobcardno: String(id), label: String(id) }}
-              />
+              {isPhone && machineJcList.length > 1 && !form.jc ? (
+                <div className="space-y-2">
+                  <FormLabel required>Job Card</FormLabel>
+                  <p className="text-[11px] text-slate-500">Multiple job cards — pick one</p>
+                  {machineJcList.map((no) => (
+                    <button
+                      key={no}
+                      type="button"
+                      onClick={() => void onJc(no, null, { keepMachine: true })}
+                      className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                    >
+                      {no}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <SearchableSelect
+                  label="Job Card"
+                  required
+                  placeholder="Search job card..."
+                  value={form.jc || null}
+                  onChange={onJc}
+                  dataKey="pjobcardno"
+                  labelKey="label"
+                  subLabelKey="item_desc"
+                  preserveApiOrder
+                  fetchService={async ({ search = "" } = {}) => {
+                    const q = String(search || "").trim().toLowerCase();
+                    let data = await loadJc();
+                    if (isPhone && machineJcList.length) {
+                      const allow = new Set(machineJcList);
+                      data = data.filter((r) => allow.has(String(r.pjobcardno)));
+                    }
+                    if (q) data = data.filter((r) => [r.pjobcardno, r.item_code, r.item_desc, r.label].some((v) => String(v || "").toLowerCase().includes(q)));
+                    return { data, total: data.length };
+                  }}
+                  getByIdService={async (id) => (await loadJc()).find((r) => r.pjobcardno === String(id)) || { pjobcardno: String(id), label: String(id) }}
+                />
+              )}
               <FieldErr msg={errors.jc} />
             </div>
-            <div className="space-y-1 min-w-0" data-field="itemdcode">
-              <SearchableSelect
-                key={`item-${form.jc || "none"}-${jcItems.length}`}
-                label="Item"
-                required
-                placeholder={form.jc ? "Select item..." : "Select a job card first"}
-                value={form.itemdcode}
-                onChange={(id, row) => {
-                  setForm((f) => ({
-                    ...f,
-                    itemdcode: num(id),
-                    item_label: row?.label || [row?.item_code, row?.item_desc].filter(Boolean).join(" - "),
-                  }));
-                  clearErr("itemdcode");
-                }}
-                dataKey="itemdcode"
-                labelKey="label"
-                disabled={!form.jc}
-                preserveApiOrder
-                fetchService={async ({ search = "" } = {}) => {
-                  const q = String(search || "").trim().toLowerCase();
-                  let data = jcItems;
-                  if (q) data = data.filter((r) => [r.item_code, r.item_desc, r.label, r.itemdcode].some((v) => String(v || "").toLowerCase().includes(q)));
-                  return { data, total: data.length };
-                }}
-                getByIdService={async (id) => jcItems.find((r) => Number(r.itemdcode) === Number(id)) || { itemdcode: id, label: String(id) }}
-              />
-              <FieldErr msg={errors.itemdcode} />
-            </div>
+            {/* Item only after JC — list comes from that job card's items */}
+            {String(form.jc || "").trim() ? (
+              <div className="space-y-1 min-w-0" data-field="itemdcode">
+                <SearchableSelect
+                  key={`item-${form.jc}-${jcItems.length}`}
+                  label="Item"
+                  required
+                  placeholder="Select item..."
+                  value={form.itemdcode}
+                  onChange={(id, row) => {
+                    setForm((f) => ({
+                      ...f,
+                      itemdcode: num(id),
+                      item_label: row?.label || [row?.item_code, row?.item_desc].filter(Boolean).join(" - "),
+                    }));
+                    clearErr("itemdcode");
+                  }}
+                  dataKey="itemdcode"
+                  labelKey="label"
+                  preserveApiOrder
+                  fetchService={async ({ search = "" } = {}) => {
+                    const q = String(search || "").trim().toLowerCase();
+                    let data = jcItems;
+                    if (q) data = data.filter((r) => [r.item_code, r.item_desc, r.label, r.itemdcode].some((v) => String(v || "").toLowerCase().includes(q)));
+                    return { data, total: data.length };
+                  }}
+                  getByIdService={async (id) => jcItems.find((r) => Number(r.itemdcode) === Number(id)) || { itemdcode: id, label: String(id) }}
+                />
+                <FieldErr msg={errors.itemdcode} />
+              </div>
+            ) : null}
           </div>
+          ) : null}
         </div>
+
+        {/* Phone: after JC → show process stage + bin scan (START end · MID from/to · END start) */}
+        {isPhone && showAfterJc ? (
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-3" data-field="bin">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-700">
+                Process · {stageMeta(procStage).label}
+              </p>
+              <span className="text-[10px] font-semibold text-slate-500">{binModeLabel(binMode)}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(binMode === "transfer" || binMode === "relieve") && (
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <p className="text-[9px] font-bold uppercase text-slate-400">
+                    {binMode === "transfer" ? "From" : "Start"}
+                  </p>
+                  <p className="text-sm font-mono font-bold text-slate-800">{startBin?.code || "—"}</p>
+                </div>
+              )}
+              {(binMode === "transfer" || binMode === "assign") && (
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <p className="text-[9px] font-bold uppercase text-slate-400">
+                    {binMode === "transfer" ? "To" : "End"}
+                  </p>
+                  <p className="text-sm font-mono font-bold text-slate-800">{endBin?.code || "—"}</p>
+                </div>
+              )}
+            </div>
+            {!binsReady ? (
+              <div className="space-y-2">
+                <p className="text-[11px] text-slate-600">{phoneScanHint}</p>
+                <div className="flex items-end gap-2">
+                  <div className="flex-1 space-y-1.5">
+                    {showLaser && (
+                      <LaserScanField
+                        active={open && showLaser && !saving}
+                        onScanned={(v) => void processPhoneScan(v)}
+                        requireArmButton={false}
+                      />
+                    )}
+                    {keyboardType && (
+                      <div className="relative">
+                        <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                        <ScanEnterInput
+                          placeholder={phoneScanHint}
+                          onEnter={(v) => void processPhoneScan(v)}
+                          className="w-full h-11 pl-10 pr-3 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {showPhoneQr ? (
+                    <button
+                      type="button"
+                      disabled={saving || scanningMachine}
+                      onClick={() => {
+                        setPhoneScanTarget(binMode === "assign" ? "end_bin" : !startBin ? "start_bin" : "end_bin");
+                        prepareQrScanSession();
+                        setCameraOn(true);
+                      }}
+                      className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
+                      title="Camera QR"
+                    >
+                      {scanningMachine ? <Loader2 size={16} className="animate-spin" /> : <QrCode size={18} />}
+                    </button>
+                  ) : null}
+                </div>
+                {errors.bin ? <FieldErr msg={errors.bin} /> : null}
+              </div>
+            ) : (
+              <p className="text-[11px] font-semibold text-emerald-700">Bins ready — enter qty below</p>
+            )}
+          </div>
+        ) : null}
+
+        {showAfterBins ? (
+        <>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1 min-w-0">
             <FormLabel>Run Process</FormLabel>
@@ -1483,9 +1953,34 @@ export default function EntryModal({ open, mode = "add", editData, onClose, onSu
             {/* <input value={breakdownLabel} readOnly tabIndex={-1} className={DIS_INP} title="(loose ÷ cavity) × cycle" /> */}
           {/* </div> */}
         </div>
+        </>
+        ) : null}
 
         <ModuleSopAcknowledgment ref={sopAckRef} key={`${open}-${sopAction}`} moduleSlug={MODULE} permissionType={sopAction} isOpen={open} />
       </div>
+
+      {isPhone ? (
+        <>
+          <QrScannerOverlay
+            open={cameraOn}
+            onClose={() => setCameraOn(false)}
+            readerId={PHONE_SCANNER_ID}
+            hint={phoneScanHint}
+            torchSupported={torchSupported}
+            torchOn={torchOn}
+            onToggleTorch={toggleTorch}
+            allowDesktop
+          />
+          <Snackbar
+            open={snackbar.open}
+            variant={snackbar.variant}
+            title={snackbar.title}
+            message={snackbar.message}
+            duration={snackbar.duration}
+            onClose={closeSnackbar}
+          />
+        </>
+      ) : null}
     </Drawer>
   );
 }

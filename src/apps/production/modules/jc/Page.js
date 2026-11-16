@@ -43,7 +43,8 @@ import { JOB_CARD_DRAWER_MAX_WIDTH, JOB_CARD_PLAN_RM_EMPTY_EDIT, JOB_CARD_PLAN_R
 import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS, PROCESS_STATUS_BADGE, ProcessStatusChips, machineStatusRows, parseProcessPlan } from "@/apps/production/lib/constants/processStatus";
 import { fetchMaintainJobcardToolingRequired, toolingBlocksMaintainJobCardSave } from "@/apps/production/lib/helpers/maintainJobCardToolingConfig";
 import { issueRmSelectionMode } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
-import { buildRmOptions, fetchRmWireOptions, getRmWireById, getSuperAdminRowRmColor, rmListHasKey, rmOptionKey } from "@/apps/rmstore/lib/utils/issueRmWireSelect";
+import { buildRmOptions, fetchRmWireOptions, getRmWireById, getSuperAdminRowRmColor, mapErpRmItems, rmListHasKey, rmOptionKey } from "@/apps/rmstore/lib/utils/issueRmWireSelect";
+import { productionErpHelpers } from "@/apps/rmstore/lib/services/production";
 /**
  * Production → Maintain Job Card — 2 tabs.
  *   Pending Shortage — Accept → New (rows with JC already created are hidden)
@@ -1770,7 +1771,8 @@ function MachineStatusCell({
 function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
   const user = useSelector(selectUser);
   const authRole = useSelector(selectRole);
-  // JC only uses process-mapped wires (not full RM master). SA/SP1 = all mapped; others = first locked.
+  // Mapped wires from prime process. SA/SP1 = pick among mapped; others = first locked.
+  // If RM wire ON but no mapped RM → StageRow falls back to all RM master.
   const rmSelectionMode = issueRmSelectionMode(user, authRole) === "first" ? "first" : "mapped";
 
   if (stages === undefined) {
@@ -1868,12 +1870,43 @@ function StageRow({
     label: m.macno ? `${m.macname || m.name} (${m.macno})` : (m.macname || m.name),
   }));
   const mappedRmItems = process?.rm_items || [];
-  const rmOpts = buildRmOptions(mappedRmItems, rmSelectionMode);
+  const hasRm = Boolean(process?.rm_wire);
+  // RM wire ON but prime process has no rm_items → allow All RM pick (same as Engineering fallback).
+  const needsAllRm = hasRm && !mappedRmItems.length;
+  const [allRmFallback, setAllRmFallback] = useState([]);
+
+  useEffect(() => {
+    if (!needsAllRm || disabled) {
+      setAllRmFallback([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await productionErpHelpers.getRmItemsViews({
+          permission_module: MODULE,
+          permission_action: "view",
+          page: 1,
+          limit: 5000,
+        });
+        if (!cancelled) setAllRmFallback(mapErpRmItems(res?.data));
+      } catch {
+        if (!cancelled) setAllRmFallback([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [needsAllRm, disabled, pick.process_id]);
+
+  const effectiveRmMode = needsAllRm ? "all" : rmSelectionMode;
+  const rmOpts = buildRmOptions(mappedRmItems, effectiveRmMode, allRmFallback);
   const selectedRmKey = (pick.rm_item_dcodes || [])[0];
   const rmValue = rmListHasKey(rmOpts, selectedRmKey) ? String(selectedRmKey) : "";
   const mappedRmOrder = mappedRmItems.map((m) => rmOptionKey(m));
-  const hasRm = Boolean(process?.rm_wire);
-  const rmDisabled = disabled || !process || !rmOpts.length || rmSelectionMode === "first";
+  // "first" lock only when mapped wires exist; empty mapping must stay selectable.
+  const rmDisabled =
+    disabled || !process || !rmOpts.length || (rmSelectionMode === "first" && mappedRmItems.length > 0 && !needsAllRm);
   const selectedMachines = (process?.machines || []).filter((m) =>
     (pick.machine_ids || []).map(Number).includes(Number(m.machine_id))
   );
@@ -1882,12 +1915,12 @@ function StageRow({
     return idx >= 0 ? getSuperAdminRowRmColor(idx) : null;
   };
 
-  // Pick empty but mapped RM exists → auto first wire (once; no loop after pick fills).
+  // Mapped RM exists + pick empty → auto first wire. All-RM fallback: user must pick (no auto).
   useEffect(() => {
-    if (disabled || !rmOpts.length || rmListHasKey(rmOpts, selectedRmKey)) return;
+    if (disabled || needsAllRm || !rmOpts.length || rmListHasKey(rmOpts, selectedRmKey)) return;
     onChange({ rm_item_dcodes: [rmOpts[0].rm_item_dcode ?? rmOpts[0].id] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, pick.process_id, rmOpts.length, selectedRmKey]);
+  }, [disabled, needsAllRm, pick.process_id, rmOpts.length, selectedRmKey]);
 
   return (
     <tr>
@@ -1922,13 +1955,13 @@ function StageRow({
       </td>
       <td className={TD}>
         {hasRm ? (
-          // Only process-mapped RMs (priority order). SA/SP1 can switch; others locked to first.
-          <div className="min-w-0">
+          // Mapped RMs from prime process; if none → All RM master (user picks).
+          <div className="min-w-0 w-full max-w-full">
             <SearchableSelect
-              key={`r-${pick.process_id}-${rmSelectionMode}`}
+              key={`r-${pick.process_id}-${effectiveRmMode}-${rmOpts.length}`}
               value={rmValue}
               onChange={(id) => {
-                if (rmSelectionMode === "first") return;
+                if (rmSelectionMode === "first" && mappedRmItems.length > 0 && !needsAllRm) return;
                 if (id == null || id === "") {
                   onChange({ rm_item_dcodes: [] });
                   return;
@@ -1946,9 +1979,18 @@ function StageRow({
               showDuplicateSubLabel
               preserveApiOrder
               usePortal
+              labelOnlyDisplay
               disabled={rmDisabled}
-              placeholder={rmOpts.length ? "Search RM wire…" : "No RM mapping"}
-              emptyMessage={rmOpts.length ? "No match" : "No RM mapping"}
+              placeholder={
+                needsAllRm
+                  ? rmOpts.length
+                    ? "All RM…"
+                    : "Loading RM…"
+                  : rmOpts.length
+                    ? "Search RM wire…"
+                    : "No RM mapping"
+              }
+              emptyMessage={rmOpts.length ? "No match" : needsAllRm ? "No RM in master" : "No RM mapping"}
               heightClass="h-8"
               getOptionStyle={(item) => {
                 const c = rmOptionColor(item);
@@ -1990,9 +2032,9 @@ function StageRow({
 /** Select from a fixed list (label = placeholder; the table header names the column). `multiple` → arrays of ids. */
 function ListSelect({ label, options, value, disabled, onChange, multiple = false }) {
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 w-full max-w-full">
       <SearchableSelect
-        {...(multiple ? { multiple: true, showTags: true, maxVisibleTags: 6 } : {})}
+        {...(multiple ? { multiple: true, showTags: true, maxVisibleTags: 4 } : {})}
         value={multiple ? value || [] : value ?? ""}
         onChange={(v) =>
           multiple
