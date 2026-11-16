@@ -37,6 +37,15 @@ export function manageTrayEntryTypeLabel(entryType) {
   return MANAGE_TRAY_OP_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1);
 }
 
+/** Same accents as ManageTrayStartModal: Assign sky · Reassign indigo · Receive emerald */
+export function manageTrayEntryTypeTone(entryType) {
+  const key = String(entryType ?? "").trim().toLowerCase();
+  if (key === "reassign") return "text-indigo-800 bg-indigo-50 border-indigo-200";
+  if (key === "receive") return "text-emerald-800 bg-emerald-50 border-emerald-200";
+  // assign / link / submit / default
+  return "text-sky-900 bg-sky-50 border-sky-200";
+}
+
 export function manageTrayRegisterHint(data) {
   const reg = data?.register_id ?? data?.id;
   const head = reg != null ? `#${reg}` : "Register";

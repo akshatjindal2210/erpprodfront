@@ -51,8 +51,12 @@ export function middleware(request) {
 
   if (token && isAuthPage) {
     const redirectParam = request.nextUrl.searchParams.get("redirect");
-    if (redirectParam && !redirectParam.startsWith("/login")) {
-      return NextResponse.redirect(new URL(redirectParam, request.url));
+    if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("/login")) {
+      // Same-origin only: rejects `//host`, `/\host` and absolute URLs (open redirect).
+      const dest = new URL(redirectParam, request.url);
+      if (dest.origin === request.nextUrl.origin) {
+        return NextResponse.redirect(dest);
+      }
     }
     return NextResponse.redirect(new URL("/home", request.url));
   }

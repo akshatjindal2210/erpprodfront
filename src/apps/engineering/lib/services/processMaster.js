@@ -26,8 +26,7 @@ export const processMasterService = {
   getViews: (params = {}) => {
     const { permission_module, permission_action = "view", ...rest } = params;
     if (!permission_module) return missingHelperPage("getViews");
-    const connectivityOn = rest.filters?.connectivity === true || rest.filters?.connectivity === "true" || rest.filters?.connectivity === "1";
-    return api(`${ENDPOINTS.PROCESS_MASTER.HELPER}${connectivityOn ? "?connectivity=true" : ""}`, {
+    return api(ENDPOINTS.PROCESS_MASTER.HELPER, {
       method: "POST",
       body: { permission_module, permission_action, ...rest },
     }).then(keepApiOrder);

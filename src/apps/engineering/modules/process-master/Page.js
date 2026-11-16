@@ -21,6 +21,7 @@ import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
+import { stageMeta } from "./processStages";
 
 const MODULE = ENG_MODULES.PROCESS_MASTER;
 const DEFAULT_PARAMS = { pageSize: 1000, status: "all", active: "active", sortKey: "proccode", sortDir: "desc" };
@@ -38,7 +39,6 @@ const PROCESS_FLAG_LABELS = [
   { key: "jobwork", label: "Jobwork" },
   { key: "multi_jc", label: "Multi JC" },
   { key: "rework", label: "Rework" },
-  { key: "connectivity", label: "Connectivity" },
   { key: "default_mc", label: "Default MC" },
   { key: "bd_map", label: "BD Map" },
 ];
@@ -136,13 +136,10 @@ export default function ProcessMasterPage() {
         {Number(v) > 0 ? `L${v}` : "Master"}
       </span>
     ), { width: "70px" }],
-    ["Stage", "stage", (v) => (
-      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
-        v === "START" ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-          : v === "END" ? "bg-rose-50 text-rose-700 border-rose-100"
-            : "bg-slate-50 text-slate-600 border-slate-100"
-      }`}>{v || "MID"}</span>
-    ), { width: "90px", align: "center" }],
+    ["Stage", "stage", (v) => {
+      const { label, tone } = stageMeta(v);
+      return <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${tone}`}>{label}</span>;
+    }, { width: "110px", align: "center" }],
     ["Options", "multi_jc", (_v, row) => {
       const on = PROCESS_FLAG_LABELS.filter(({ key }) => row[key]);
       if (!on.length) return <span className="text-[10px] text-slate-400">—</span>;

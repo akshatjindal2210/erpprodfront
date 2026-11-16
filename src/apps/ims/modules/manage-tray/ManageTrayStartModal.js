@@ -81,7 +81,6 @@ export default function ManageTrayStartModal({ open, onClose, onStartPending, on
   const close = () => onClose?.();
 
   const finish = () => {
-    onDone?.();
     close();
   };
 

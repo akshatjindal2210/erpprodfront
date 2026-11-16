@@ -14,6 +14,7 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { ERR_INPUT, OK_INPUT, FormLabel } from "@/ui/common/Constants";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_KEEP_PENDING, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
+import { PROCESS_STAGES, DEFAULT_STAGE, toStage } from "./processStages";
 
 const FIELD_ORDER = ["procname", "parent_id", "stage", "deptname"];
 const FIELD_INPUT_CLASS =
@@ -31,7 +32,6 @@ const FLAG_FIELDS = [
   { key: "jobwork", label: "Jobwork" },
   { key: "multi_jc", label: "Multiple Machine" },
   { key: "rework", label: "Rework" },
-  { key: "connectivity", label: "Connectivity" },
   { key: "default_mc", label: "Default MC" },
   { key: "bd_map", label: "Breakdown Mapping" },
 ];
@@ -39,7 +39,7 @@ const FLAG_FIELDS = [
 const INITIAL_FORM = {
   procname: "",
   parent_id: null,
-  stage: "MID",
+  stage: DEFAULT_STAGE,
   multi_jc: false,
   default_mc: false,
   rm_wire: false,
@@ -49,7 +49,6 @@ const INITIAL_FORM = {
   rework: false,
   inhouse: false,
   jobwork: false,
-  connectivity: false,
   bd_map: false,
   is_active: true,
   deptname: "",
@@ -108,7 +107,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
         setForm({
           procname: isClone ? `${editData.procname || ""}`.trim() : editData.procname || "",
           parent_id: editData.parent_id || null,
-          stage: editData.stage || "MID",
+          stage: toStage(editData.stage),
           multi_jc: !!editData.multi_jc,
           default_mc: !!editData.default_mc,
           rm_wire: !!editData.rm_wire,
@@ -118,7 +117,6 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
           rework: !!editData.rework,
           inhouse: !!editData.inhouse,
           jobwork: !!editData.jobwork,
-          connectivity: !!editData.connectivity,
           bd_map: !!editData.bd_map,
           is_active: editData.is_active !== false,
           deptname: editData.deptname || editData.pattern || "",
@@ -195,7 +193,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
       const payload = {
         procname: form.procname.trim(),
         parent_id: form.parent_id || null,
-        stage: form.stage || "MID",
+        stage: toStage(form.stage),
         multi_jc: !!form.multi_jc,
         default_mc: !!form.default_mc,
         rm_wire: !!form.rm_wire,
@@ -205,7 +203,6 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
         rework: !!form.rework,
         inhouse: !!form.inhouse,
         jobwork: !!form.jobwork,
-        connectivity: !!form.connectivity,
         bd_map: !!form.bd_map,
         is_active: form.is_active !== false,
         deptname: form.deptname?.trim() || null,
@@ -352,12 +349,12 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
             <select
               data-field="stage"
               value={form.stage}
-              onChange={(e) => handleChange("stage", e.target.value)}
+              onChange={(e) => handleChange("stage", toStage(e.target.value))}
               className={`${OK_INPUT} ${FIELD_INPUT_CLASS} w-full`}
             >
-              <option value="START">START</option>
-              <option value="MID">MID</option>
-              <option value="END">END</option>
+              {PROCESS_STAGES.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
 

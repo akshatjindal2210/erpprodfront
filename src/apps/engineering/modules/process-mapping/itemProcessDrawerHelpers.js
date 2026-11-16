@@ -19,9 +19,11 @@ export function useItemProcessDrawerMode(mode) {
   const isEdit = mode === "edit";
   const isView = mode === "view";
   const isApprove = mode === "approve";
+  const isClone = mode === "clone";
   const isForm = !isView;
-  const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : "add";
-  return { isEdit, isView, isApprove, isForm, sopPermissionType, itemLocked: isEdit || isApprove };
+  // SOP / helper action matches the button permission that opened the drawer
+  const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : isView ? "view" : "add";
+  return { isEdit, isView, isApprove, isClone, isForm, sopPermissionType, itemLocked: isEdit || isApprove };
 }
 
 export function ItemProcessEditBanner({ show }) {
@@ -81,6 +83,7 @@ export function ItemProcessApprovalPanel({ showApproval, isApprove, isEdit, canA
   const hint =
     isApprove ? "Use Keep Pending to save as draft, or Approve to authorize."
     : isEdit && canApprove ? "Use Save to keep as draft, or Save & Approve to authorize."
+    : !canApprove ? "This entry will require authorization before becoming active."
     : null;
   if (!hint) return null;
   return (
@@ -115,9 +118,11 @@ export function ItemProcessDrawerFooter({ isView, isApprove, isEdit, canApprove,
           <FooterBtn loading={loading} active={activeSubmit === "keep_pending"} className={IMS_DRAWER_BTN_KEEP_PENDING} onClick={() => onSave(false, "keep_pending")}>
             {loading && activeSubmit === "keep_pending" ? "Saving..." : "Keep Pending"}
           </FooterBtn>
-          <FooterBtn loading={loading} active={activeSubmit === "approve"} className={IMS_DRAWER_BTN_APPROVE} onClick={() => onSave(true, "approve")}>
-            <Shield size={18} /> Approve
-          </FooterBtn>
+          {canApprove ? (
+            <FooterBtn loading={loading} active={activeSubmit === "approve"} className={IMS_DRAWER_BTN_APPROVE} onClick={() => onSave(true, "approve")}>
+              <Shield size={18} /> Approve
+            </FooterBtn>
+          ) : null}
         </>
       ) : (
         <>
@@ -135,8 +140,16 @@ export function ItemProcessDrawerFooter({ isView, isApprove, isEdit, canApprove,
   );
 }
 
-export async function persistItemProcessPlan({ service, editData, isEdit, isApprove, itemDcode, stages, connectingProcessId, statusOverride, draftApproved, wasAuthorized, canApprove }) {
-  const invalid = validateStages(stages) || (connectingProcessId !== undefined && !Number(connectingProcessId) ? "Select a connecting stage." : null);
+export async function persistItemProcessPlan({
+  service, editData, isEdit, isApprove, itemDcode, stages, connectingProcessId,
+  trailingRequiredLabel = "Connecting Stage",
+  allowEmptyStages = false,
+  /** Add/clone picked an item that already has a plan — must call /update (needs edit). */
+  existingPlanId = null,
+  statusOverride, draftApproved, wasAuthorized, canApprove,
+}) {
+  const invalid = validateStages(stages, { allowEmpty: allowEmptyStages })
+    || (connectingProcessId !== undefined && !Number(connectingProcessId) ? `Select a ${String(trailingRequiredLabel).toLowerCase()}.` : null);
   if (invalid) {
     const err = new Error(invalid);
     err.isValidation = true;
@@ -144,14 +157,15 @@ export async function persistItemProcessPlan({ service, editData, isEdit, isAppr
   }
   let finalApproved = !!draftApproved;
   if (statusOverride !== null) finalApproved = statusOverride;
-  else if (isEdit && wasAuthorized) finalApproved = false;
+  else if ((isEdit || existingPlanId) && wasAuthorized) finalApproved = false;
 
   const process = buildProcessPayload(stages, itemDcode);
   if (connectingProcessId !== undefined) process.connecting_process_id = connectingProcessId || null;
   const body = { item_dcode: itemDcode, process };
-  const isUpdate = isEdit || isApprove;
-  const res = isUpdate ? await service.update(editData.id, body) : await service.create(body);
-  const id = Number(isUpdate ? editData.id : res?.data?.id);
+  const updateId = Number(isEdit || isApprove ? editData?.id : existingPlanId) || 0;
+  const isUpdate = updateId > 0;
+  const res = isUpdate ? await service.update(updateId, body) : await service.create(body);
+  const id = Number(isUpdate ? updateId : res?.data?.id);
   if (finalApproved && id && canApprove) await service.approve(id, true);
   return res;
 }

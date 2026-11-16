@@ -32,7 +32,13 @@ import {
   persistItemProcessPlan,
   useItemProcessDrawerMode,
 } from "@/apps/engineering/modules/process-mapping/itemProcessDrawerHelpers";
+import { PROCESS_STAGE } from "@/apps/engineering/modules/process-master/processStages";
 
+/**
+ * Prime → stages + last Connecting (CONNECTIVITY).
+ * FG → stages (START/MID/END). If stages already have END (e.g. Packing in Stage 1) → no End block.
+ * Else after a process is picked → End Stage (END) required, same pattern as Connecting.
+ */
 const CFG = {
   prime: {
     module: ENG_MODULES.PRIME_ITEM_MASTER,
@@ -40,11 +46,15 @@ const CFG = {
     helpers: primeItemMasterHelpers,
     itemLabel: "Prime Item",
     accent: "indigo",
-    processFilters: { prime: true },
+    processFilters: { prime: true, stages: [PROCESS_STAGE.START, PROCESS_STAGE.MID, PROCESS_STAGE.END] },
+    trailingStage: PROCESS_STAGE.CONNECTIVITY,
+    trailingLabel: "Connecting Stage",
+    trailingBadge: "C",
     planKey: "prime_process",
     saveMsg: "Prime process saved.",
     pickMsg: "Select a prime item.",
     existsToast: "This item already has a prime process — saving will update it.",
+    existsNoEditToast: "This item already has a prime process. You need edit permission to change it.",
     viewDesc: "Prime item process",
     formDesc: "Prime item → stages → processes → machines + RM",
   },
@@ -54,12 +64,16 @@ const CFG = {
     helpers: finishProcessMasterHelpers,
     itemLabel: "Finish Item",
     accent: "emerald",
-    processFilters: { fg: true },
+    processFilters: { fg: true, stages: [PROCESS_STAGE.START, PROCESS_STAGE.MID, PROCESS_STAGE.END] },
+    trailingStage: PROCESS_STAGE.END,
+    trailingLabel: "End Stage",
+    trailingBadge: "E",
     planKey: "fg_process",
     primeKey: "prime_process",
     saveMsg: "Finish process saved.",
     pickMsg: "Select a finish item.",
     existsToast: "This item already has a finish process — saving will update it.",
+    existsNoEditToast: "This item already has a finish process. You need edit permission to change it.",
     primeMissingMsg: "No prime process for this item's prime item. Save and approve it in Prime Process Master first.",
     viewDesc: "Finish item process",
     formDesc: "Finish item → prime (locked) → finish stages",
@@ -72,7 +86,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const isFg = kind === "fg";
   const canAccess = useCanAccess();
   const canApprove = canAccess(c.module, "authorize").allowed;
-  const { isEdit, isView, isApprove, isForm, sopPermissionType, itemLocked } = useItemProcessDrawerMode(mode === "clone" ? "add" : mode);
+  const canAdd = canAccess(c.module, "add").allowed;
+  const canEdit = canAccess(c.module, "edit").allowed;
+  const { isEdit, isView, isApprove, isForm, sopPermissionType, itemLocked } = useItemProcessDrawerMode(mode);
   const isClone = mode === "clone";
   const PERMS = helperPerms(c.module, sopPermissionType);
 
@@ -86,12 +102,16 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [connectingProcessId, setConnectingProcessId] = useState(null);
   const [connectingName, setConnectingName] = useState("");
   const [primeConnectingId, setPrimeConnectingId] = useState(null);
+  const [primeConnectingName, setPrimeConnectingName] = useState("");
   const [rmSelectable, setRmSelectable] = useState(null);
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
+  /** Add/clone: plan id if the picked item already has a row (update needs edit). */
+  const [existingPlanId, setExistingPlanId] = useState(null);
+  const [existingApproved, setExistingApproved] = useState(false);
 
-  // Finish: prime (+ connecting) processes are reserved — cannot pick again.
+  // Finish: prime (+ connecting) reserved — cannot pick again.
   const reservedIds = useMemo(() => {
     if (!isFg) return [];
     const ids = primeStages.flatMap((s) => asList(s.processIds));
@@ -99,12 +119,36 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     return ids;
   }, [isFg, primeStages, primeConnectingId]);
 
+  const applyTrailing = (plan) => {
+    const cid = Number(plan?.connecting_process_id);
+    setConnectingProcessId(cid > 0 ? cid : null);
+    setConnectingName(plan?.connecting_process_name || "");
+  };
+
+  const stagesHaveEnd = useMemo(
+    () => asList(stages).some((s) => asList(s.processes).some((p) => Number(p?.stage) === PROCESS_STAGE.END)),
+    [stages]
+  );
+  const stagesHaveProcess = useMemo(
+    () => asList(stages).some((s) => asList(s.processes).length > 0),
+    [stages]
+  );
+  // Prime: always Connecting. FG: End Stage only when stages have a process but no END yet.
+  const hasTrailing = isFg ? stagesHaveProcess && !stagesHaveEnd : c.trailingStage != null;
+
+  // FG: Stage 1 itself is END → drop End Stage pick.
+  useEffect(() => {
+    if (!isFg || !stagesHaveEnd) return;
+    setConnectingProcessId(null);
+    setConnectingName("");
+  }, [isFg, stagesHaveEnd]);
+
   const applyPrimeMeta = (row, rm) => {
     setPrimeItemCode(row?.prime_item_code || null);
     setPrimeStages(asList(row?.[c.primeKey]?.stages).length ? stagesFromJson(row[c.primeKey], rm) : []);
-    setConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
     const pcid = Number(row?.[c.primeKey]?.connecting_process_id);
     setPrimeConnectingId(pcid > 0 ? pcid : null);
+    setPrimeConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
   };
 
   const applyRow = (row) => {
@@ -113,10 +157,10 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     if (isFg) {
       applyPrimeMeta(row, rm);
       setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : [createNewStage()]);
+      applyTrailing(row?.[c.planKey]);
     } else {
       setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : []);
-      const cid = Number(row?.[c.planKey]?.connecting_process_id);
-      setConnectingProcessId(cid > 0 ? cid : null);
+      applyTrailing(row?.[c.planKey]);
       setPrimeConnectingId(null);
     }
   };
@@ -128,6 +172,12 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     return () => { alive = false; };
   }, [open]);
 
+  const notifyExistingPlan = (planId) => {
+    if (!(Number(planId) > 0)) return;
+    if (canEdit || canApprove) toast.info(c.existsToast);
+    else toast.error(c.existsNoEditToast);
+  };
+
   useEffect(() => {
     if (!open) {
       setItemDcode(null);
@@ -138,17 +188,24 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setConnectingProcessId(null);
       setConnectingName("");
       setPrimeConnectingId(null);
+      setPrimeConnectingName("");
       setDraftApproved(false);
+      setExistingPlanId(null);
+      setExistingApproved(false);
       cloneStagesRef.current = null;
       return;
     }
     if ((isEdit || isView || isApprove) && editData?.item_dcode != null) {
       setItemDcode(editData.item_dcode);
+      setExistingPlanId(editData.id || null);
+      setExistingApproved(editData.is_approved === true);
       applyRow(editData);
       return;
     }
     if (isClone && editData) {
       setItemDcode(null);
+      setExistingPlanId(null);
+      setExistingApproved(false);
       applyRow(editData);
       cloneStagesRef.current = asList(editData?.[c.planKey]?.stages);
       setDraftApproved(false);
@@ -160,6 +217,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     const seeded = isClone ? cloneStagesRef.current : null;
 
     if (!itemDcode) {
+      setExistingPlanId(null);
+      setExistingApproved(false);
       if (!seeded) {
         setDefaultRm([]);
         setPrimeItemCode(null);
@@ -168,6 +227,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         setConnectingProcessId(null);
         setConnectingName("");
         setPrimeConnectingId(null);
+        setPrimeConnectingName("");
       }
       return;
     }
@@ -180,6 +240,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setConnectingProcessId(null);
       setConnectingName("");
       setPrimeConnectingId(null);
+      setPrimeConnectingName("");
+      setExistingPlanId(null);
+      setExistingApproved(false);
     }
 
     let alive = true;
@@ -188,6 +251,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         const res = await c.service.getByItem(itemDcode);
         const row = res?.data;
         if (!alive) return;
+        const planId = Number(row?.id) > 0 ? Number(row.id) : null;
+        setExistingPlanId(planId);
+        setExistingApproved(planId ? row?.is_approved === true : false);
 
         if (seeded) {
           // Clone: keep stages/machines; RM wire from the *target* item (force replace source RM).
@@ -196,11 +262,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
           if (isFg) applyPrimeMeta(row, rm);
           const mapped = seeded.length ? stagesFromJson({ stages: seeded }) : [createNewStage()];
           setStages(stampItemRmOnStages(mapped, rm, { force: true }));
-          if (!isFg) {
-            const cid = Number(editData?.[c.planKey]?.connecting_process_id);
-            setConnectingProcessId(cid > 0 ? cid : null);
-          }
-          if (row?.id) toast.info(c.existsToast);
+          applyTrailing(editData?.[c.planKey]);
+          notifyExistingPlan(planId);
           return;
         }
 
@@ -210,13 +273,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         if (isFg) applyRow(row);
         else if (asList(row[c.planKey]?.stages).length) {
           setStages(stagesFromJson(row[c.planKey], rm));
-          const cid = Number(row[c.planKey]?.connecting_process_id);
-          setConnectingProcessId(Number.isFinite(cid) && cid > 0 ? cid : null);
-          toast.info(c.existsToast);
+          applyTrailing(row[c.planKey]);
         } else {
           setStages((prev) => stampItemRmOnStages(prev, rm));
         }
-        if (isFg && row.id) toast.info(c.existsToast);
+        if (planId && (isFg || asList(row[c.planKey]?.stages).length)) notifyExistingPlan(planId);
       } catch (err) {
         if (alive && isFg) toast.error(err?.message || "Could not load the prime process of this item.");
       }
@@ -227,6 +288,15 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const handleSave = async (statusOverride = null, actionKey = "save") => {
     if (!itemDcode) return toast.info(c.pickMsg);
     if (isFg && !primeStages.length) return toast.info(c.primeMissingMsg);
+    const isAddLike = isClone || mode === "add";
+    // Permission: add → create · existing item → edit · edit/authorize → update · authorize → approve
+    if (isAddLike) {
+      if (!canAdd) return toast.error("You do not have add permission.");
+      if (existingPlanId && !canEdit && !canApprove) return toast.error(c.existsNoEditToast);
+    } else if (isEdit || isApprove) {
+      if (!canEdit && !canApprove) return toast.error("You do not have edit or authorize permission.");
+    }
+    if (statusOverride === true && !canApprove) return toast.error("You do not have authorize permission.");
     if (!sopAckRef.current?.assertAcknowledged()) return;
     setActiveSubmit(actionKey);
     setLoading(true);
@@ -238,10 +308,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         isApprove: isClone ? false : isApprove,
         itemDcode,
         stages,
-        ...(isFg ? {} : { connectingProcessId }),
+        ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
+        existingPlanId: isAddLike && existingPlanId && (canEdit || canApprove) ? existingPlanId : null,
         statusOverride,
-        draftApproved,
-        wasAuthorized: !isClone && editData?.is_approved === true,
+        draftApproved: canApprove ? draftApproved : false,
+        wasAuthorized: isAddLike ? existingApproved : editData?.is_approved === true,
         canApprove,
       });
       toast.success(res?.message || c.saveMsg);
@@ -291,12 +362,30 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             <ProcessItemHeader label={c.itemLabel} itemCode={editData?.item_code} itemDesc={editData?.item_desc} accent={c.accent} />
             {isFg ? (
               <>
-                <ProcessMappingView title={primeTitle} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={connectingName} />
+                <ProcessMappingView title={primeTitle} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
                 <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
-                <ProcessMappingView title="Finish process" stages={stages} defaultRm={defaultRm} accent="emerald" emptyHint="No finish process saved." />
+                <ProcessMappingView
+                  title="Finish process"
+                  stages={stages}
+                  defaultRm={defaultRm}
+                  accent="emerald"
+                  emptyHint="No finish process saved."
+                  connectingName={connectingName || undefined}
+                  connectingLabel={c.trailingLabel}
+                  connectingBadge={c.trailingBadge}
+                />
               </>
             ) : (
-              <ProcessMappingView title="Prime process" stages={stages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process saved." />
+              <ProcessMappingView
+                title="Prime process"
+                stages={stages}
+                defaultRm={defaultRm}
+                accent="indigo"
+                emptyHint="No prime process saved."
+                connectingName={connectingName}
+                connectingLabel={c.trailingLabel}
+                connectingBadge={c.trailingBadge}
+              />
             )}
           </>
         ) : (
@@ -321,7 +410,10 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             {itemDcode && (
               <>
                 {isFg ? (
-                  <ProcessMappingView title={`${primeTitle} (locked)`} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={connectingName} />
+                  <>
+                    <ProcessMappingView title={`${primeTitle} (locked)`} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
+                    <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
+                  </>
                 ) : null}
                 <div className="space-y-1">
                   <p className={`text-[10px] font-black uppercase tracking-wide ${isFg ? "text-emerald-700" : "text-indigo-700"}`}>
@@ -338,7 +430,15 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                     processSelectMode="tags"
                     processFilters={c.processFilters}
                     reservedIds={reservedIds}
-                    {...(isFg ? {} : { connectingId: connectingProcessId, onConnectingChange: setConnectingProcessId })}
+                    {...(hasTrailing
+                      ? {
+                          connectingId: connectingProcessId,
+                          onConnectingChange: setConnectingProcessId,
+                          trailingStage: c.trailingStage,
+                          trailingLabel: c.trailingLabel,
+                          trailingBadge: c.trailingBadge,
+                        }
+                      : {})}
                   />
                 </div>
               </>

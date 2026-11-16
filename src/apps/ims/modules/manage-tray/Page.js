@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "react-toastify";
 import { manageTrayService } from "@/apps/ims/lib/services/manageTray";
-import { isManageTrayInUse, manageTrayEntryTypeLabel, manageTrayLinkProgress, manageTrayRegisterHint, manageTrayStatusMeta } from "@/apps/ims/lib/helpers/manageTrayHelper";
+import { isManageTrayInUse, manageTrayEntryTypeLabel, manageTrayEntryTypeTone, manageTrayLinkProgress, manageTrayRegisterHint, manageTrayStatusMeta } from "@/apps/ims/lib/helpers/manageTrayHelper";
 import ManageTrayLinkModal from "@/apps/ims/modules/manage-tray/ManageTrayLinkModal";
 import ManageTrayStartModal from "@/apps/ims/modules/manage-tray/ManageTrayStartModal";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
@@ -442,11 +442,14 @@ export default function ManageTrayPage() {
     base.push([
       "Type",
       "type",
-      (v, row) => (
-        <span className="text-[10px] font-black uppercase text-violet-700 bg-violet-50 px-1.5 py-0.5 border border-violet-100">
-          {manageTrayEntryTypeLabel(v ?? row?.entry_type)}
-        </span>
-      ),
+      (v, row) => {
+        const raw = v ?? row?.entry_type;
+        return (
+          <span className={`text-[10px] font-black uppercase px-1.5 py-0.5 border ${manageTrayEntryTypeTone(raw)}`}>
+            {manageTrayEntryTypeLabel(raw)}
+          </span>
+        );
+      },
       { width: "84px", fixed: true },
     ]);
     base.push(
@@ -787,8 +790,8 @@ export default function ManageTrayPage() {
         open={startOpen}
         onClose={() => setStartOpen(false)}
         onDone={() => {
+          toast.success("Saved successfully.");
           void load();
-          toast.info("List refreshed. Check Registered for saved links.", { autoClose: 3500 });
         }}
         onStartPending={(row) => {
           setLinkRecord(row);

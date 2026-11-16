@@ -6,6 +6,7 @@ import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
+import { PROCESS_STAGE } from "@/apps/engineering/modules/process-master/processStages";
 
 export const SELECT_H = "h-8";
 
@@ -101,6 +102,7 @@ export function stagesFromJson(processJson, itemRm = null) {
       return {
         process_id: p.process_id,
         process_name: p.process_name || `Process ${p.process_id}`,
+        stage: Number(p.stage) || null,
         ...flags,
         all_mc: allMc,
         machines: allMc
@@ -149,11 +151,11 @@ function processFlagBadges(item) {
   return badges;
 }
 
-/** First problem in the stages (toast text), else null. */
-export function validateStages(stages) {
-  if (!asList(stages).length) return "Add at least one stage.";
-  for (const [sIdx, stage] of stages.entries()) {
-    if (!stage.processes.length) return `Select at least one process in Stage ${sIdx + 1}.`;
+/** First problem in the stages (toast text), else null. `allowEmpty` → FG end-only plans OK. */
+export function validateStages(stages, { allowEmpty = false } = {}) {
+  const filled = asList(stages).filter((s) => asList(s.processes).length > 0);
+  if (!filled.length) return allowEmpty ? null : "Add at least one stage.";
+  for (const [sIdx, stage] of filled.entries()) {
     const missing = stage.processes.find((p) => needsMachines(p) && !asList(p.machines).length);
     if (missing) return `Select at least one machine for ${missing.process_name} (Stage ${sIdx + 1}).`;
   }
@@ -182,7 +184,7 @@ export function buildProcessPayload(stages, itemDcode) {
   };
 }
 
-/** Stage editor. Same process id once only — other stages, connecting, or `reservedIds` (prime → finish). */
+/** Stage editor. Same process id once only — other stages, trailing, or `reservedIds` (prime → finish). */
 export default function ProcessStagesBlock({
   stages,
   onChange,
@@ -197,6 +199,10 @@ export default function ProcessStagesBlock({
   processFilters = null,
   connectingId = null,
   onConnectingChange = null,
+  /** Last picker only by stage: 4 CONNECTIVITY (prime) · 3 END (fg) */
+  trailingStage = PROCESS_STAGE.CONNECTIVITY,
+  trailingLabel = "Connecting Stage",
+  trailingBadge = "C",
   reservedIds = null,
 }) {
   const setStages = (next) => onChange(typeof next === "function" ? next(stages) : next);
@@ -206,13 +212,20 @@ export default function ProcessStagesBlock({
     ...(connectingValue ? [String(connectingValue)] : []),
     ...stages.flatMap((s) => asList(s.processIds).map(String)),
   ]);
+  // Keep trailing picker on the same prime/fg flag as stage pickers (not stage-only).
+  const trailingQuery = {
+    approved: true,
+    stage: trailingStage,
+    ...(processFilters?.prime === true ? { prime: true } : {}),
+    ...(processFilters?.fg === true ? { fg: true } : {}),
+  };
 
-  // Connecting: exactly 1 free option → auto-select; 2+ → user picks.
+  // Trailing always visible; exactly 1 free option → auto-select; 2+ → user picks.
   useEffect(() => {
-    if (readOnly || !onConnectingChange || connectingValue || !stages.some((s) => asList(s.processes).length)) return;
+    if (readOnly || !onConnectingChange || connectingValue) return;
     let ok = true;
     processMasterService
-      .getViews({ page: 1, limit: 50, ...perms, filters: { approved: true, connectivity: true } })
+      .getViews({ page: 1, limit: 50, ...perms, filters: trailingQuery })
       .then((res) => {
         const ids = asList(res?.data)
           .map((r) => Number(r?.proccode ?? r?.id))
@@ -223,7 +236,7 @@ export default function ProcessStagesBlock({
     return () => {
       ok = false;
     };
-  }, [connectingValue, readOnly, onConnectingChange, stages, perms, reservedIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connectingValue, readOnly, onConnectingChange, stages, perms, reservedIds, trailingStage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accentBorder = accent === "emerald" ? "border-emerald-200" : "border-indigo-200";
   const accentHead = accent === "emerald" ? "bg-emerald-50/60 border-emerald-100" : "bg-indigo-50/60 border-indigo-100";
@@ -253,8 +266,9 @@ export default function ProcessStagesBlock({
           const existing = currentMap.get(idStr);
           const row = newRowsMap.get(idStr);
           const name = row?.procname || row?.name || existing?.process_name || `Process ${id}`;
+          const stage = Number(row?.stage ?? existing?.stage) || null;
           if (existing) {
-            return { ...existing, process_name: name };
+            return { ...existing, process_name: name, stage: stage ?? existing.stage };
           }
           // Flags come from Process Master (helper row). RM wire OFF → this process gets no RM items.
           // Default MC ON → start with All (saved as flag, not every machine id).
@@ -263,6 +277,7 @@ export default function ProcessStagesBlock({
           return {
             process_id: id,
             process_name: name,
+            stage,
             ...flags,
             all_mc: defaultMc,
             machines: defaultMc ? [allMcOption()] : [],
@@ -488,40 +503,53 @@ export default function ProcessStagesBlock({
         </button>
       )}
 
-      {typeof onConnectingChange === "function" && stages.some((s) => asList(s.processes).length > 0) ? (
-        <div className={`overflow-visible rounded-md border bg-white ${accentBorder}`}>
-          <div className="space-y-1 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">
-              Connecting Stage<span className="text-rose-500"> *</span>
-            </p>
-            <SearchableSelect
-              heightClass={SELECT_H}
-              disabled={readOnly}
-              preserveApiOrder
-              usePortal
-              value={connectingValue}
-              placeholder="Pick a process…"
-              onChange={(id) => onConnectingChange(id || null)}
-              fetchService={(params) =>
-                processMasterService.getViews({
-                  ...params,
-                  ...perms,
-                  filters: { approved: true, connectivity: true },
-                })
-              }
-              getByIdService={async (id) => {
-                const res = await processMasterService.getViewById(id, perms);
-                return res?.data ?? null;
-              }}
-              dataKey="proccode"
-              labelKey="procname"
-              subLabelKey="path_label"
-              showDuplicateSubLabel
-              labelOnlyDisplay
-              isOptionDisabled={(item) => blocked(-1, item)}
-              getOptionDisabledLabel={() => "Already used"}
-              getOptionBadges={processFlagBadges}
-            />
+      {typeof onConnectingChange === "function" ? (
+        <div>
+          {(stages.some((s) => asList(s.processes).length > 0) || stages.length > 0) && (
+            <div className="flex justify-center py-0.5 text-slate-300">
+              <ArrowDown size={14} />
+            </div>
+          )}
+          <div className={`overflow-visible rounded-md border bg-white ${accentBorder}`}>
+            <div className={`flex items-center gap-2 border-b px-2.5 py-1.5 ${accentHead}`}>
+              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${accentBadge}`}>
+                {trailingBadge}
+              </span>
+              <span className={`min-w-0 flex-1 text-[10px] font-black uppercase tracking-wide ${accentText}`}>
+                {trailingLabel}<span className="text-rose-500"> *</span>
+              </span>
+            </div>
+            <div className="space-y-1 px-2.5 py-2">
+              <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Process</p>
+              <SearchableSelect
+                heightClass={SELECT_H}
+                disabled={readOnly}
+                preserveApiOrder
+                usePortal
+                value={connectingValue}
+                placeholder={`Pick a ${String(trailingLabel).toLowerCase()} process…`}
+                onChange={(id) => onConnectingChange(id || null)}
+                fetchService={(params) =>
+                  processMasterService.getViews({
+                    ...params,
+                    ...perms,
+                    filters: trailingQuery,
+                  })
+                }
+                getByIdService={async (id) => {
+                  const res = await processMasterService.getViewById(id, perms);
+                  return res?.data ?? null;
+                }}
+                dataKey="proccode"
+                labelKey="procname"
+                subLabelKey="path_label"
+                showDuplicateSubLabel
+                labelOnlyDisplay
+                isOptionDisabled={(item) => blocked(-1, item)}
+                getOptionDisabledLabel={() => "Already used"}
+                getOptionBadges={processFlagBadges}
+              />
+            </div>
           </div>
         </div>
       ) : null}

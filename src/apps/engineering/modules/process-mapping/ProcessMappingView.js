@@ -4,7 +4,8 @@ import { ArrowDown } from "lucide-react";
 import { asList, normalizeRmItems } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
 
 /**
- * Simple view — same idea as editor: Stage card → Process | Machines | RM, ↓ between stages.
+ * Simple view — Stage card → Process | Machines | RM, ↓ between stages.
+ * Optional connecting card at the end (same stage look).
  */
 export default function ProcessMappingView({
   stages = [],
@@ -13,14 +14,17 @@ export default function ProcessMappingView({
   emptyHint = "No mapping yet.",
   title = null,
   connectingName,
+  connectingLabel = "Connecting Stage",
+  connectingBadge = "C",
 }) {
   const list = asList(stages).filter((st) => asList(st.processes).length > 0);
   const isEmerald = accent === "emerald";
   const border = isEmerald ? "border-emerald-200" : "border-indigo-200";
   const head = isEmerald ? "bg-emerald-50 text-emerald-800" : "bg-indigo-50 text-indigo-800";
   const badge = isEmerald ? "bg-emerald-600" : "bg-indigo-600";
+  const showConnecting = connectingName !== undefined;
 
-  if (!list.length) {
+  if (!list.length && !showConnecting) {
     return <p className="text-[11px] text-slate-500">{emptyHint}</p>;
   }
 
@@ -58,7 +62,6 @@ export default function ProcessMappingView({
                 <tbody>
                   {asList(stage.processes).map((proc, pIdx) => {
                     const machines = asList(proc.machines);
-                    // Match editor: RM wire OFF → no RM; else show saved RM or Item RM defaults.
                     const rms =
                       proc.rm_wire === false
                         ? []
@@ -91,10 +94,26 @@ export default function ProcessMappingView({
           </div>
         </div>
       ))}
-      {connectingName !== undefined ? (
-        <p className="text-[11px] font-semibold text-slate-700">
-          Connecting Stage: <span className="font-bold">{connectingName || "-"}</span>
-        </p>
+
+      {showConnecting ? (
+        <div>
+          {list.length > 0 && (
+            <div className="flex justify-center py-1 text-slate-400">
+              <ArrowDown size={16} strokeWidth={2.25} />
+            </div>
+          )}
+          <div className={`rounded-lg border bg-white ${border}`}>
+            <div className={`flex items-center gap-2 rounded-t-lg border-b px-3 py-2 ${border} ${head}`}>
+              <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white ${badge}`}>
+                {connectingBadge}
+              </span>
+              <span className="text-[11px] font-black uppercase tracking-wide">{connectingLabel}</span>
+            </div>
+            <div className="px-3 py-2.5">
+              <p className="text-[12px] font-bold text-slate-800">{connectingName || "—"}</p>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

@@ -22,11 +22,14 @@ import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common
 
 const DEFAULT_PARAMS = { pageSize: 1000, sortKey: "id", sortDir: "desc" };
 
-/** "S1: FG 0, FG 1  →  S2: TP 5" */
-const stageSummary = (plan) =>
-  (plan?.stages || [])
+/** "S1: FG 0  →  S2: TP 5  →  Connecting: WIP Store" (trailing End/Connecting included). */
+const stageSummary = (plan, trailNoun = "Connecting") => {
+  const stages = (plan?.stages || [])
     .map((st) => `S${st.stage_no}: ${(st.processes || []).map((p) => p.process_name).join(", ")}`)
-    .join("  →  ");
+    .filter(Boolean);
+  const trail = plan?.connecting_process_name ? `${trailNoun}: ${plan.connecting_process_name}` : null;
+  return [...stages, trail].filter(Boolean).join("  →  ");
+};
 
 /**
  * Prime / Finish Process Master list — eng_item_process rows of one type (`type` = "prime" | "fg").
@@ -56,8 +59,8 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
       setAllRows(
         (data ?? []).map((row) => ({
           ...row,
-          process_summary: stageSummary(isFg ? row.fg_process : row.prime_process),
-          prime_summary: isFg ? stageSummary(row.prime_process) : "",
+          process_summary: stageSummary(isFg ? row.fg_process : row.prime_process, isFg ? "End" : "Connecting"),
+          prime_summary: isFg ? stageSummary(row.prime_process, "Connecting") : "",
         }))
       );
       setDisplayLimit(100);

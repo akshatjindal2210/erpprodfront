@@ -113,7 +113,7 @@ export default function UserLogin() {
         toast.success("Welcome to JFL Portal");
         const rawRedirect = searchParams.get("redirect") || "/home";
         // Block open-redirects: only allow same-origin paths, reject `//host` and `/login`.
-        const redirectPath = rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && !rawRedirect.startsWith("/login") ? rawRedirect : "/home";
+        const redirectPath = rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && !rawRedirect.startsWith("/\\") && !rawRedirect.startsWith("/login") ? rawRedirect : "/home";
         window.location.assign(redirectPath);
         return;
       }
