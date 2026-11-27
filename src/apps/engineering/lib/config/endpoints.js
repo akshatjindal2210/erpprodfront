@@ -19,7 +19,7 @@ export const ENDPOINTS = {
     DELETE: `${BASE}/machine-master/delete`,
     HELPER: `${BASE}/machine-master/helper`,
   },
-  /** Same table as RM Store Item RM Master (`rmstore_master_production`). */
+  /** Prime Process Master — `eng_item_process` (plan RM in `rm_items`). */
   PRIME_ITEM_MASTER: {
     LIST: `${BASE}/prime-item-master/list`,
     GET: `${BASE}/prime-item-master/get`,

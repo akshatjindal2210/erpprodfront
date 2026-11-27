@@ -68,4 +68,5 @@ Shop-floor lock uses **effective** job card + machine — same idea as coil disp
 ## Related
 
 - [JOB_CARD_AND_MACHINE.md](./JOB_CARD_AND_MACHINE.md)
+- [IPR_REASSIGN_MACHINE_LOCK.md](./IPR_REASSIGN_MACHINE_LOCK.md) — v5.2.9 IPR Reassign **save** (same effective lock)
 - [v4.4.7.md](../version-notes/v4.4.7.md) — §10

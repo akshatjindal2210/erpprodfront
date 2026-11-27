@@ -28,7 +28,7 @@ import DataTable from "@/ui/primitives/DataTable";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 import ProductionFilters, { FILTER_NONE, useProductionFilterIds } from "@/apps/production/modules/job-card-board/ProductionFilters";
 import PlanLineDrawer from "@/apps/production/modules/plan/PlanLineDrawer";
-import { PLANNING_MODULE, STATUS_FILTER_OPTIONS } from "@/apps/production/modules/job-card-board/board";
+import { PLANNING_MODULE, STATUS_FILTER_OPTIONS, cardMatchesStatusFilter, minToHours, minToClockHours, formatMinHours } from "@/apps/production/modules/job-card-board/board";
 import { fetchPlanTable } from "@/apps/production/modules/plan/planTable";
 import { planService } from "@/apps/production/lib/services/plan";
 import { PROCESS_STATUS_BADGE } from "@/apps/production/lib/constants/processStatus";
@@ -41,7 +41,7 @@ const btn = `${LIST_PAGE_ACTION_CLASS} px-3 border border-slate-300 bg-white tex
 /** false = IMS (To = aaj). true = To = aaj + 1 month. */
 const TO_PLUS_1_MONTH = true;
 
-function rowMatchesFilters(row, { processIds, machineIds, statusFromUrl, search }) {
+function rowMatchesFilters(row, { processIds, machineIds, statusIds, search }) {
   if (processIds.length) {
     if (processIds.length === 1 && processIds[0] === FILTER_NONE) return false;
     if (!processIds.includes(String(row.processId))) return false;
@@ -51,10 +51,13 @@ function rowMatchesFilters(row, { processIds, machineIds, statusFromUrl, search 
     const mid = row.machineId != null ? String(row.machineId) : null;
     if (!mid || !machineIds.includes(mid)) return false;
   }
-  if (statusFromUrl && statusFromUrl !== "all" && row.status !== statusFromUrl) return false;
+  if (!cardMatchesStatusFilter(row, statusIds || [])) return false;
   const q = String(search || "").trim().toLowerCase();
   if (q) {
-    const hay = [row.job_card_no, row.machine, row.process, row.prime_item_code].filter(Boolean).join(" ").toLowerCase();
+    const hay = [row.plan_docno, row.job_card_no, row.machine, row.process, row.prime_item_code]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
     if (!hay.includes(q)) return false;
   }
   return true;
@@ -67,6 +70,11 @@ function textCell(v) {
       {t}
     </span>
   );
+}
+
+/** BE minutes → clock hours label: 90m → `1.30h`. */
+function hrsLabelFromMin(m) {
+  return formatMinHours(m) || "—";
 }
 
 export default function PlanTablePage() {
@@ -82,7 +90,7 @@ export default function PlanTablePage() {
     const to = dayjs().add(1, "month").format("YYYY-MM-DD");
     return { ...imsDates, to, maxDate: to };
   }, [imsDates]);
-  const { processIds, machineIds, statusFromUrl } = useProductionFilterIds();
+  const { processIds, machineIds, statusIds } = useProductionFilterIds();
   const attrKey = Array.isArray(user?.attribute_ids) ? user.attribute_ids.join(",") : "";
   const attrScope = useMemo(
     () => ({
@@ -95,7 +103,6 @@ export default function PlanTablePage() {
 
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState(statusFromUrl || "all");
   const [fromDate, setFromDate] = useState(dateFilterDefaults.from);
   const [toDate, setToDate] = useState(dateFilterDefaults.to);
   const [filterKey, setFilterKey] = useState(0);
@@ -105,7 +112,7 @@ export default function PlanTablePage() {
   const [lineDrawer, setLineDrawer] = useState(null); // { row, mode: view|edit }
   const [deleteRow, setDeleteRow] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [sort, setSort] = useState({ sortKey: "mp_start", sortDir: "desc" });
+  const [sort, setSort] = useState({ sortKey: "created_at", sortDir: "desc" });
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const [viewMode, handleViewMode] = useViewMode();
 
@@ -119,7 +126,6 @@ export default function PlanTablePage() {
     setFromDate(dateFilterDefaults.from || "");
     setToDate(dateFilterDefaults.to || "");
     setSearch("");
-    setStatusFilter("all");
     setLimit(PAGE_CHUNK);
     setFilterKey((k) => k + 1);
   }, [dateFilterDefaults.from, dateFilterDefaults.to]);
@@ -143,10 +149,6 @@ export default function PlanTablePage() {
     if (canView) void load();
   }, [canView, load]);
 
-  useEffect(() => {
-    setStatusFilter(statusFromUrl || "all");
-  }, [statusFromUrl]);
-
   const processOptions = useMemo(() => {
     const map = new Map();
     for (const r of rows) {
@@ -168,17 +170,27 @@ export default function PlanTablePage() {
       rowMatchesFilters(r, {
         processIds,
         machineIds,
-        statusFromUrl: statusFilter,
+        statusIds,
         search,
       })
     );
     return sortRowsByKey(data, sort.sortKey, sort.sortDir);
-  }, [rows, processIds, machineIds, statusFilter, search, sort]);
+  }, [rows, processIds, machineIds, statusIds, search, sort]);
 
   const visibleRows = useMemo(() => filteredRows.slice(0, limit), [filteredRows, limit]);
 
   const headers = useMemo(
     () => [
+      [
+        "Doc No",
+        "plan_docno",
+        (v) => (
+          <span className={`${IMS_TABLE_CELL_NUMBER} font-mono tabular-nums text-slate-700`}>
+            {v != null && v !== "" ? String(v) : "—"}
+          </span>
+        ),
+        { width: "80px", fixed: true, align: "right", copyValue: (row) => row.plan_docno ?? "—" },
+      ],
       [
         "Job Card No",
         "job_card_no",
@@ -205,10 +217,85 @@ export default function PlanTablePage() {
         (v) => <span className={`${IMS_TABLE_CELL_NUMBER} text-right block`}>{Number(v ?? 0).toLocaleString()}</span>,
         { width: "96px", align: "right", copyValue: (row) => String(row.qty ?? 0) },
       ],
-      ["Sys Est Start", "sys_start", (_, row) => textCell(row.sysStart), { width: "120px", copyValue: (row) => row.sys_start || "—" }],
-      ["Sys Est End", "sys_end", (_, row) => textCell(row.sysEnd), { width: "110px", copyValue: (row) => row.sys_end || "—" }],
-      ["MP Plan Start", "mp_start", (_, row) => textCell(row.mpStart), { width: "120px", copyValue: (row) => row.mp_start || "—" }],
-      ["MP Plan End", "mp_end", (_, row) => textCell(row.mpEnd), { width: "110px", copyValue: (row) => row.mp_end || "—" }],
+      [
+        "Setup Hrs",
+        "setup_min",
+        (_, row) => textCell(hrsLabelFromMin(row.setup_min)),
+        {
+          width: "90px",
+          copyValue: (row) => minToClockHours(row.setup_min) ?? "—",
+        },
+      ],
+      [
+        "Run Hrs",
+        "run_min",
+        (_, row) => textCell(hrsLabelFromMin(row.run_min)),
+        {
+          width: "90px",
+          copyValue: (row) => minToClockHours(row.run_min) ?? "—",
+        },
+      ],
+      [
+        "Total Hrs",
+        "total_min",
+        (_, row) => {
+          const tot =
+            row.setup_min != null || row.run_min != null
+              ? (Number(row.setup_min) || 0) + (Number(row.run_min) || 0)
+              : null;
+          return textCell(hrsLabelFromMin(tot));
+        },
+        {
+          width: "90px",
+          copyValue: (row) => {
+            const tot =
+              row.setup_min != null || row.run_min != null
+                ? (Number(row.setup_min) || 0) + (Number(row.run_min) || 0)
+                : null;
+            return minToClockHours(tot) ?? "—";
+          },
+        },
+      ],
+      [
+        "Consume Hrs",
+        "done_min",
+        (_, row) => {
+          const doneDec = minToHours(row.done_min) || 0;
+          const totMin =
+            row.setup_min != null || row.run_min != null
+              ? (Number(row.setup_min) || 0) + (Number(row.run_min) || 0)
+              : null;
+          const totDec = minToHours(totMin);
+          const doneLbl = formatMinHours(row.done_min) || "0.00h";
+          const totLbl = totMin != null ? formatMinHours(totMin) : null;
+          const label = totLbl == null ? doneLbl : `${doneLbl} / ${totLbl}`;
+          const over = totDec != null && doneDec > totDec + 0.05;
+          const hasDone = doneDec > 0.05;
+          return (
+            <span
+              className={`${IMS_TABLE_CELL_NUMBER} text-right block tabular-nums font-semibold ${
+                over ? "text-amber-700" : hasDone ? "text-emerald-700" : "text-slate-600"
+              }`}
+              title={totLbl != null ? `Consume ${doneLbl} · Est ${totLbl}` : `Consume ${doneLbl}`}
+            >
+              {label}
+            </span>
+          );
+        },
+        {
+          width: "120px",
+          align: "right",
+          copyValue: (row) => {
+            const doneLbl = formatMinHours(row.done_min) || "0.00h";
+            const totMin =
+              row.setup_min != null || row.run_min != null
+                ? (Number(row.setup_min) || 0) + (Number(row.run_min) || 0)
+                : null;
+            const totLbl = totMin != null ? formatMinHours(totMin) : null;
+            return totLbl == null ? doneLbl : `${doneLbl} / ${totLbl}`;
+          },
+        },
+      ],
       ["Actual Start", "actStart", textCell, { width: "130px" }],
       ["Actual End", "actEnd", textCell, { width: "130px" }],
       [
@@ -372,12 +459,7 @@ export default function PlanTablePage() {
           }}
           searchLabel="Quick Search"
           searchPlaceholder="Job card, prime item, machine, process…"
-          statusFilter={statusFilter}
           statusOptions={STATUS_FILTER_OPTIONS}
-          onStatusChange={(v) => {
-            setStatusFilter(v);
-            resetFiltersView();
-          }}
           showDate
           fromDate={fromDate}
           toDate={toDate}

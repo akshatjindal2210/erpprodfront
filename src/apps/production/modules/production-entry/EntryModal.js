@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import dayjs from "dayjs";
-import { AlertCircle, CameraOff, Loader2, MessageSquareQuote, QrCode, ScanLine } from "lucide-react";
+import { AlertCircle, CameraOff, Loader2, MessageSquareQuote, QrCode, ScanLine, X } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
@@ -29,11 +29,12 @@ import { processMasterService } from "@/apps/engineering/lib/services/processMas
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { entryService } from "@/apps/production/lib/services/entry";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
-import { binManageService } from "@/apps/production/lib/services/binManage";
 import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
-import { binModeForStage, binModeLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
+import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
+import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, binQtyDisplayRows,
+  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinField, primaryBinOkSum } from "./entryBinLedger";
 
 const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
 const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
@@ -377,19 +378,21 @@ function FieldErr({ msg }) {
 }
 
 export default function EntryModal({ open, mode = "add", editData, phoneMode = false, onClose, onSuccess }) {
+  const isView = mode === "view";
   const isEdit = mode === "edit";
-  const sopAction = isEdit ? "edit" : "add";
+  const isExisting = isEdit || isView;
+  const sopAction = isView ? "view" : isEdit ? "edit" : "add";
   const helper = useMemo(() => helperPerms(MODULE, sopAction), [sopAction]);
   const canAccess = useCanAccess();
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
-  /** Add uses view-days window (no can_add_days). Edit uses can_edit_days. */
+  /** Add/View use view-days. Edit uses can_edit_days. */
   const dateRange = useMemo(() => {
     const days = isEdit ? canAccess(MODULE, "edit").days : canAccess(MODULE, "view").days;
     return dateBounds(days);
   }, [canAccess, isEdit]);
   const canPickAnyOperator = isSa;
   /** Phone add: hide dept / production no; scan machine; reveal rest after machine. */
-  const isPhone = Boolean(phoneMode);
+  const isPhone = Boolean(phoneMode) && !isView;
 
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState({});
@@ -410,8 +413,15 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [scanningMachine, setScanningMachine] = useState(false);
   const [machineLabel, setMachineLabel] = useState("");
   const [procStage, setProcStage] = useState(PROCESS_STAGE.MID);
-  const [startBin, setStartBin] = useState(null);
-  const [endBin, setEndBin] = useState(null);
+  /** Input = start_bin · Output = end_bin (multi allowed). */
+  const [inputBins, setInputBins] = useState([]);
+  const [outputBins, setOutputBins] = useState([]);
+  /** Assign setup bins for this JC+machine — pick instead of scan when already linked. */
+  const [linkedStarts, setLinkedStarts] = useState([]);
+  const [linkedEnds, setLinkedEnds] = useState([]);
+  const [linkedPairs, setLinkedPairs] = useState([]);
+  /** View mode: bin ledger lines for this entry (code + qty). */
+  const [viewBinLines, setViewBinLines] = useState([]);
   /** Phone scan target: machine | start_bin | end_bin */
   const [phoneScanTarget, setPhoneScanTarget] = useState("machine");
   const [snackbar, setSnackbar] = useState(INITIAL_SNACK);
@@ -423,25 +433,64 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const machineScanRef = useRef(async () => {});
   const toastRef = useRef({});
   const scanBusyRef = useRef(false);
-  const startBinRef = useRef(null);
+  const inputBinsRef = useRef([]);
+  const outputBinsRef = useRef([]);
 
   const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
   const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
   const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
   const showLaser = laserScan || isLaserScanEnabled();
-  const showAfterMachine = !isPhone || Number(form.machine) > 0;
-  const showAfterJc = !isPhone || Boolean(String(form.jc || "").trim());
+  /** Create bins after machine+JC. Laptop: Machine ↔ JC either order. Phone: machine first. */
+  const needsBinFlow = !isExisting;
+  const hasMachine = Number(form.machine) > 0;
+  const hasJc = Boolean(String(form.jc || "").trim());
+  const showAfterMachine = hasMachine; // cavity / cycle only after machine
+  /** Laptop (+ edit/view): JC always visible. Phone: JC after machine scan. */
+  const showJcField = isExisting || !isPhone || hasMachine;
+  const showAfterJc = hasJc;
   const binMode = binModeForStage(procStage);
   const binsReady =
-    !isPhone ||
-    (binMode === "assign" && Number(endBin?.id) > 0) ||
-    (binMode === "relieve" && Number(startBin?.id) > 0) ||
-    (binMode === "transfer" && Number(startBin?.id) > 0 && Number(endBin?.id) > 0);
-  const showAfterBins = !isPhone || binsReady;
+    !needsBinFlow ||
+    (binMode === "assign" && outputBins.length > 0) ||
+    (binMode === "relieve" && inputBins.length > 0) ||
+    (binMode === "transfer" && inputBins.length > 0 && outputBins.length === inputBins.length);
+  const showAfterBins = isExisting || binsReady;
+  const entryOkQty = Math.max(0, (qtyOrZero(form.prd_qty) ?? 0) - (qtyOrZero(form.rej_qty) ?? 0));
+  const binOkSum = primaryBinOkSum(binMode, inputBins, outputBins);
+  const binOkMismatch =
+    needsBinFlow && binsReady && entryBinQtyMismatch(binMode, inputBins, outputBins, entryOkQty);
+  const showBinQtyInputs = showAfterBins && entryOkQty > 0;
+  const viewBinRows = useMemo(
+    () => (isView ? binQtyDisplayRows(editData?.bin, viewBinLines) : []),
+    [isView, editData?.bin, viewBinLines]
+  );
+  const canShowBinSection = needsBinFlow && hasMachine && hasJc;
+  /** Laptop always types bin code; phone follows device scan settings. */
+  const showBinTypeInput = !isPhone || keyboardType;
 
   useEffect(() => {
-    startBinRef.current = startBin;
-  }, [startBin]);
+    inputBinsRef.current = inputBins;
+  }, [inputBins]);
+  useEffect(() => {
+    outputBinsRef.current = outputBins;
+  }, [outputBins]);
+
+  /** Equal-split OK qty across bins when produce/reject or bin count changes. */
+  useEffect(() => {
+    if (!needsBinFlow) return;
+    const prd = qtyOrZero(form.prd_qty);
+    const rej = qtyOrZero(form.rej_qty);
+    if (prd == null || rej == null) return;
+    const ok = Math.max(0, prd - rej);
+    if (!(ok > 0)) return;
+    if (binMode === "assign" || binMode === "transfer") {
+      setOutputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+    }
+    if (binMode === "relieve" || binMode === "transfer") {
+      setInputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsBinFlow, binMode, form.prd_qty, form.rej_qty, inputBins.length, outputBins.length]);
 
   const selectedOperatorIds = useMemo(
     () =>
@@ -465,7 +514,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   useEffect(() => {
     if (!open) return;
-    let next = toForm(isEdit ? editData : null);
+    let next = toForm(isExisting ? editData : null);
     if (dateRange.max && (!next.docdt || next.docdt > dateRange.max)) next.docdt = dateRange.max;
     if (dateRange.min && next.docdt && next.docdt < dateRange.min) next.docdt = dateRange.min;
     if (!next.start_dt) next.start_dt = next.docdt || today();
@@ -484,10 +533,18 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setProdNo("");
     setLoadingProdNo(false);
     setCameraOn(false);
-    setMachineLabel("");
+    setMachineLabel(
+      isExisting && (editData?.machine_name || editData?.machine)
+        ? String(editData.machine_name || editData.machine)
+        : ""
+    );
     setProcStage(PROCESS_STAGE.MID);
-    setStartBin(null);
-    setEndBin(null);
+    setInputBins([]);
+    setOutputBins([]);
+    setLinkedStarts([]);
+    setLinkedEnds([]);
+    setLinkedPairs([]);
+    setViewBinLines([]);
     setPhoneScanTarget("machine");
     lastProdNoRef.current = "";
     jcCacheRef.current = null;
@@ -499,7 +556,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         if (!alive) return;
         const list = Array.isArray(res?.data) ? res.data : [];
         setShifts(list);
-        if (!isEdit) {
+        if (!isExisting) {
           // Only real Shift Master rows — no fake S1. Empty master → leave shift blank.
           const s = list[0];
           if (!s) {
@@ -519,7 +576,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               end_dt: s.overnight ? addDaysYmd(startDt, 1) : startDt,
             };
           });
-        } else if (isEdit && editData?.shift != null) {
+        } else if (editData?.shift != null) {
           setOvernight(!!list.find((x) => Number(x.id) === Number(editData.shift))?.overnight);
         }
       })
@@ -527,18 +584,18 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return () => {
       alive = false;
     };
-  }, [open, isEdit, editData?.docno, dateRange.min, dateRange.max, isPhone]);
+  }, [open, isExisting, editData?.docno, dateRange.min, dateRange.max, isPhone]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isView) return;
     setForm((f) => {
       const n = applyQty(f, shiftHours);
       return ["target_qty", "prd_qty", "loose_qty", "rej_qty", "ok_qty"].every((k) => String(f[k]) === String(n[k])) ? f : n;
     });
-  }, [open, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours]);
+  }, [open, isView, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours]);
 
   useEffect(() => {
-    if (!open || !isEdit || !editData?.jc) return;
+    if (!open || !isExisting || !editData?.jc) return;
     let alive = true;
     loadJc().then((rows) => {
       if (alive) setJcItems(rows.find((r) => r.pjobcardno === String(editData.jc))?.items || []);
@@ -546,10 +603,30 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return () => {
       alive = false;
     };
-  }, [open, isEdit, editData?.jc]);
+  }, [open, isExisting, editData?.jc]);
 
   useEffect(() => {
-    if (!open || !isEdit) return;
+    if (!open || !isView || !(Number(editData?.docno) > 0)) {
+      setViewBinLines([]);
+      return;
+    }
+    let alive = true;
+    entryService
+      .getBins(editData.docno)
+      .then((res) => {
+        if (!alive) return;
+        setViewBinLines(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (alive) setViewBinLines([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, isView, editData?.docno]);
+
+  useEffect(() => {
+    if (!open || !isExisting) return;
     const mac = num(editData?.machine);
     const docdt = String(editData?.docdt || "").slice(0, 10);
     const shift = Number(editData?.shift) || 1;
@@ -596,9 +673,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return () => {
       alive = false;
     };
-  }, [open, isEdit, editData?.docno]);
+  }, [open, isExisting, editData?.docno]);
 
   const set = (key, val) => {
+    if (isView) return;
     setForm((f) => {
       const next = { ...f, [key]: val };
       return ["prd_qty", "rej_qty", "cavity", "cycle", "target_qty"].includes(key) ? applyQty(next, shiftHours) : next;
@@ -634,8 +712,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       setJcMachines([]);
       jcPlanRef.current = [];
       if (!keepMachine) setRunProcDept("");
-      setStartBin(null);
-      setEndBin(null);
+      setInputBins([]);
+      setOutputBins([]);
       setProcStage(PROCESS_STAGE.MID);
       setForm((f) => ({
         ...f,
@@ -658,12 +736,23 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       item_label: prime?.label || hit?.item_label || "",
       ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", industry_4_0: "", run_proc: null, next_proc: null }),
     }));
-    if (!keepMachine) setRunProcDept("");
-    clearErr("jc");
-    await loadPlan(jc);
-    if (isPhone && keepMachine && Number(form.machine) > 0) {
-      await syncPhoneAfterJc(jc, form.machine);
+    if (!keepMachine) {
+      setRunProcDept("");
+      setMachineJcList([]);
     }
+    clearErr("jc");
+    const plan = await loadPlan(jc);
+    // Machine→JC path: parent onMachine finishes process/stage sync (form.machine may not be set yet)
+    if (keepMachine) {
+      const mac = Number(form.machine) > 0 ? Number(form.machine) : null;
+      if (mac && needsBinFlow) await syncPhoneAfterJc(jc, mac);
+      return;
+    }
+    // JC-first: 1 plan machine → auto; multiple → pick (dropdown filtered by jcMachines)
+    const macs = [...new Set((plan || []).map((r) => Number(r.maccode)).filter((n) => n > 0))];
+    if (macs.length === 1) await onMachine(macs[0], null, { preferJc: jc });
+    else if (macs.length > 1) toast.info("Multiple machines — pick one");
+    else toast.info("No machine on this job card plan.");
   };
 
   const opsToFields = (list = []) => ({
@@ -849,10 +938,59 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   };
 
   const resetPhoneBins = (stage = PROCESS_STAGE.MID) => {
-    setStartBin(null);
-    setEndBin(null);
+    setInputBins([]);
+    setOutputBins([]);
+    setLinkedStarts([]);
+    setLinkedEnds([]);
+    setLinkedPairs([]);
     const mode = binModeForStage(stage);
     setPhoneScanTarget(mode === "assign" ? "end_bin" : "start_bin");
+  };
+
+  /** Prefer Bin Manage Assign setup for this JC+machine — no re-scan when already linked. */
+  const applyLinkedSetupBins = async (jc, maccode, stage) => {
+    try {
+      const res = await entryService.getLinkedBins({
+        jc: String(jc || "").trim(),
+        machine: Number(maccode) || null,
+        stage: Number(stage) || null,
+      });
+      const data = res?.data || {};
+      const starts = Array.isArray(data.starts) ? data.starts : [];
+      const ends = Array.isArray(data.ends) ? data.ends : [];
+      const pairs = Array.isArray(data.pairs) ? data.pairs : [];
+      setLinkedStarts(starts);
+      setLinkedEnds(ends);
+      setLinkedPairs(pairs);
+
+      const mode = binModeForStage(stage);
+      if (mode === "assign") {
+        if (ends.length) {
+          setOutputBins(ends);
+          showScanSuccess(`link-e-${ends[0].id}`, `Linked ${ends.length} output bin(s)`, 2000);
+        }
+        return;
+      }
+      if (mode === "relieve") {
+        if (starts.length) {
+          setInputBins(starts);
+          showScanSuccess(`link-s-${starts[0].id}`, `Linked ${starts.length} input bin(s)`, 2000);
+        }
+        return;
+      }
+      // MID — take all pairs as input/output lists
+      if (pairs.length) {
+        setInputBins(pairs.map((p) => p.start).filter((b) => Number(b?.id) > 0));
+        setOutputBins(pairs.map((p) => p.end).filter((b) => Number(b?.id) > 0));
+        showScanSuccess(
+          `link-p-${pairs[0].start?.id}-${pairs[0].end?.id}`,
+          `Linked ${pairs.length} pair(s)`,
+          2200
+        );
+      }
+    } catch {
+      /* keep scan fallback */
+    }
   };
 
   /** After JC + machine: resolve run/next from plan, then process stage for bins. */
@@ -876,6 +1014,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     await loadProcessDept(run_proc);
     const stage = await loadProcStage(run_proc);
     resetPhoneBins(stage);
+    if (needsBinFlow) await applyLinkedSetupBins(jc, mac, stage);
     return stage;
   };
 
@@ -939,14 +1078,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return getEmployeeById(id);
   };
 
-  const onMachine = async (maccode, row) => {
+  const onMachine = async (maccode, row, { preferJc } = {}) => {
     if (!maccode) {
       setManpowerOps([]);
       setRunProcDept("");
       setMachineJcList([]);
       setMachineLabel("");
-      setStartBin(null);
-      setEndBin(null);
+      setInputBins([]);
+      setOutputBins([]);
       setProcStage(PROCESS_STAGE.MID);
       setPhoneScanTarget("machine");
       setForm((f) => ({
@@ -981,23 +1120,28 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       /* keep list row */
     }
 
-    if (!String(form.jc || "").trim()) {
-      try {
-        const nos = ((await entryService.getJcsByMachine(maccode))?.data || [])
-          .map((r) => String(r.pjobcardno || "").trim())
-          .filter(Boolean);
-        setMachineJcList(nos);
+    // preferJc = JC-first auto-machine (form.jc may not have flushed yet)
+    let linkedJc = String(preferJc || form.jc || "").trim();
+    try {
+      const nos = ((await entryService.getJcsByMachine(maccode))?.data || [])
+        .map((r) => String(r.pjobcardno || "").trim())
+        .filter(Boolean);
+      setMachineJcList(nos);
+      if (!linkedJc) {
         if (!nos.length) toast.info("No job card linked to this machine.");
-        else if (nos.length === 1 || !isPhone) await onJc(nos[0], null, { keepMachine: true });
-        // Phone + multiple → user picks JC, then stage + bins open
-      } catch {
-        setMachineJcList([]);
-        toast.info("No job card linked to this machine.");
+        else if (nos.length === 1) {
+          linkedJc = nos[0];
+          await onJc(nos[0], null, { keepMachine: true });
+        } else toast.info("Multiple job cards — pick one");
+      } else if (nos.length && !nos.includes(linkedJc)) {
+        toast.info("This JC is not linked to the machine — pick again.");
       }
+    } catch {
+      setMachineJcList([]);
+      if (!linkedJc) toast.info("No job card linked to this machine.");
     }
 
-    // Machine → plan line for this mac → that process is run; next stage = next_proc.
-    // Ex: mac 202 on plan stage 2 (Forming) → run=20, next=stage3 Welding.
+    // Same process resolve either path: plan line for this mac → run_proc / next_proc / stage
     const plan = jcPlanRef.current || [];
     const line = plan.find((r) => Number(r.maccode) === Number(maccode));
     let run_proc = num(line?.proccode) || num(m.macproccode);
@@ -1017,18 +1161,28 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       industry_4_0: String(m.industry_4_0 || "").trim(),
       run_proc,
       next_proc,
+      ...(linkedJc ? { jc: linkedJc } : {}),
     }));
     clearErr("machine");
     await loadProcessDept(run_proc);
+    // One place for stage + bin mode (Machine→JC and JC→Machine)
+    if (needsBinFlow && linkedJc) await syncPhoneAfterJc(linkedJc, maccode);
   };
 
   const processPhoneScan = useCallback(
     async (rawInput) => {
-      if (!isPhone || !rawInput || scanBusyRef.current || saving) return;
+      if (!rawInput || scanBusyRef.current || saving) return;
+      // Phone: machine QR first. Laptop: machine is dropdown — only bin codes here.
+      const wantMachine = isPhone && (phoneScanTarget === "machine" || !Number(form.machine));
+      if (!wantMachine && !needsBinFlow) return;
+      if (!wantMachine && (!Number(form.machine) || !String(form.jc || "").trim())) {
+        toast.info("Select machine and job card first.");
+        return;
+      }
       scanBusyRef.current = true;
       setScanningMachine(true);
       try {
-        if (phoneScanTarget === "machine" || !Number(form.machine)) {
+        if (wantMachine) {
           const macRow = await resolveMachineFromScan(rawInput, helper);
           await onMachine(macRow.maccode, macRow);
           showScanSuccess(`mac-${macRow.maccode}`, macRow.macno || String(macRow.maccode), 2000);
@@ -1037,41 +1191,58 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         }
 
         const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
-        if (!valid) throw new Error("Invalid bin scan.");
-        const res = await binManageService.scan(lookupKey || normalizedRaw);
+        if (!valid) throw new Error("Invalid bin code.");
+        const res = await entryService.scanBin(lookupKey || normalizedRaw);
         if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
         const bin = res?.data;
         if (!bin?.id) throw new Error("Bin not found.");
 
         const mode = binModeForStage(procStage);
-        if (mode === "assign") {
-          setEndBin(bin);
-          showScanSuccess(`bin-${bin.id}`, `End bin ${bin.code}`, 2000);
+        const jcNo = String(form.jc || "").trim();
+        if (!jcNo) throw new Error("Select job card first.");
+
+        const pushUnique = (listRef, setter, row, label) => {
+          const cur = listRef.current || [];
+          if (cur.some((b) => Number(b.id) === Number(row.id))) {
+            showScanToast("error", "dup-bin", `${row.code} already added.`, 2000);
+            return null;
+          }
+          const next = [...cur, row];
+          listRef.current = next;
+          setter(next);
+          showScanSuccess(`bin-${row.id}`, `${label} ${row.code}`, 2000);
           void playScanSuccessBeep();
+          return next;
+        };
+
+        if (mode === "assign") {
+          assertBinFreeForJc(bin, jcNo, "output");
+          pushUnique(outputBinsRef, setOutputBins, bin, "Output");
           return;
         }
         if (mode === "relieve") {
-          setStartBin(bin);
-          showScanSuccess(`bin-${bin.id}`, `Start bin ${bin.code}`, 2000);
-          void playScanSuccessBeep();
+          assertBinFreeForJc(bin, jcNo, "input");
+          assertStartBinHasQty(bin);
+          pushUnique(inputBinsRef, setInputBins, bin, "Input");
           return;
         }
-        // MID transfer: from then to
-        const from = startBinRef.current;
-        if (!from?.id) {
-          setStartBin(bin);
+        // MID: append Input or Output based on scan target (multi)
+        if (phoneScanTarget !== "end_bin") {
+          assertBinFreeForJc(bin, jcNo, "input");
+          assertStartBinHasQty(bin);
+          pushUnique(inputBinsRef, setInputBins, bin, "Input");
           setPhoneScanTarget("end_bin");
-          showScanSuccess(`bin-s-${bin.id}`, `From ${bin.code} — scan To bin`, 2500);
-          void playScanSuccessBeep();
           return;
         }
-        if (Number(bin.id) === Number(from.id)) {
-          showScanToast("error", "same-bin", "To bin must be different.", 2000);
+        if ((inputBinsRef.current || []).some((b) => Number(b.id) === Number(bin.id))) {
+          showScanToast("error", "same-bin", "Output bin must be different from Input.", 2000);
           return;
         }
-        setEndBin(bin);
-        showScanSuccess(`bin-e-${bin.id}`, `To ${bin.code}`, 2000);
-        void playScanSuccessBeep();
+        assertBinFreeForJc(bin, jcNo, "output");
+        const outs = pushUnique(outputBinsRef, setOutputBins, bin, "Output");
+        if (!outs) return;
+        const ins = (inputBinsRef.current || []).length;
+        setPhoneScanTarget(outs.length < ins ? "end_bin" : "start_bin");
       } catch (err) {
         showScanToast("error", "phone-scan", err?.message || "Scan failed.", 2400);
       } finally {
@@ -1080,7 +1251,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isPhone, saving, helper, phoneScanTarget, form.machine, procStage, showScanSuccess, showScanToast, form.docdt, form.shift, form.jc]
+    [isPhone, needsBinFlow, saving, helper, phoneScanTarget, form.machine, procStage, showScanSuccess, showScanToast, form.docdt, form.shift, form.jc]
   );
 
   useEffect(() => {
@@ -1102,16 +1273,55 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     },
   });
 
+  /** Which bin to scan now (DB: START→end_bin, MID→both, END→start). */
+  const binScanLabel =
+    phoneScanTarget === "machine" || !hasMachine
+      ? "Machine"
+      : binScanFieldLabel(binMode, phoneScanTarget);
   const phoneScanHint =
-    phoneScanTarget === "machine" || !Number(form.machine)
-      ? "Scan machine QR"
-      : phoneScanTarget === "start_bin"
-        ? binMode === "transfer"
-          ? "Scan From bin"
-          : "Scan Start bin"
-        : binMode === "transfer"
-          ? "Scan To bin"
-          : "Scan End bin";
+    phoneScanTarget === "machine" || !hasMachine
+      ? "Scan or type machine…"
+      : `Scan or type ${String(binScanLabel).toLowerCase()}…`;
+  const processLabel = stageMeta(procStage).label;
+
+  const clearInputBins = () => {
+    setInputBins([]);
+    inputBinsRef.current = [];
+    if (binMode === "transfer") {
+      setOutputBins([]);
+      outputBinsRef.current = [];
+    }
+    setPhoneScanTarget("start_bin");
+  };
+  const clearOutputBins = () => {
+    setOutputBins([]);
+    outputBinsRef.current = [];
+    setPhoneScanTarget(binMode === "assign" ? "end_bin" : "end_bin");
+  };
+  const removeInputBin = (id) => {
+    const next = (inputBinsRef.current || []).filter((b) => Number(b.id) !== Number(id));
+    inputBinsRef.current = next;
+    setInputBins(next);
+  };
+  const removeOutputBin = (id) => {
+    const next = (outputBinsRef.current || []).filter((b) => Number(b.id) !== Number(id));
+    outputBinsRef.current = next;
+    setOutputBins(next);
+  };
+  const setBinQty = (side, id, qty) => {
+    const n = Math.max(0, Math.floor(Number(qty) || 0));
+    if (side === "in") {
+      setInputBins((prev) => prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b)));
+    } else {
+      setOutputBins((prev) => prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b)));
+    }
+    if (errors.bin) clearErr("bin");
+  };
+
+  const hasLinkedPick =
+    (binMode === "assign" && linkedEnds.length > 0) ||
+    (binMode === "relieve" && linkedStarts.length > 0) ||
+    (binMode === "transfer" && linkedPairs.length > 0);
 
   /**
    * ADD only — Production No = previous prod_entry.docno.
@@ -1260,7 +1470,16 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const validate = () => {
     const e = {};
     if (SHOW_DEPT_FIELD && ![0, 1].includes(Number(form.dept))) e.dept = "Select department.";
-    if (isPhone && !binsReady) e.bin = `Scan ${binModeLabel(binMode)}.`;
+    if (needsBinFlow && !binsReady) {
+      e.bin =
+        binMode === "transfer"
+          ? !inputBins.length
+            ? "Scan Input bin(s)."
+            : "Scan matching Output bin(s)."
+          : binMode === "assign"
+            ? "Scan Output bin(s)."
+            : "Scan Input bin(s).";
+    }
     const docDay = String(form.docdt || "").slice(0, 10);
     if (!docDay) e.docdt = "Select date.";
     else if (dateRange.min && docDay < dateRange.min) e.docdt = `Date cannot be before ${dateRange.min}.`;
@@ -1293,10 +1512,34 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     else if (Number(form.target_qty) > 0 && prd > Number(form.target_qty)) e.prd_qty = "Produce cannot exceed target.";
     if (rej == null || rej < 0) e.rej_qty = "Enter reject qty (0 or more).";
     else if (rej > (prd ?? 0)) e.rej_qty = "Reject cannot exceed produce.";
+    // Bin ledger moves OK qty (produce − reject)
+    const okQty = Math.max(0, (prd ?? 0) - (rej ?? 0));
+    if (needsBinFlow && !e.prd_qty && !e.rej_qty && okQty <= 0) {
+      e.prd_qty = "OK qty must be greater than 0 for bin.";
+    }
+    if (needsBinFlow && binsReady && !e.prd_qty && !e.bin && (binMode === "transfer" || binMode === "relieve")) {
+      try {
+        for (const b of inputBins) assertStartBinHasQty(b);
+        const stock = inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0);
+        if (okQty > 0 && stock < okQty) {
+          e.bin = `Input bins have only ${stock}; need OK qty ${okQty}.`;
+        }
+      } catch (binErr) {
+        e.bin = binErr?.message || "Input bin has no qty.";
+      }
+    }
+    if (needsBinFlow && binsReady && !e.prd_qty && !e.rej_qty && !e.bin && okQty > 0) {
+      try {
+        assertEntryBinQtys(binMode, inputBins, outputBins, okQty);
+      } catch (binErr) {
+        e.bin = binErr?.message || "Bin qty must equal OK qty.";
+      }
+    }
     return e;
   };
 
   const save = async () => {
+    if (isView) return;
     const e = validate();
     if (Object.keys(e).length) {
       setErrors(e);
@@ -1340,48 +1583,34 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         loose_qty: Math.max(0, target - prd),
         rej_qty: rej,
         ok_qty: Math.max(0, prd - rej),
-        bin: isPhone
-          ? binMode === "assign"
-            ? endBin?.code || null
-            : binMode === "relieve"
-              ? startBin?.code || null
-              : startBin?.code && endBin?.code
-                ? `${startBin.code}→${endBin.code}`
-                : null
-          : null,
+        bin: needsBinFlow ? formatEntryBinField(binMode, inputBins, outputBins) : null,
         remark: form.remark || null,
       };
-      if (isEdit) await entryService.update(editData.docno, body);
-      else await entryService.create(body);
 
-      // Phone: bin ledger after entry (START assign · MID transfer · END relieve)
-      if (isPhone && !isEdit) {
-        const qty = Math.max(prd, 1);
-        const jc = String(form.jc || "").trim();
-        if (binMode === "assign") {
-          const res = await binManageService.assign({
-            end_bin: endBin.id,
-            pjobcardno: jc,
-            qty,
-            remark: `Prod entry ${jc}`,
+      // Create: bin_flow with entry — validate before save so entry is not orphaned
+      if (!isEdit && needsBinFlow) {
+        try {
+          body.bin_flow = buildProdEntryBinFlow({
+            okQty: Math.max(0, prd - rej),
+            binMode,
+            inputBins,
+            outputBins,
+            jc: form.jc,
+            machine: form.machine,
+            stage: procStage,
           });
-          if (res?.success === false) throw new Error(res?.message || "Bin assign failed.");
-        } else if (binMode === "transfer") {
-          const res = await binManageService.transfer({
-            start_bin: startBin.id,
-            end_bin: endBin.id,
-            mode: "partial",
-            qty,
-            remark: `Prod entry ${jc}`,
-          });
-          if (res?.success === false) throw new Error(res?.message || "Bin transfer failed.");
-        } else {
-          const res = await binManageService.relieve({
-            end_bin: startBin.id,
-            qty,
-            remark: `Prod entry ${jc}`,
-          });
-          if (res?.success === false) throw new Error(res?.message || "Bin relieve failed.");
+        } catch (binErr) {
+          throw new Error(binErr?.message || "Bin check failed.");
+        }
+      }
+
+      if (isEdit) {
+        await entryService.update(editData.docno, body);
+      } else {
+        const created = await entryService.create(body);
+        if (created?.success === false) throw new Error(created?.message || "Entry create failed.");
+        if (created?.bin_ok === false) {
+          throw new Error(created?.message || "Entry saved, but bin failed.");
         }
       }
 
@@ -1395,29 +1624,41 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     }
   };
 
+  const drawerTitle = isView
+    ? `View Entry #${editData?.docno || ""}`
+    : isEdit
+      ? `Edit Entry #${editData?.docno || ""}`
+      : "New Production Entry";
+
   return (
     <Drawer
       isOpen={open}
       onClose={onClose}
-      onSubmit={save}
-      title={isEdit ? `Edit Entry #${editData?.docno || ""}` : "New Production Entry"}
-      description="Manual production entry"
+      onSubmit={isView ? undefined : save}
+      title={drawerTitle}
+      description={isView ? "Read-only production entry" : "Manual production entry"}
       maxWidth={isPhone ? "max-w-md" : "max-w-4xl"}
       footer={
         <div className={IMS_DRAWER_FOOTER_WRAP}>
           <button type="button" className={IMS_DRAWER_BTN_CANCEL} onClick={onClose} disabled={saving}>
-            Cancel
+            {isView ? "Close" : "Cancel"}
           </button>
-          <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving || (isPhone && !showAfterBins)}>
-            {saving ? <Loader2 size={14} className="animate-spin" /> : null}
-            {isEdit ? "Update" : "Create"}
-          </button>
+          {!isView ? (
+            <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving || (needsBinFlow && !showAfterBins) || binOkMismatch}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+              {isEdit ? "Update" : "Create"}
+            </button>
+          ) : null}
         </div>
       }
     >
-      <div ref={formRef} className="space-y-4 pb-4">
+      <div
+        ref={formRef}
+        className={`space-y-4 pb-4 ${isView ? "pointer-events-none select-none" : ""}`}
+        aria-readonly={isView || undefined}
+      >
         {/* Future: Job Work / more depts — set SHOW_DEPT_FIELD = true */}
-        {SHOW_DEPT_FIELD || (SHOW_PROD_NO_FIELD && !isEdit) ? (
+        {SHOW_DEPT_FIELD || (SHOW_PROD_NO_FIELD && !isExisting) ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {SHOW_DEPT_FIELD ? (
               <div className="space-y-1" data-field="dept">
@@ -1436,7 +1677,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               </div>
             ) : null}
             {/* Future: previous entry # → next stage — set SHOW_PROD_NO_FIELD = true */}
-            {SHOW_PROD_NO_FIELD && !isEdit ? (
+            {SHOW_PROD_NO_FIELD && !isExisting ? (
               <div className="space-y-1">
                 <FormLabel>Production No</FormLabel>
                 <input
@@ -1550,72 +1791,87 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3 min-w-0">
+          <div className="space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="machine">
               {isPhone ? (
-                <>
-                  <FormLabel required>Machine</FormLabel>
-                  {form.machine ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                      <p className="text-sm font-bold text-slate-800 truncate">
-                        {machineLabel || form.machine}
-                      </p>
+                form.machine ? (
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      Machine <span className="text-rose-500">*</span>
+                    </span>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                      <p className="text-sm font-mono font-bold text-slate-800 truncate">{machineLabel || form.machine}</p>
                       <button
                         type="button"
-                        className="text-[10px] font-bold uppercase text-rose-500 shrink-0"
+                        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase text-rose-500"
                         onClick={() => void onMachine(null)}
                       >
-                        Clear
+                        <X size={12} /> Clear
                       </button>
                     </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <p className="text-[11px] text-slate-500">Scan machine QR to continue</p>
-                      <div className="flex items-end gap-2">
-                        <div className="flex-1 space-y-1.5">
-                          {showLaser && (
-                            <LaserScanField
-                              active={open && showLaser && !saving}
-                              onScanned={(v) => void processPhoneScan(v)}
-                              requireArmButton={false}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      Machine <span className="text-rose-500">*</span>
+                    </span>
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1 space-y-1.5">
+                        {showLaser && (
+                          <LaserScanField
+                            active={open && showLaser && !saving}
+                            onScanned={(v) => void processPhoneScan(v)}
+                            requireArmButton={false}
+                          />
+                        )}
+                        {keyboardType && (
+                          <div className="relative">
+                            <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                            <ScanEnterInput
+                              placeholder="Scan or type machine…"
+                              onEnter={(v) => void processPhoneScan(v)}
+                              className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                             />
-                          )}
-                          {keyboardType && (
-                            <div className="relative">
-                              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                              <ScanEnterInput
-                                placeholder="Scan or type machine…"
-                                onEnter={(v) => void processPhoneScan(v)}
-                                className="w-full h-11 pl-10 pr-3 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20"
-                              />
-                            </div>
-                          )}
-                          {!showLaser && !keyboardType && (
-                            <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
-                          )}
-                        </div>
-                        {showPhoneQr ? (
-                          <button
-                            type="button"
-                            disabled={saving || scanningMachine}
-                            onClick={() => {
-                              prepareQrScanSession();
-                              setCameraOn(true);
-                            }}
-                            className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
-                            title="Camera QR"
-                          >
-                            {scanningMachine ? <Loader2 size={16} className="animate-spin" /> : <QrCode size={18} />}
-                          </button>
-                        ) : (
-                          <span className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                            <CameraOff size={16} />
-                          </span>
+                          </div>
+                        )}
+                        {!showLaser && !keyboardType && (
+                          <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
                         )}
                       </div>
+                      {showPhoneQr ? (
+                        <button
+                          type="button"
+                          disabled={saving || scanningMachine}
+                          onClick={() => {
+                            if (cameraOn) {
+                              setCameraOn(false);
+                              return;
+                            }
+                            void (async () => {
+                              const prep = await prepareQrScanSession();
+                              if (!prep.cameraOk) {
+                                showScanToast(
+                                  "error",
+                                  "cam",
+                                  prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA,
+                                  4000
+                                );
+                                return;
+                              }
+                              setCameraOn(true);
+                            })();
+                          }}
+                          className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
+                            cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
+                          }`}
+                          title="Camera QR"
+                        >
+                          {cameraOn ? <CameraOff size={20} /> : scanningMachine ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
+                        </button>
+                      ) : null}
                     </div>
-                  )}
-                </>
+                  </div>
+                )
               ) : (
                 <SearchableSelect
                   label="Machine"
@@ -1664,12 +1920,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             ) : null}
           </div>
 
-          {showAfterMachine ? (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3 min-w-0">
+          {showJcField ? (
+          <div className="space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="jc">
-              {isPhone && machineJcList.length > 1 && !form.jc ? (
+              {machineJcList.length > 1 && !form.jc ? (
                 <div className="space-y-2">
-                  <FormLabel required>Job Card</FormLabel>
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    Job card <span className="text-rose-500">*</span>
+                  </span>
                   <p className="text-[11px] text-slate-500">Multiple job cards — pick one</p>
                   {machineJcList.map((no) => (
                     <button
@@ -1688,7 +1946,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   required
                   placeholder="Search job card..."
                   value={form.jc || null}
-                  onChange={onJc}
+                  onChange={(val, row) => void onJc(val, row, { keepMachine: Number(form.machine) > 0 })}
                   dataKey="pjobcardno"
                   labelKey="label"
                   subLabelKey="item_desc"
@@ -1696,7 +1954,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   fetchService={async ({ search = "" } = {}) => {
                     const q = String(search || "").trim().toLowerCase();
                     let data = await loadJc();
-                    if (isPhone && machineJcList.length) {
+                    if (machineJcList.length) {
                       const allow = new Set(machineJcList);
                       data = data.filter((r) => allow.has(String(r.pjobcardno)));
                     }
@@ -1709,7 +1967,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               <FieldErr msg={errors.jc} />
             </div>
             {/* Item only after JC — list comes from that job card's items */}
-            {String(form.jc || "").trim() ? (
+            {showAfterJc ? (
               <div className="space-y-1 min-w-0" data-field="itemdcode">
                 <SearchableSelect
                   key={`item-${form.jc}-${jcItems.length}`}
@@ -1743,77 +2001,287 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           ) : null}
         </div>
 
-        {/* Phone: after JC → show process stage + bin scan (START end · MID from/to · END start) */}
-        {isPhone && showAfterJc ? (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-3" data-field="bin">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-700">
-                Process · {stageMeta(procStage).label}
+        {/* Process (START/MID/END) separate from which bin to scan */}
+        {isView ? (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1.5">
+            <p className="text-[10px] font-bold uppercase text-slate-400">Bin</p>
+            {viewBinRows.length ? (
+              viewBinRows.map((row) => (
+                <p key={`bin-${row.n}-${row.label}`} className="text-sm font-mono font-bold text-slate-800">
+                  {row.label}
+                  {row.qty != null ? ` · ${row.qty}` : ""}
+                </p>
+              ))
+            ) : (
+              <p className="text-[11px] text-slate-400">—</p>
+            )}
+          </div>
+        ) : null}
+
+        {canShowBinSection && showAfterJc ? (
+          <div className="space-y-2" data-field="bin">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-[11px] text-slate-600">
+                Process <span className="font-bold text-slate-800">{processLabel}</span>
               </p>
-              <span className="text-[10px] font-semibold text-slate-500">{binModeLabel(binMode)}</span>
+              <p className="text-[11px] text-slate-500">
+                Need <span className="font-semibold text-slate-700">{binModeLabel(binMode)}</span>
+              </p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {(binMode === "transfer" || binMode === "relieve") && (
-                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
-                  <p className="text-[9px] font-bold uppercase text-slate-400">
-                    {binMode === "transfer" ? "From" : "Start"}
-                  </p>
-                  <p className="text-sm font-mono font-bold text-slate-800">{startBin?.code || "—"}</p>
+
+            {(binMode === "transfer" || binMode === "relieve") && inputBins.length ? (
+              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Input bin(s)</p>
+                  <button type="button" disabled={saving} onClick={clearInputBins} className="shrink-0 text-[10px] font-bold uppercase text-rose-500 disabled:opacity-40">
+                    Clear
+                  </button>
                 </div>
-              )}
-              {(binMode === "transfer" || binMode === "assign") && (
-                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
-                  <p className="text-[9px] font-bold uppercase text-slate-400">
-                    {binMode === "transfer" ? "To" : "End"}
-                  </p>
-                  <p className="text-sm font-mono font-bold text-slate-800">{endBin?.code || "—"}</p>
-                </div>
-              )}
-            </div>
-            {!binsReady ? (
-              <div className="space-y-2">
-                <p className="text-[11px] text-slate-600">{phoneScanHint}</p>
-                <div className="flex items-end gap-2">
-                  <div className="flex-1 space-y-1.5">
-                    {showLaser && (
-                      <LaserScanField
-                        active={open && showLaser && !saving}
-                        onScanned={(v) => void processPhoneScan(v)}
-                        requireArmButton={false}
+                {inputBins.map((b, idx) => (
+                  <div key={b.id} className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
+                    <p className="flex-1 text-sm font-mono font-bold text-slate-800 truncate">
+                      {b.code}
+                      {Number(b.qty) > 0 ? <span className="ml-1 text-[10px] font-semibold text-slate-400">stock {b.qty}</span> : null}
+                    </p>
+                    {showBinQtyInputs ? (
+                      <input
+                        type="number"
+                        min={0}
+                        value={b.ok_qty ?? ""}
+                        onChange={(e) => setBinQty("in", b.id, e.target.value)}
+                        className={`w-20 h-8 rounded-lg border px-2 text-sm font-mono ${binOkMismatch ? "border-rose-400" : "border-slate-200"}`}
+                        title="OK qty for this bin"
                       />
-                    )}
-                    {keyboardType && (
-                      <div className="relative">
-                        <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                        <ScanEnterInput
-                          placeholder={phoneScanHint}
-                          onEnter={(v) => void processPhoneScan(v)}
-                          className="w-full h-11 pl-10 pr-3 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20"
-                        />
-                      </div>
-                    )}
-                  </div>
-                  {showPhoneQr ? (
-                    <button
-                      type="button"
-                      disabled={saving || scanningMachine}
-                      onClick={() => {
-                        setPhoneScanTarget(binMode === "assign" ? "end_bin" : !startBin ? "start_bin" : "end_bin");
-                        prepareQrScanSession();
-                        setCameraOn(true);
-                      }}
-                      className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
-                      title="Camera QR"
-                    >
-                      {scanningMachine ? <Loader2 size={16} className="animate-spin" /> : <QrCode size={18} />}
+                    ) : null}
+                    <button type="button" disabled={saving} onClick={() => removeInputBin(b.id)} className="text-[10px] font-bold uppercase text-rose-400">
+                      ✕
                     </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {(binMode === "transfer" || binMode === "assign") && outputBins.length ? (
+              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Output bin(s)</p>
+                  <button type="button" disabled={saving} onClick={clearOutputBins} className="shrink-0 text-[10px] font-bold uppercase text-rose-500 disabled:opacity-40">
+                    Clear
+                  </button>
+                </div>
+                {outputBins.map((b, idx) => (
+                  <div key={b.id} className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
+                    <p className="flex-1 text-sm font-mono font-bold text-slate-800 truncate">{b.code}</p>
+                    {showBinQtyInputs ? (
+                      <input
+                        type="number"
+                        min={0}
+                        value={b.ok_qty ?? ""}
+                        onChange={(e) => setBinQty("out", b.id, e.target.value)}
+                        className={`w-20 h-8 rounded-lg border px-2 text-sm font-mono ${binOkMismatch ? "border-rose-400" : "border-slate-200"}`}
+                        title="OK qty for this bin"
+                      />
+                    ) : null}
+                    <button type="button" disabled={saving} onClick={() => removeOutputBin(b.id)} className="text-[10px] font-bold uppercase text-rose-400">
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {showBinQtyInputs ? (
+              <p className={`text-[11px] font-semibold ${binOkMismatch ? "text-rose-600" : "text-emerald-700"}`}>
+                Bin total {binOkSum} / OK {entryOkQty}
+                {binOkMismatch ? " — must match exactly (not less, not more)" : " ✓"}
+              </p>
+            ) : null}
+
+            {/* Already assigned in Bin Manage — pick (no scan) */}
+            {hasLinkedPick ? (
+              <div className="space-y-1.5">
+                <FormLabel>
+                  {binMode === "assign" ? "Assigned output bin" : binMode === "relieve" ? "Assigned input bin" : "Assigned pair"}
+                </FormLabel>
+                {binMode === "assign"
+                  ? linkedEnds.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          try {
+                            assertBinFreeForJc(b, form.jc, "output");
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          const cur = outputBinsRef.current || [];
+                          if (cur.some((x) => Number(x.id) === Number(b.id))) return;
+                          const next = [...cur, b];
+                          outputBinsRef.current = next;
+                          setOutputBins(next);
+                        }}
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                      >
+                        {b.code}
+                      </button>
+                    ))
+                  : null}
+                {binMode === "relieve"
+                  ? linkedStarts.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          try {
+                            assertBinFreeForJc(b, form.jc, "input");
+                            assertStartBinHasQty(b);
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          const cur = inputBinsRef.current || [];
+                          if (cur.some((x) => Number(x.id) === Number(b.id))) return;
+                          const next = [...cur, b];
+                          inputBinsRef.current = next;
+                          setInputBins(next);
+                        }}
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                      >
+                        {b.code}
+                        {Number(b.qty) > 0 ? ` · qty ${b.qty}` : ""}
+                      </button>
+                    ))
+                  : null}
+                {binMode === "transfer"
+                  ? linkedPairs.map((p, idx) => (
+                      <button
+                        key={`${p.start?.id}-${p.end?.id}-${idx}`}
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          try {
+                            if (p.start?.id) assertBinFreeForJc(p.start, form.jc, "input");
+                            if (p.end?.id) assertBinFreeForJc(p.end, form.jc, "output");
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          if (p.start?.id) {
+                            const cur = inputBinsRef.current || [];
+                            if (!cur.some((x) => Number(x.id) === Number(p.start.id))) {
+                              const next = [...cur, p.start];
+                              inputBinsRef.current = next;
+                              setInputBins(next);
+                            }
+                          }
+                          if (p.end?.id) {
+                            const cur = outputBinsRef.current || [];
+                            if (!cur.some((x) => Number(x.id) === Number(p.end.id))) {
+                              const next = [...cur, p.end];
+                              outputBinsRef.current = next;
+                              setOutputBins(next);
+                            }
+                          }
+                        }}
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                      >
+                        {p.start?.code} → {p.end?.code}
+                      </button>
+                    ))
+                  : null}
+              </div>
+            ) : null}
+
+            <div className="space-y-1">
+              <FormLabel required={!binsReady}>{binScanLabel}</FormLabel>
+              {binMode === "transfer" ? (
+                <div className="flex gap-2 mb-1">
+                  <button
+                    type="button"
+                    onClick={() => setPhoneScanTarget("start_bin")}
+                    className={`h-8 px-3 rounded-lg text-[11px] font-bold ${phoneScanTarget !== "end_bin" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}
+                  >
+                    Scan Input
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPhoneScanTarget("end_bin")}
+                    className={`h-8 px-3 rounded-lg text-[11px] font-bold ${phoneScanTarget === "end_bin" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}
+                  >
+                    Scan Output
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex items-end gap-2">
+                <div className="flex-1 space-y-1.5">
+                  {showLaser && (
+                    <LaserScanField
+                      active={open && showLaser && !saving}
+                      onScanned={(v) => void processPhoneScan(v)}
+                      requireArmButton={false}
+                    />
+                  )}
+                  {showBinTypeInput ? (
+                    <div className="relative">
+                      {scanningMachine ? (
+                        <Loader2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 animate-spin" />
+                      ) : (
+                        <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      )}
+                      <ScanEnterInput
+                        key={`bin-${binScanLabel}-${phoneScanTarget}`}
+                        placeholder={phoneScanHint}
+                        onEnter={(v) => void processPhoneScan(v)}
+                        className="w-full h-11 pl-10 pr-4 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-400"
+                      />
+                    </div>
+                  ) : null}
+                  {!showLaser && !showBinTypeInput ? (
+                    <p className="text-xs text-slate-500">Enable scanner in Settings.</p>
                   ) : null}
                 </div>
-                {errors.bin ? <FieldErr msg={errors.bin} /> : null}
+                {isPhone && showPhoneQr ? (
+                  <button
+                    type="button"
+                    disabled={saving || scanningMachine}
+                    onClick={() => {
+                      if (cameraOn) {
+                        setCameraOn(false);
+                        return;
+                      }
+                      setPhoneScanTarget(
+                        binMode === "assign" ? "end_bin" : binMode === "relieve" ? "start_bin" : phoneScanTarget === "end_bin" ? "end_bin" : "start_bin"
+                      );
+                      void (async () => {
+                        const prep = await prepareQrScanSession();
+                        if (!prep.cameraOk) {
+                          showScanToast(
+                            "error",
+                            "cam",
+                            prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA,
+                            4000
+                          );
+                          return;
+                        }
+                        setCameraOn(true);
+                      })();
+                    }}
+                    className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
+                      cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-slate-900 border-slate-900 text-white"
+                    }`}
+                    title="Camera"
+                  >
+                    {cameraOn ? <CameraOff size={20} /> : scanningMachine ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
+                  </button>
+                ) : null}
               </div>
-            ) : (
-              <p className="text-[11px] font-semibold text-emerald-700">Bins ready — enter qty below</p>
-            )}
+              {errors.bin ? <FieldErr msg={errors.bin} /> : null}
+            </div>
           </div>
         ) : null}
 
@@ -1956,30 +2424,32 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         </>
         ) : null}
 
-        <ModuleSopAcknowledgment ref={sopAckRef} key={`${open}-${sopAction}`} moduleSlug={MODULE} permissionType={sopAction} isOpen={open} />
+        {!isView ? (
+          <ModuleSopAcknowledgment ref={sopAckRef} key={`${open}-${sopAction}`} moduleSlug={MODULE} permissionType={sopAction} isOpen={open} />
+        ) : null}
       </div>
 
       {isPhone ? (
-        <>
-          <QrScannerOverlay
-            open={cameraOn}
-            onClose={() => setCameraOn(false)}
-            readerId={PHONE_SCANNER_ID}
-            hint={phoneScanHint}
-            torchSupported={torchSupported}
-            torchOn={torchOn}
-            onToggleTorch={toggleTorch}
-            allowDesktop
-          />
-          <Snackbar
-            open={snackbar.open}
-            variant={snackbar.variant}
-            title={snackbar.title}
-            message={snackbar.message}
-            duration={snackbar.duration}
-            onClose={closeSnackbar}
-          />
-        </>
+        <QrScannerOverlay
+          open={cameraOn}
+          onClose={() => setCameraOn(false)}
+          readerId={PHONE_SCANNER_ID}
+          hint={phoneScanHint}
+          torchSupported={torchSupported}
+          torchOn={torchOn}
+          onToggleTorch={toggleTorch}
+          allowDesktop
+        />
+      ) : null}
+      {isPhone || needsBinFlow ? (
+        <Snackbar
+          open={snackbar.open}
+          variant={snackbar.variant}
+          title={snackbar.title}
+          message={snackbar.message}
+          duration={snackbar.duration}
+          onClose={closeSnackbar}
+        />
       ) : null}
     </Drawer>
   );

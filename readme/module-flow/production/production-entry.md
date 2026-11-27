@@ -3,14 +3,11 @@
 Module: `PRODUCTION > PRODUCTION ENTRY`  
 Paths: `frontend/.../production-entry/`, `backend/.../modules/entry/`
 
-**Board / Calendar / shift-end cron (how entries feed remain hours):** [job-card-board.md](./job-card-board.md)
+**Board / Calendar (planning Done is from `prod_plan_log`, not Entry):** [job-card-board.md](./job-card-board.md) · [production-planning-flow.md](./production-planning-flow.md)
 
-### Shift-end cron (final rules)
+### Shift-end cron
 
-- File: `backend/src/jobs/production/prodEntry.cron.js`
-- Creates `prod_entry` when a shift ends (IST), from Calendar manpower + active plan line (**planning / running / hold** only).
-- `logged_hours` for Board/Calendar are **per machine** (not all stages summed).
-- Target / Loose / OK on the manual form are calculated; Target / Loose / OK inputs are read-only where designed.
+Removed (`prodEntry.cron.js` deleted). Production Entry is **manual only** for now.
 
 ---
 

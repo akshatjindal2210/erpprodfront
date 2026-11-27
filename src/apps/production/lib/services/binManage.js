@@ -6,16 +6,20 @@ const EP = ENDPOINTS.BIN_MANAGE;
 
 export const binManageService = {
   getAll: (params) => api(EP.LIST, { method: "POST", body: params }),
+  getPending: (params) => api(EP.PENDING, { method: "POST", body: params || {} }),
+  reportSummary: () => api(EP.REPORT_SUMMARY, { method: "POST", body: {} }),
+  reportBins: (params) => api(EP.REPORT_BINS, { method: "POST", body: params || {} }),
   getById: (id) => api(EP.GET, { method: "POST", body: { id } }),
   scan: (code) => api(EP.SCAN, { method: "POST", body: { code } }),
   assign: (body) => api(EP.ASSIGN, { method: "POST", body }),
   transfer: (body) => api(EP.TRANSFER, { method: "POST", body }),
   relieve: (body) => api(EP.RELIEVE, { method: "POST", body }),
   location: (body) => api(EP.LOCATION, { method: "POST", body }),
+  /** Many lines → one register row (Manage Tray style). */
+  batch: (body) => api(EP.BATCH, { method: "POST", body }),
   update: (body) => api(EP.UPDATE, { method: "POST", body }),
   delete: (id) => api(EP.DELETE, { method: "POST", body: { id } }),
   getBinViews: (params) => imsApiViews(EP.BINS_HELPER, params, "code"),
-  /** Assign flow — same data as entry, but bin_manage ACL (no production_entry needed). */
   getJcPlan: (jc) => api(EP.JC_PLAN, { method: "POST", body: { jc } }),
   getJcsByMachine: (maccode) => api(EP.JCS_BY_MACHINE, { method: "POST", body: { maccode } }),
 };

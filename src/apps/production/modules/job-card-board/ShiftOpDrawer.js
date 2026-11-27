@@ -1,18 +1,31 @@
 "use client";
 
+/**
+ * Plan shift drawer (Calendar manpower)
+ * -------------------------------------
+ * Cell click → one day + one shift + operator (same UI).
+ * Machine heading → same UI + shift select; range = calendar Week/Month (dateKeys).
+ *
+ * FIFO on this machine matches board order. Running = Save target; Next = later JCs.
+ * Same JC# on another machine/stage is ignored (planCardOnMachine).
+ */
 import { useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import { Loader2 } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
-import SelectField from "@/ui/common/forms/SelectField";
 import { planService } from "@/apps/production/lib/services/plan";
-import { columnQueue, planFifoQueue, toDateKey, updatePlanLineSchedule, SHIFT_HOURS, jcNeedHours, jcRemainHours, segFifoHours, cellBookedHours, fifoJcForSlot, jcForAddAtSlot, addRemainAtSlot, jcHasPriorManpower, cardPlanStartDate, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, isShiftActiveOnDate, pruneOrphanManpowerAfterEarlierAdd } from "@/apps/production/modules/job-card-board/board";
+import { planFifoQueue, planCardOnMachine, toDateKey, SHIFT_HOURS, jcNeedHours, jcRemainHours, segFifoHours, cellBookedHours, fifoJcForSlot, jcForAddAtSlot, addRemainAtSlot,
+  jcHasPriorManpower, cardPlanStartDate, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, isShiftActiveOnDate, pruneOrphanManpowerAfterEarlierAdd,
+  shiftsForDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { DrawerSection } from "@/apps/production/modules/shortage/primeItem";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY } from "@/apps/ims/lib/helpers/masterListUi";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
+import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
+import { canEditCalendarMpToday, canMutateCalendarMpDate, isProductionSuperAdmin } from "@/apps/production/lib/utils/productionSpecialPermissions";
 
 const slotKey = (date, shift) => `${date}:${Number(shift)}`;
 
@@ -59,6 +72,8 @@ export default function ShiftOpDrawer({
   cards = [],
   shifts = [],
   dateKeys = [],
+  /** Calendar toolbar: week | month | 2months — used only for machine-heading label. */
+  calendarRange = "week",
   occupiedMap = null,
   canAdd = false,
   canEdit = false,
@@ -66,14 +81,20 @@ export default function ShiftOpDrawer({
   onClose,
   onSaved,
 }) {
+  const user = useSelector(selectUser);
+  const role = useSelector(selectRole);
+  const isSa = isProductionSuperAdmin(user, role);
+  const canMpToday = canEditCalendarMpToday(user, role);
+  const fromMachineHeader = Boolean(slot?.fromMachineHeader);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  /** Multi operators — [{ emp_code, emp_name }, ...] */
+  /** Operators for this cell — [{ emp_code, emp_name }, ...] */
   const [operators, setOperators] = useState([]);
+  /** Selected cell keys: one day:shift on cell; many on machine heading. */
   const [selected, setSelected] = useState(() => new Set());
-  /** Machine-click: one shift → auto all open week/month dates for that shift. */
-  const [pickShift, setPickShift] = useState("");
   const [removeItem, setRemoveItem] = useState(null);
+  /** Machine heading only — which shifts to fill in the visible Week/Month. */
+  const [pickedShifts, setPickedShifts] = useState(() => new Set());
   const empCodes = operators.map((o) => o.emp_code).filter(Boolean);
   const empName = operators.map((o) => o.emp_name).filter(Boolean).join(", ");
 
@@ -84,14 +105,19 @@ export default function ShiftOpDrawer({
     const raw = Array.isArray(shifts) && shifts.length ? shifts : [{ id: 1, code: "S1", hours: SHIFT_HOURS }];
     return raw.map((s) => ({ ...s, hours: Number(s.hours) > 0 ? Number(s.hours) : SHIFT_HOURS }));
   }, [shifts]);
+  /** Cell = seed day; machine heading = full calendar Week/Month dates. */
   const weekDates = Array.isArray(dateKeys) ? dateKeys : [];
   const todayKey = toDateKey(new Date());
   const focusKey =
-    slot?.date && slot?.shift != null ? slotKey(toDateKey(slot.date) || slot.date, slot.shift) : null;
-  const cellLocked = Boolean(slot?.shiftLocked && focusKey);
-  const multiShift = !cellLocked;
+    !fromMachineHeader && slot?.date && slot?.shift != null
+      ? slotKey(toDateKey(slot.date) || slot.date, slot.shift)
+      : null;
+  /** Cell click locks one day+shift; machine heading uses range + shift select. */
+  const cellLocked = Boolean(focusKey);
+  const rangeLabel =
+    calendarRange === "month" || calendarRange === "2months" ? "Month" : "Week";
 
-  /** Plan FIFO for drawer JC / NEXT (not Running-first board order). */
+  /** Machine FIFO queue (queue_seq) — same order as board column for this machine. */
   const machineCards = useMemo(() => planFifoQueue(cards, machineKey), [cards, machineKey]);
 
   const shiftHrs = (shiftNo) => {
@@ -107,10 +133,10 @@ export default function ShiftOpDrawer({
     const full = shiftHrs(shiftNo);
     const segs = occSegs(occ);
     if (!segs.length) return 0;
-    /** Multi operators on one shift share capacity — not N × shift hours. */
+    /** Multi operators share one shift capacity. */
     return cellBookedHours(segs, full);
   };
-  /** JC-consumed hours only (ignores waste) — used for waste "+next" add mode. */
+  /** JC-tagged hours only (ignores waste) — waste "+next" leftover. */
   const usedJcOnOcc = (occ, shiftNo) => {
     const full = shiftHrs(shiftNo);
     let used = 0;
@@ -131,11 +157,20 @@ export default function ShiftOpDrawer({
   const focusOcc = focusKey ? occupiedMap?.get?.(`${machineKey}:${focusKey}`) : null;
   const focusSegs = occSegs(focusOcc);
   const useWasteFreeAtFocus = Boolean(slot?.fromWasteNext && slot?.intent !== "edit");
-  const focusFree = focusKey ? freeOnSlot(focusKey, { fifoFree: useWasteFreeAtFocus }) : 0;
-  /** Calendar sets intent=edit only when cell is full; partial free → add more hours. */
+  /** Calendar: intent=edit only when cell is full; partial free → add more hours. */
   const editMode = Boolean(cellLocked && focusKey && focusSegs.length > 0 && slot?.intent === "edit");
-  const canWrite = editMode ? canEdit : canAdd;
-  const isView = !canWrite;
+  /** Past miss: manpower booked, no JC painted (Start never happened) — not waste. */
+  const paintedJcOnFocus = String(
+    focusSegs.map((s) => s?.pjobcardno).find((j) => String(j || "").trim()) || ""
+  ).trim();
+  const manpowerOnlyFocus = Boolean(editMode && focusSegs.length > 0 && !paintedJcOnFocus);
+  const focusShiftFullHrs = focusKey ? shiftHrs(slot?.shift) : SHIFT_HOURS;
+  const slotDay = toDateKey(slot?.date) || String(slot?.date || "").slice(0, 10);
+  const slotIsPast = Boolean(slotDay && todayKey && slotDay < todayKey);
+  const slotIsToday = Boolean(slotDay && todayKey && slotDay === todayKey);
+  const canMutateSlot = canMutateCalendarMpDate(user, role, slotDay, todayKey);
+  const canWrite = (editMode ? canEdit : canAdd) && canMutateSlot;
+  const isView = Boolean(slot?.viewOnly) || !canWrite;
   const focusDateStr = slot?.date ? String(toDateKey(slot.date) || slot.date).slice(0, 10) : null;
   const focusShiftNo = slot?.shift != null ? Number(slot.shift) : null;
   const beforeFocus = (d, sh) => {
@@ -145,7 +180,7 @@ export default function ShiftOpDrawer({
     return dk.localeCompare(focusDateStr) < 0 || (dk === focusDateStr && Number(sh) < focusShiftNo);
   };
 
-  /** FIFO hours for jc on this machine (optional: only slots before focus cell). */
+  /** Manpower hours for JC on this machine (optionally only before focus cell). */
   const bookedHrs = (jcNo, skipSlots = null, onlyBeforeFocus = false) => {
     if (!jcNo || !occupiedMap?.forEach) return 0;
     const prefix = `${machineKey}:`;
@@ -164,7 +199,7 @@ export default function ShiftOpDrawer({
     });
     return Math.round(h * 100) / 100;
   };
-  /** Remain after prod_entry (logged_hours) + already booked manpower — same as calendar FIFO. */
+  /** Remain after Done + booked manpower. */
   const remainOf = (card, onlyBeforeFocus = false) => {
     const need = jcRemainHours(card);
     if (!(need > 0)) return 0;
@@ -177,11 +212,7 @@ export default function ShiftOpDrawer({
     if (!card || isJcDone(card)) return true;
     return remainOf(card, onlyBeforeFocus) <= 0.05;
   };
-  /**
-   * FIFO: only the first incomplete JC on this machine (board column order).
-   * Next JC appears only after the first is fully planned / complete.
-   * Board reorder / machine change → new first on that machine.
-   */
+  /** First incomplete JC on this machine (FIFO head). */
   const fifoJc = useMemo(
     () => machineCards.find((c) => !isJcFull(c)) || null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,32 +232,39 @@ export default function ShiftOpDrawer({
       slot.shift
     );
   }, [occupiedMap, cards, machineKey, shiftList, weekDates, slot?.date, slot?.shift, focusKey, fifoJc]);
-  /** Edit cell: live-attributed JC on this slot, else chronological FIFO for this date/shift. */
-  const plannedJcNo = editMode
-    ? String(focusSegs[0]?.pjobcardno || slotFifo.card?.job_card_no || fifoJc?.job_card_no || "").trim()
-    : "";
+
+  /** Only JC actually painted on this cell — never invent FIFO head for miss cells. */
+  const plannedJcNo = editMode ? paintedJcOnFocus : "";
   const plannedCard = useMemo(() => {
     if (!plannedJcNo) return null;
-    return cards.find((c) => String(c.job_card_no || "") === plannedJcNo) || { job_card_no: plannedJcNo, id: plannedJcNo };
-  }, [cards, plannedJcNo]);
+    return (
+      planCardOnMachine(cards, machineKey, plannedJcNo) || {
+        job_card_no: plannedJcNo,
+        id: plannedJcNo,
+      }
+    );
+  }, [cards, machineKey, plannedJcNo]);
+
   /**
-   * Add target = previous calendar JC (if still needs hours), else next after that
-   * in board FIFO — never jump to the last JC (e.g. 14240 while 14237/14238 open).
+   * Which JC Save books on this cell:
+   * continue previous if still open, else next in machine FIFO.
+   * fromWasteNext → force next FIFO JC for leftover hours.
    */
   const activeJcForAdd = useMemo(() => {
     if (!slot?.date || slot?.shift == null) return fifoJc;
-    /**
-     * Waste "+ next": user explicitly wants the next FIFO JC for this slot.
-     * Do not require preview mutation in calendar; choose next candidate here.
-     */
     if (slot?.fromWasteNext) {
+      const day = toDateKey(slot.date) || slot.date;
       const queue = planFifoQueue(cards, machineKey);
       const anchor = String(slotFifo.card?.job_card_no || "");
       const anchorIdx = anchor ? queue.findIndex((c) => String(c.job_card_no) === anchor) : -1;
       for (let i = Math.max(0, anchorIdx + 1); i < queue.length; i += 1) {
-        if (!isJcFull(queue[i])) return queue[i];
+        const next = queue[i];
+        if (isJcFull(next)) continue;
+        // Never before JC date; sys_start may lag — waste+next is after paint on this cell.
+        const jcDate = toDateKey(next?.jobcarddt);
+        if (jcDate && String(day) < jcDate) continue;
+        return next;
       }
-      /** No next JC — do not fall back to head/previous JC. */
       return null;
     }
     return jcForAddAtSlot(
@@ -242,16 +280,14 @@ export default function ShiftOpDrawer({
   }, [occupiedMap, cards, machineKey, shiftList, weekDates, slot?.date, slot?.shift, slot?.fromWasteNext, slotFifo.card, fifoJc]);
   const selectedJc = editMode ? plannedCard || slotFifo.card || fifoJc : activeJcForAdd;
 
-  /** Stage 2+ cannot plan before previous stage ends (sys_start). */
   const minDate = cardPlanStartDate(selectedJc);
 
   const needForJcNo = (jcNo) => {
     if (!jcNo) return 0;
-    const c = cards.find((x) => String(x.job_card_no) === String(jcNo));
+    const c = planCardOnMachine(cards, machineKey, jcNo);
     return c ? jcNeedHours(c) : 0;
   };
 
-  /** Selected slots — only leftover JC need (no waste fill when Free is 0). */
   const hrsOf = (set, jcNo, alreadySaved) => {
     const need = needForJcNo(jcNo);
     if (!(need > 0)) return 0;
@@ -267,7 +303,8 @@ export default function ShiftOpDrawer({
     }
     return Math.round(h * 100) / 100;
   };
-  /** Manpower hours per shift — capped by JC free need only (FIFO remain at add slot). */
+
+  /** Hours to book per selected cell — capped by FIFO remain at this slot. */
   const slotTakes = (set, jcNo) => {
     const need = needForJcNo(jcNo);
     if (!(need > 0)) return [];
@@ -288,12 +325,14 @@ export default function ShiftOpDrawer({
     return out;
   };
 
-  /**
-   * Hours still to ADD on OPEN: FIFO remain before this cell, minus hours
-   * already on THIS cell (so OPEN click after 14238@1.7h completing need → 14240).
-   */
+  /** Hours still addable for JC (cell = that slot; machine heading = overall remain). */
   const addRemainForJc = (jcNo) => {
-    if (!jcNo || !slot?.date || slot?.shift == null) return 0;
+    if (!jcNo) return 0;
+    if (fromMachineHeader) {
+      const c = planCardOnMachine(cards, machineKey, jcNo);
+      return c ? remainOf(c, false) : 0;
+    }
+    if (!slot?.date || slot?.shift == null) return 0;
     return addRemainAtSlot(
       occupiedMap,
       cards,
@@ -316,32 +355,28 @@ export default function ShiftOpDrawer({
     if (!card) return null;
     const total = jcNeedHours(card);
     const remainNeed = jcRemainHours(card);
-    const booked = bookedHrs(card.job_card_no, null, beforeFocusOnly);
-    const logged = Math.max(0, Number(card?.logged_hours) || 0);
-    /** Allotted = logged + manpower, capped at Required (other-stage over-log). */
-    const rawAlloc = Math.round((logged + booked) * 10) / 10;
-    const allocated = total > 0 ? Math.min(total, rawAlloc) : rawAlloc;
+    /** Manpower only — do not fold production logged_hours into Allotted (that made 8h shift show 8.5). */
+    const booked = Math.round(bookedHrs(card.job_card_no, null, beforeFocusOnly) * 10) / 10;
+    const allocated = total > 0 ? Math.min(total, booked) : booked;
+    const afterProd = Math.max(0, Math.round((remainNeed - booked) * 10) / 10);
     let freeHrs =
       fifoRemain != null && Number(fifoRemain) >= 0
         ? Math.max(0, Math.round(Number(fifoRemain) * 10) / 10)
-        : Math.max(0, Math.round((remainNeed - booked) * 10) / 10);
-    if (total > 0) freeHrs = Math.min(freeHrs, Math.max(0, Math.round((total - allocated) * 10) / 10));
+        : afterProd;
+    /** Cap by hours still needed after production entries + already booked cells. */
+    freeHrs = Math.min(freeHrs, afterProd);
     return { ...card, _total: total, _allocated: allocated, _freeHrs: freeHrs };
   };
 
-  /** Running = same JC as Save target (add) / attributed JC (edit). */
+  /** Running = Save target (add) / JC painted on this cell (edit). Miss → null. */
   const runAnchor = useMemo(() => {
     if (editMode) {
-      return (
-        slotFifo.card ||
-        plannedCard ||
-        machineCards.find((c) => !isJcDone(c)) ||
-        null
-      );
+      if (manpowerOnlyFocus) return null;
+      return plannedCard || slotFifo.card || machineCards.find((c) => !isJcDone(c)) || null;
     }
     return activeJcForAdd;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editMode, slotFifo.card, plannedCard, machineCards, activeJcForAdd]);
+  }, [editMode, manpowerOnlyFocus, plannedCard, slotFifo.card, machineCards, activeJcForAdd]);
 
   const runningJc = useMemo(() => {
     if (!runAnchor) return null;
@@ -353,6 +388,12 @@ export default function ShiftOpDrawer({
   }, [runAnchor, occupiedMap, focusDateStr, focusShiftNo, slotFifo.card, slotFifo.remain, editMode]);
 
   const nextJcs = useMemo(() => {
+    /** Miss cell: open queue waiting (Start pending) — not painted here. */
+    if (manpowerOnlyFocus) {
+      return machineCards
+        .filter((c) => !isJcDone(c))
+        .map((c) => enrichPlan(c, { beforeFocusOnly: true }));
+    }
     const runNo = runAnchor?.job_card_no ? String(runAnchor.job_card_no) : "";
     let start = 0;
     if (runNo) {
@@ -366,7 +407,7 @@ export default function ShiftOpDrawer({
       .filter((c) => !runNo || String(c.job_card_no) !== runNo)
       .map((c) => enrichPlan(c, { beforeFocusOnly: !editMode }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runAnchor, machineCards, editMode, occupiedMap, focusDateStr, focusShiftNo]);
+  }, [runAnchor, machineCards, editMode, manpowerOnlyFocus, occupiedMap, focusDateStr, focusShiftNo]);
 
   const addingForCard = (card) => {
     if (editMode || !card || !selectedJc) return 0;
@@ -377,38 +418,44 @@ export default function ShiftOpDrawer({
     if (!(remain > 0.05)) return 0;
     return Math.round(Math.min(focusSlotFree, remain) * 100) / 100;
   };
-  const dateLocked = (d) => Boolean((minDate && d < minDate) || (todayKey && d < todayKey));
-  const planDates = useMemo(
-    () => weekDates.filter((d) => !dateLocked(d)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [weekDates, minDate, todayKey]
-  );
-
-  /** Machine mode: one shift × open dates where that shift is active that weekday. */
-  useEffect(() => {
-    if (!multiShift || editMode) return;
-    const next = new Set();
-    const sh = Number(pickShift);
-    const meta = shiftList.find((s) => Number(s.id) === sh);
-    if (Number.isFinite(sh) && sh >= 1 && meta) {
-      for (const d of planDates) {
-        if (!isShiftActiveOnDate(meta, d)) continue;
-        const k = slotKey(d, sh);
-        if (freeOnSlot(k) > 0.05) next.add(k);
-      }
-    }
-    setSelected(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [multiShift, editMode, pickShift, planDates, occupiedMap, machineKey, shiftList]);
+  /** Past=SA · today=special/SA · future=ok; also block before JC date. */
+  const dateLocked = (d) => {
+    const day = String(d || "").slice(0, 10);
+    if (todayKey && day && !canMutateCalendarMpDate(user, role, day, todayKey)) return true;
+    if (minDate && day && day < minDate) return true;
+    return false;
+  };
+  const pastSaPlan = Boolean(slotIsPast && isSa);
 
   useEffect(() => {
     let cancelled = false;
     const focusSk =
-      slot?.date && slot?.shift != null ? slotKey(toDateKey(slot.date) || slot.date, slot.shift) : null;
+      !fromMachineHeader && slot?.date && slot?.shift != null
+        ? slotKey(toDateKey(slot.date) || slot.date, slot.shift)
+        : null;
     const wantEdit = slot?.intent === "edit";
     const focusFreeLocal = focusSk ? freeOnSlot(focusSk, { fifoFree: !!slot?.fromWasteNext && !wantEdit }) : 0;
 
-    if (!maccode || !slot?.date) {
+    if (!maccode) {
+      setLoading(false);
+      setOperators([]);
+      setSelected(new Set());
+      setPickedShifts(new Set());
+      return undefined;
+    }
+
+    /** Machine heading: same form, shift chips; range = calendar dateKeys. */
+    if (fromMachineHeader && !wantEdit) {
+      setLoading(false);
+      setOperators([]);
+      setSelected(new Set());
+      /** One shift at a time — default first. */
+      const first = shiftList[0] ? String(shiftList[0].id) : null;
+      setPickedShifts(first ? new Set([first]) : new Set());
+      return undefined;
+    }
+
+    if (!slot?.date) {
       setLoading(false);
       setOperators([]);
       setSelected(new Set());
@@ -429,34 +476,50 @@ export default function ShiftOpDrawer({
         if (editing) {
           const ops = [];
           const seen = new Set();
-          for (const s of segs) {
-            const codes = String(s?.e || s?.emp_code || "")
-              .split(",")
-              .map((x) => x.trim())
-              .filter(Boolean);
-            const names = String(s?.n || s?.emp_name || "")
-              .split(",")
-              .map((x) => x.trim());
-            codes.forEach((code, i) => {
-              if (seen.has(code)) return;
-              seen.add(code);
-              ops.push({ emp_code: code, emp_name: names[i] || names[0] || code });
-            });
-          }
+          const pushOps = (list) => {
+            for (const s of list) {
+              const codes = String(s?.e || s?.emp_code || "")
+                .split(",")
+                .map((x) => x.trim())
+                .filter(Boolean);
+              const names = String(s?.n || s?.emp_name || "")
+                .split(",")
+                .map((x) => x.trim())
+                .filter(Boolean);
+              if (codes.length) {
+                codes.forEach((code, i) => {
+                  if (seen.has(code)) return;
+                  seen.add(code);
+                  ops.push({ emp_code: code, emp_name: names[i] || names[0] || code });
+                });
+              } else {
+                names.forEach((name) => {
+                  const key = `n:${name}`;
+                  if (seen.has(key)) return;
+                  seen.add(key);
+                  ops.push({ emp_code: name, emp_name: name });
+                });
+              }
+            }
+          };
+          pushOps(segs);
+          /** Fallback: calendar occupiedMap segs (attributed) when API row thin. */
+          if (!ops.length && focusSegs.length) pushOps(focusSegs);
           setOperators(ops);
           setSelected(new Set());
+          setPickedShifts(new Set());
         } else {
           setOperators([]);
-          setPickShift("");
-          /** Slot click → that shift. Machine click → pick one shift (+ operator). */
-          if (slot?.shiftLocked && focusSk && focusFreeLocal > 0.05) {
+          setPickedShifts(new Set());
+          /** Day + shift only. */
+          if (focusSk && focusFreeLocal > 0.05) {
             setSelected(new Set([focusSk]));
           } else {
             setSelected(new Set());
           }
         }
       } catch (err) {
-        if (!cancelled) toast.error(err?.message || "Failed to load");
+        if (!cancelled) toast.error(err?.message || "Failed to load manpower.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -464,31 +527,60 @@ export default function ShiftOpDrawer({
     return () => {
       cancelled = true;
     };
-    // occupiedMap / cards intentionally omitted — avoid resetting form while drawer is open
+    // occupiedMap / cards omitted — avoid resetting form while drawer is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maccode, slot?.date, slot?.shift, slot?.machineKey, slot?.intent, slot?.fromWasteNext, machineKey]);
+  }, [maccode, slot?.date, slot?.shift, slot?.machineKey, slot?.intent, slot?.fromWasteNext, slot?.fromMachineHeader, machineKey, fromMachineHeader]);
+
+  /** Machine heading: free cells = calendar Week/Month × picked shifts. */
+  useEffect(() => {
+    if (!fromMachineHeader || editMode) return;
+    const next = new Set();
+    for (const d of weekDates) {
+      if (dateLocked(d)) continue;
+      for (const s of shiftsForDate(shiftList, d)) {
+        if (!pickedShifts.has(String(s.id))) continue;
+        const sk = slotKey(d, s.id);
+        if (freeOnSlot(sk) > 0.05) next.add(sk);
+      }
+    }
+    setSelected(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromMachineHeader, weekDates, pickedShifts, shiftList, occupiedMap, machineKey, selectedJc?.job_card_no]);
+
+  /** Machine header — single shift only (radio). */
+  const togglePickedShift = (id) => {
+    const key = String(id);
+    setPickedShifts((prev) => (prev.has(key) ? prev : new Set([key])));
+  };
 
   const save = async () => {
     if (saving) return;
     if (!maccode) return toast.error("Select a machine first.");
     if (!operators.length) return toast.error("Select at least one operator.");
-
-    /** Update manpower on this cell (operators / hours) — no JC stored. */
     if (editMode) {
-      if (!canEdit) return toast.error("No edit permission.");
+      if (!canWrite) {
+        return toast.error(
+          slotIsPast
+            ? "Only super admin can plan past manpower."
+            : slotIsToday && !canMpToday && !isSa
+              ? "Today's manpower needs Calendar MP — Today permission (or super admin)."
+              : "Edit permission required."
+        );
+      }
       setSaving(true);
       try {
         const rowId = Number(focusSegs[0]?.id);
-        const res = await planService.updateShiftOp({
+        const upd = {
           maccode,
           date: slot.date,
           shift: Number(slot.shift) || 1,
-          id: Number.isFinite(rowId) && rowId >= 1 ? rowId : undefined,
           emp_code: empCodes.join(","),
           emp_name: empName || empCodes.join(", "),
-        });
-        if (res?.success === false) throw new Error(res?.message || "Update failed");
-        toast.success(res?.message || "Manpower updated");
+        };
+        if (Number.isFinite(rowId) && rowId >= 1) upd.id = rowId;
+        const res = await planService.updateShiftOp(upd);
+        if (res?.success === false) throw new Error(res?.message || "Update failed.");
+        toast.success(res?.message || "Manpower updated.");
         onSaved?.({
           mode: "edit",
           machineKey: slot?.machineKey || machineKey,
@@ -497,30 +589,79 @@ export default function ShiftOpDrawer({
         });
         onClose?.();
       } catch (err) {
-        toast.error(err?.message || "Failed to update");
+        toast.error(err?.message || "Failed to update manpower.");
       } finally {
         setSaving(false);
       }
       return;
     }
 
-    if (!canAdd) return toast.error("No add permission.");
+    if (!canAdd) return toast.error("Add permission required.");
     if (isView) return;
-    if (!selected.size) return toast.error("Select at least one shift.");
-    if (!selectedJc) return toast.error("No job card left with free hours on this machine.");
-    if (isJcDone(selectedJc)) return toast.error("This job card is already complete.");
-    /** Mid-gap: later days don’t count — only FIFO remain at this slot. */
-    if (!(addRemainForJc(selectedJc?.job_card_no) > 0.05)) {
-      return toast.error("Job card need already met — nothing to add.");
+    if (fromMachineHeader && !pickedShifts.size) return toast.error("Select a shift.");
+    if (!selected.size) {
+      return toast.error(
+        fromMachineHeader
+          ? `No free hours in this ${rangeLabel.toLowerCase()} for the selected shift(s).`
+          : "Select at least one shift."
+      );
     }
     if ([...selected].some((k) => dateLocked(String(k).split(":")[0]))) {
-      return toast.error("Cannot occupy past / before JC date.");
+      return toast.error(pastSaPlan ? "Cannot occupy before JC date." : "Cannot occupy past / before JC date.");
     }
-    if (slot?.fromWasteNext) {
-      /** Day+shift level — not JC. */
+
+    /** Past SA: operators only (JC paint = plan_log Start→End). Do not prune future. */
+    if (pastSaPlan) {
+      setSaving(true);
+      try {
+        const takes = [...selected]
+          .map((k) => {
+            const [date, sh] = String(k).split(":");
+            const shift = Number(sh);
+            const free = freeOnSlot(k);
+            return { date, shift, hours_used: free > 0.05 ? free : shiftHrs(shift) };
+          })
+          .filter((t) => t.date && t.shift > 0);
+        if (!takes.length) return toast.error("No free slot available to save.");
+        const slots = takes.map((t) => ({ date: t.date, shift: t.shift }));
+        const earliest = [...slots].sort(
+          (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
+        )[0];
+        const res = await planService.saveShiftOp({
+          maccode,
+          emp_code: empCodes.join(","),
+          emp_name: empName || empCodes.join(", "),
+          slots,
+        });
+        if (res?.success === false) throw new Error(res?.message || "Save failed.");
+        const addH = takes.reduce((n, t) => n + t.hours_used, 0);
+        toast.success(`Past manpower saved (${fmtHrs(addH)}).`);
+        onSaved?.({
+          mode: "add",
+          machineKey: slot?.machineKey || machineKey,
+          date: earliest?.date || slot?.date,
+          shift: Number(earliest?.shift ?? slot?.shift) || 1,
+          fromWasteNext: !!slot?.fromWasteNext,
+          fromMachineHeader,
+        });
+        onClose?.();
+      } catch (err) {
+        toast.error(err?.message || "Failed to save manpower.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!selectedJc) return toast.error("No job card with free hours on this machine.");
+    if (isJcDone(selectedJc)) return toast.error("This job card is already complete.");
+    if (!(addRemainForJc(selectedJc?.job_card_no) > 0.05)) {
+      return toast.error("Job card need already met. Nothing to add.");
+    }
+    if (slot?.fromWasteNext && !fromMachineHeader) {
       const focusMeta = shiftList.find((s) => Number(s.id) === Number(slot.shift));
       if (!focusMeta?.setting_allow || !isShiftActiveOnDate(focusMeta, slot.date)) {
-        return toast.error("Setting off on this day/shift — cannot add next JC.");
+        return toast.error("Setting is off for this day/shift. Cannot add the next job card.");
       }
     }
     setSaving(true);
@@ -528,9 +669,8 @@ export default function ShiftOpDrawer({
       const takes = slotTakes(selected, selectedJc?.job_card_no);
       if (!takes.length) {
         setSaving(false);
-        return toast.error("No free hours left for this job card (need already met).");
+        return toast.error("No free hours left for this job card.");
       }
-      /** Setting off on that day+shift → only continue a JC that already has manpower earlier. */
       for (const t of takes) {
         const meta = shiftList.find((s) => Number(s.id) === Number(t.shift));
         const allow = !!meta?.setting_allow && isShiftActiveOnDate(meta, t.date);
@@ -545,40 +685,23 @@ export default function ShiftOpDrawer({
         if (!prior) {
           setSaving(false);
           return toast.error(
-            `Day/shift ${meta?.code || t.shift}: Setting off — only manpower for an existing JC (start new JC on Setting-allow day/shift).`
+            `Setting off for ${meta?.code || t.shift}. Start a new job card only on a setting-allow day/shift.`
           );
         }
       }
-      const slots = takes.map((t) => {
-        const meta = shiftList.find((s) => Number(s.id) === Number(t.shift));
-        return {
-          date: t.date,
-          shift: t.shift,
-          shift_code: meta?.code || meta?.short || `S${t.shift}`,
-          hours_used: t.hours_used,
-        };
-      });
-
-      /**
-       * mp_start = first manpower day.
-       * mp_end = only when this stage’s hours are fully planned (remain ≈ 0);
-       * partial plan → clear mp_end (not “ended” yet).
-       */
+      const slots = takes.map((t) => ({ date: t.date, shift: t.shift }));
       const sorted = [...slots].sort(
         (a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.shift) - Number(b.shift)
       );
       const earliest = sorted[0];
-      const latest = sorted[sorted.length - 1];
       const day = toDateKey(earliest?.date);
-      const endDay = toDateKey(latest?.date);
       const stageMin = cardPlanStartDate(selectedJc);
-      /** Gate before INSERT — otherwise save + later cascade left stale calendar cells. */
       if (day && stageMin && day < stageMin) {
         setSaving(false);
-        return toast.error(`Stage starts ${stageMin} — manpower pehle nahi (previous stage end ke baad).`);
+        return toast.error(`Cannot schedule before ${stageMin} (previous stage start).`);
       }
 
-      const jcLive = String(selectedJc.job_card_no);
+      const jcLive = String(selectedJc?.job_card_no || "");
       const addH = takes.reduce((n, t) => n + t.hours_used, 0);
       const res = await planService.saveShiftOp({
         maccode,
@@ -586,48 +709,7 @@ export default function ShiftOpDrawer({
         emp_name: empName || empCodes.join(", "),
         slots,
       });
-      if (res?.success === false) throw new Error(res?.message || "Save failed");
-      if (selectedJc && slots.length) {
-        const q = planFifoQueue(cards, machineKey);
-        const idx = q.findIndex((c) => String(c.job_card_no) === String(selectedJc.job_card_no));
-        const priorOpen = idx > 0 && q.slice(0, idx).some((c) => !isJcFull(c, true));
-        let nextStart = null;
-        if (!priorOpen && day) {
-          const hasEarlierMp = jcHasPriorManpower(
-            occupiedMap,
-            machineKey,
-            selectedJc.job_card_no,
-            earliest.date,
-            earliest.shift
-          );
-          const existingStart = toDateKey(selectedJc.mp_start);
-          if (!hasEarlierMp && (!existingStart || day < existingStart)) nextStart = day;
-        }
-        /** Remain before save minus hours just added. */
-        const remainBefore = addRemainForJc(selectedJc.job_card_no);
-        const remainAfter = Math.max(0, Math.round((remainBefore - addH) * 100) / 100);
-        const hoursComplete = remainAfter <= 0.05;
-        const existingEnd = toDateKey(selectedJc.mp_end);
-        let nextEnd;
-        if (hoursComplete && endDay) {
-          nextEnd = !existingEnd || endDay > existingEnd ? endDay : existingEnd;
-        } else {
-          /** Still hours left → no manpower end yet. */
-          nextEnd = null;
-        }
-        if (nextStart || nextEnd !== undefined) {
-          try {
-            await updatePlanLineSchedule(
-              selectedJc,
-              nextStart || toDateKey(selectedJc.mp_start) || day,
-              nextEnd
-            );
-          } catch {
-            /* optional */
-          }
-        }
-      }
-      /** Pull JC into earlier gap → clear later orphan slots (no next JC left). */
+      if (res?.success === false) throw new Error(res?.message || "Save failed.");
       try {
         await pruneOrphanManpowerAfterEarlierAdd({
           maccode,
@@ -640,23 +722,20 @@ export default function ShiftOpDrawer({
           emp_name: empName || empCodes.join(", "),
         });
       } catch {
-        /* non-fatal — calendar still refreshes */
+        /* non-fatal */
       }
-      toast.success(
-        selectedJc?.job_card_no
-          ? `${jcLive} · +${fmtHrs(addH)} saved`
-          : `Manpower saved · ${fmtHrs(addH)}`
-      );
+      toast.success(jcLive ? `${jcLive}: +${fmtHrs(addH)} saved.` : `Manpower saved (${fmtHrs(addH)}).`);
       onSaved?.({
         mode: "add",
         machineKey: slot?.machineKey || machineKey,
-        date: slot?.date,
-        shift: Number(slot?.shift) || 1,
+        date: earliest?.date || slot?.date,
+        shift: Number(earliest?.shift ?? slot?.shift) || 1,
         fromWasteNext: !!slot?.fromWasteNext,
+        fromMachineHeader,
       });
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || "Failed to save");
+      toast.error(err?.message || "Failed to save manpower.");
     } finally {
       setSaving(false);
     }
@@ -664,19 +743,24 @@ export default function ShiftOpDrawer({
 
   if (!slot) return null;
 
+  const canDeleteHere = canDelete && canMutateSlot;
+
   const showWriteFooter = canWrite;
-  const showDeleteOnly = !canWrite && canDelete && (editMode || (!multiShift && focusSegs.length > 0));
+  const showDeleteOnly = !canWrite && canDeleteHere && (editMode || (cellLocked && focusSegs.length > 0));
   const removeSlotLabel = shiftBookingDeleteLabel({
     machineLabel,
     date: slot?.date,
     shiftCode: slot?.shiftCode,
     shift: slot?.shift,
   });
-  const footerDisabled = editMode ? !operators.length : !operators.length || !selected.size;
-  const shiftOptions = shiftList.map((s) => String(s.id));
-  const shiftLabelMap = Object.fromEntries(
-    shiftList.map((s) => [String(s.id), `${s.code || s.short || `S${s.id}`} · ${fmtHrs(s.hours)}`])
-  );
+  const footerDisabled = editMode
+    ? !operators.length
+    : !operators.length || !selected.size || (fromMachineHeader && !pickedShifts.size);
+  const drawerDesc = fromMachineHeader
+    ? `${machineLabel} · ${rangeLabel} · ${selected.size} slot${selected.size === 1 ? "" : "s"}`
+    : manpowerOnlyFocus
+      ? `${machineLabel} · ${slot.date ? formatDocDate(slot.date) || "—" : "—"} · ${slot.shiftCode || `S${slot.shift}`} · Miss`
+      : `${machineLabel} · ${slot.date ? formatDocDate(slot.date) || "—" : "—"} · ${slot.shiftCode || `S${slot.shift}`}`;
 
   const opSelect = (
     <SearchableSelect
@@ -733,24 +817,55 @@ export default function ShiftOpDrawer({
           },
         }}
       />
-    <Drawer
-      isOpen
-      onClose={() => !saving && onClose?.()}
-      onSubmit={showWriteFooter ? () => void save() : () => onClose?.()}
-      title={editMode ? (canEdit ? "Update manpower" : "View manpower") : multiShift ? "Plan machine" : "Plan shift"}
-      description={
-        multiShift
-          ? `${machineLabel} · one shift for ${weekDates.length > 7 ? "month" : "week"}`
-          : `${machineLabel} · ${slot.date ? formatDocDate(slot.date) || "—" : "—"} · ${slot.shiftCode || `S${slot.shift}`}`
-      }
-      maxWidth="max-w-lg"
-      footer={
-        showWriteFooter ? (
-          <div className={IMS_DRAWER_FOOTER_WRAP}>
-            <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
-              Cancel
-            </button>
-            {!multiShift && canDelete && editMode ? (
+      <Drawer
+        isOpen
+        onClose={() => !saving && onClose?.()}
+        onSubmit={showWriteFooter ? () => void save() : () => onClose?.()}
+        title={
+          editMode
+            ? canEdit
+              ? manpowerOnlyFocus
+                ? "Update manpower · Miss"
+                : "Update manpower"
+              : manpowerOnlyFocus
+                ? "View manpower · Miss"
+                : "View manpower"
+            : "Plan shift"
+        }
+        description={drawerDesc}
+        maxWidth="max-w-lg"
+        footer={
+          showWriteFooter ? (
+            <div className={IMS_DRAWER_FOOTER_WRAP}>
+              <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
+                Cancel
+              </button>
+              {canDeleteHere && editMode ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRemoveItem({ id: focusSegs[0]?.id ?? 1, name: removeSlotLabel })
+                  }
+                  disabled={saving}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  Delete
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={saving || footerDisabled}
+                className={IMS_DRAWER_BTN_PRIMARY}
+              >
+                {saving ? (editMode ? "Updating…" : "Saving…") : editMode ? "Update" : "Save"}
+              </button>
+            </div>
+          ) : showDeleteOnly ? (
+            <div className={IMS_DRAWER_FOOTER_WRAP}>
+              <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
+                Close
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -761,120 +876,127 @@ export default function ShiftOpDrawer({
               >
                 Delete
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => void save()}
-              disabled={saving || footerDisabled}
-              className={IMS_DRAWER_BTN_PRIMARY}
-            >
-              {saving ? (editMode ? "Updating…" : "Saving…") : editMode ? "Update" : "Save"}
-            </button>
-          </div>
-        ) : showDeleteOnly ? (
-          <div className={IMS_DRAWER_FOOTER_WRAP}>
-            <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setRemoveItem({ id: focusSegs[0]?.id ?? 1, name: removeSlotLabel })
-              }
-              disabled={saving}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-            >
-              Delete
-            </button>
+            </div>
+          ) : (
+            <RmStoreDrawerFooter onClose={() => !saving && onClose?.()} loading={false} readOnly canApprove={false} />
+          )
+        }
+      >
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-[11px] text-slate-500">
+            <Loader2 size={14} className="animate-spin" /> Loading…
           </div>
         ) : (
-          <RmStoreDrawerFooter onClose={() => !saving && onClose?.()} loading={false} readOnly canApprove={false} />
-        )
-      }
-    >
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 py-12 text-[11px] text-slate-500">
-          <Loader2 size={14} className="animate-spin" /> Loading…
-        </div>
-      ) : (
-        <div className="space-y-2 pb-1">
-          <DrawerSection title="Operator" bar="bg-emerald-600">
-            <div className="space-y-1.5 p-2">
-              {isView ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {operators.length ? (
-                    operators.map((o) => (
-                      <span
-                        key={o.emp_code}
-                        className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
-                      >
-                        <span className="font-mono font-bold text-indigo-700">{o.emp_code}</span>
-                        {o.emp_name ? <span className="text-slate-600">· {o.emp_name}</span> : null}
-                      </span>
-                    ))
-                  ) : (
-                    <p className="text-[12px] font-semibold text-slate-400">—</p>
-                  )}
+          <div className="space-y-2 pb-1">
+            {fromMachineHeader && !editMode ? (
+              <DrawerSection title="Shift" bar="bg-violet-600">
+                <div className="space-y-1.5 p-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {shiftList.map((s) => {
+                      const id = String(s.id);
+                      const on = pickedShifts.has(id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          disabled={saving || isView}
+                          onClick={() => togglePickedShift(id)}
+                          className={`rounded-md border px-3 py-1.5 text-[11px] font-bold disabled:opacity-50 ${
+                            on
+                              ? "border-violet-600 bg-violet-600 text-white"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50"
+                          }`}
+                        >
+                          {s.code || s.short || `S${s.id}`}
+                          <span className="ml-1 font-semibold opacity-80">{fmtHrs(s.hours)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    One shift · fills free slots this {rangeLabel.toLowerCase()} ({selected.size} open).
+                  </p>
                 </div>
-              ) : (
-                opSelect
-              )}
-              {!editMode && focusKey ? (
-                <p className="text-[11px] text-slate-500">
-                  This shift open{" "}
-                  <span className="font-bold tabular-nums text-slate-700">
-                    {fmtHrs(focusSlotFree)} / {fmtHrs(shiftHrs(slot?.shift))}
-                  </span>
-                </p>
-              ) : null}
-            </div>
-          </DrawerSection>
+              </DrawerSection>
+            ) : null}
 
-          {multiShift && !editMode ? (
-            <DrawerSection title="Shift" bar="bg-violet-600">
-              <div className="space-y-1.5 p-3">
-                <SelectField
-                  label="Shift"
-                  required
-                  value={pickShift === "" || pickShift == null ? "" : String(pickShift)}
-                  onChange={(e) => setPickShift(e.target.value ? Number(e.target.value) : "")}
-                  options={shiftOptions}
-                  labelMap={shiftLabelMap}
-                  placeholder="Select A / B / C…"
-                  disabled={isView || saving}
-                />
-                <p className="text-[10px] text-slate-500">
-                  Open days in this {weekDates.length > 7 ? "month" : "week"}.
-                  {pickShift !== "" && selected.size
-                    ? ` · ${selected.size} day(s) · ${fmtHrs(selectedHours)}`
-                    : ""}
-                </p>
+            <DrawerSection title="Operator" bar="bg-emerald-600">
+              <div className="space-y-1.5 p-2">
+                {isView ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {operators.length ? (
+                      operators.map((o) => (
+                        <span
+                          key={o.emp_code}
+                          className="inline-flex items-center justify-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <span className="font-mono font-bold text-indigo-700">{o.emp_code}</span>
+                          {o.emp_name ? <span className="text-slate-600">· {o.emp_name}</span> : null}
+                        </span>
+                      ))
+                    ) : (
+                      <p className="text-[12px] font-semibold text-slate-400">—</p>
+                    )}
+                  </div>
+                ) : (
+                  opSelect
+                )}
+                {!editMode && focusKey ? (
+                  <p className="text-[11px] text-slate-500">
+                    This shift open{" "}
+                    <span className="font-bold tabular-nums text-slate-700">
+                      {fmtHrs(focusSlotFree)} / {fmtHrs(shiftHrs(slot?.shift))}
+                    </span>
+                  </p>
+                ) : null}
+                {manpowerOnlyFocus ? (
+                  <p className="text-[11px] text-slate-500">
+                    Manpower booked{" "}
+                    <span className="font-bold tabular-nums text-slate-700">{fmtHrs(focusShiftFullHrs)}</span>
+                    {" · "}
+                    <span className="font-semibold text-amber-700">Miss</span>
+                  </p>
+                ) : null}
               </div>
             </DrawerSection>
-          ) : null}
 
-          <DrawerSection title="Running" bar="bg-indigo-500">
-            <div className="p-3">
-              {runningJc ? (
-                <JcQueueCard card={runningJc} addingSlot={addingForCard(runningJc)} />
-              ) : (
-                <p className="text-[12px] font-semibold text-slate-400">—</p>
-              )}
-            </div>
-          </DrawerSection>
-
-          {nextJcs.length ? (
-            <DrawerSection title="Next" bar="bg-slate-500">
-              <div className="space-y-2 p-3">
-                {nextJcs.map((c) => (
-                  <JcQueueCard key={c.id ?? c.job_card_no} card={c} addingSlot={addingForCard(c)} />
-                ))}
+            <DrawerSection title="Running" bar="bg-indigo-500">
+              <div className="p-3">
+                {manpowerOnlyFocus ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50/80 px-3 py-2.5">
+                    <p className="text-[12px] font-black text-amber-800">Miss</p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-slate-600">
+                      Full shift planned ({fmtHrs(focusShiftFullHrs)}) — job card was not running
+                    </p>
+                    {empName ? (
+                      <p className="mt-1.5 truncate text-[11px] font-medium capitalize text-slate-700">{empName}</p>
+                    ) : null}
+                  </div>
+                ) : runningJc ? (
+                  <JcQueueCard card={runningJc} addingSlot={addingForCard(runningJc)} />
+                ) : (
+                  <p className="text-[12px] font-semibold text-slate-400">—</p>
+                )}
               </div>
             </DrawerSection>
-          ) : null}
-        </div>
-      )}
-    </Drawer>
+
+            {nextJcs.length ? (
+              <DrawerSection title={manpowerOnlyFocus ? "Waiting" : "Next"} bar="bg-slate-500">
+                <div className="space-y-2 p-3">
+                  {manpowerOnlyFocus ? (
+                    <p className="text-[11px] text-slate-500">
+                      Job cards in queue — none ran on this shift.
+                    </p>
+                  ) : null}
+                  {nextJcs.map((c) => (
+                    <JcQueueCard key={c.id ?? c.job_card_no} card={c} addingSlot={addingForCard(c)} />
+                  ))}
+                </div>
+              </DrawerSection>
+            ) : null}
+          </div>
+        )}
+      </Drawer>
     </>
   );
 }

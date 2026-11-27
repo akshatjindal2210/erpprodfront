@@ -130,6 +130,7 @@ export function buildCoilDetailRows(coil) {
     ["Bill Date", coil.bill_dt ? formatDocDate(coil.bill_dt) : null],
     ["QC ID", coil.qc_uid != null ? `QC-${coil.qc_uid}` : null],
     ["QC Status", coil.qc_check_status],
+    ["Reason", coil.report_reason || coil.rejection_reason || null],
     ["Job Card", resolveCoilJobCardLabel(coil)],
     ["Machine", resolveCoilMachineLabel(coil)],
     ["Created At", coil.created_at ? formatDateTime(coil.created_at) : null],

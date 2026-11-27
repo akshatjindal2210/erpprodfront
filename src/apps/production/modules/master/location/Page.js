@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, MapPin, RefreshCcw, Printer, Edit3, Trash2, CheckCircle, X, Info, Layers } from "lucide-react";
+import { Plus, Copy, MapPin, RefreshCcw, Printer, Edit3, Trash2, CheckCircle, X, Info, Layers } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { productionLocationService as locationService } from "@/apps/production/lib/services/location";
@@ -249,6 +249,21 @@ export default function LocationMasterPage() {
             actions={
               <>
               <ActionButton module="production_location_master" action="add" label="New" icon={Plus} onClick={openNewModal} className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none" />
+              <ActionButton
+                module="production_location_master"
+                action="add"
+                variant="outline"
+                label="Clone"
+                icon={Copy}
+                disabled={!selected}
+                onClick={() => {
+                  if (!selectedRecord) return;
+                  setEditItem(selectedRecord);
+                  setModalMode("add");
+                  setModalOpen(true);
+                }}
+                className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none"
+              />
               <ActionButton module="production_location_master" action="edit" variant="outline" label="Edit" icon={Edit3} disabled={!selected} record={selectedRecord} onClick={openEditModal} className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none" />
               <ActionButton module="production_location_master" action="authorize" variant="outline" label="Approve" icon={CheckCircle} disabled={!selected || isRowApproved(selectedRecord)} onClick={() => { if (isRowApproved(selectedRecord)) { toast.info("This record is already approved. Edit it before approving again."); return; } setEditItem(selectedRecord); setModalMode("approve"); setModalOpen(true); }} className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none" />
               <ActionButton module="production_location_master" action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected} onClick={() => setDeleteItem(selectedRecord)} className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none" />

@@ -2,7 +2,7 @@
 
 **Module:** `production_planning`  
 **Routes:** Board + Calendar under Production → Production Planning  
-**Related:** [production-planning-flow.md](./production-planning-flow.md) · [production-entry.md](./production-entry.md) · [formula.md](../formula.md)
+**Related:** [production-planning-flow.md](./production-planning-flow.md) · [production-planning-code-flow.md](./production-planning-code-flow.md) · [system-end-consume-calendar.md](./system-end-consume-calendar.md) · [production-workflow.md](./production-workflow.md) · [production-entry.md](./production-entry.md) · [formula.md](../formula.md)
 
 This document is the **current source of truth** for Board and Calendar behaviour (including Load Wise, FIFO, manpower, and how `prod_entry` affects remain hours).
 
@@ -32,15 +32,15 @@ Engineering (Machine / Process / Prime)
         ↓
 Maintain Job Card → authorize → prod_plan lines (per stage × machine)
         ↓
-Board  →  Start / Hold / Complete  (status on that plan line)
+Board  →  Start / Hold / Complete  (status + prod_plan_log sessions)
         ↓
-Calendar → assign manpower (prod_plan_manpower: machine + date + shift)
+Calendar → assign manpower (prod_plan_mp: machine + date + shiftno + ss/se)
         ↓
-FIFO paints JC onto manpower cells (client-side; no extra table)
+Past paint = plan_log sessions ∩ MP shift windows; future = FIFO remain
         ↓
-prod_entry  ←  Hold action  +  shift-end cron (System)
+Done hours = prod_plan_log paint (not prod_entry)
         ↓
-logged_hours (per machine) reduce remain → Board / Calendar / Manpower drawer
+Production Entry (separate module) — optional shop-floor qty booking
 ```
 
 ---
@@ -62,11 +62,23 @@ logged_hours (per machine) reduce remain → Board / Calendar / Manpower drawer
 
 Choice is stored in `localStorage` (`production.jobCardBoard.mode`).
 
+### Order (`queue_seq`) + live dates
+
+- Column / FIFO order = `queue_seq` (not rewritten system dates on drag).
+- Drag updates **one** row via `POST /plan/reorder` (fractional mid — `queue_seq` only).
+- `sys_start` / `sys_end` come from API live pack — API field names only, not DB columns.
+- **Board UI sort** (`sortBoardColumn`): Running top → open by `queue_seq` → Complete last.
+- **Calendar FIFO** (`sortPlanFifo`): open by `queue_seq` only (Complete last) — do **not** pin Running (avoids “Manpower / No JC” when Running starts later).
+- Reorder toasts: `BOARD_REORDER_MSG` in `board.js` (keep in sync with `plan.model.js`).
+
 ### FIFO actions
 
-- Only the **first open** card in a machine column can **Start** (unless rules allow after Hold).
-- **Running** locks reorder in that column until Hold.
+- Only the **first open** card in a machine column can **Start** / **Hold** / **Complete**.
+- **Start:** previous stage Running \| Hold \| Complete. **Complete:** previous stage all Complete.
+- **Running** card itself cannot be dragged until Hold; other open cards may still reorder (Running must remain the top prefix).
+- **Complete** cannot be moved.
 - Drag to another machine only within the card’s process machines.
+- View drawer: **RM Wire** = IMS `item_code` from `prod_plan.rm_itemdcode` (fallback to first JC stage that has wire); **RM Qty (KG)** = `rm_qty`.
 
 ### Load numbers on a column header
 
@@ -138,34 +150,12 @@ API sets `logged_hours` on each plan row from entries where `entry.machine = pla
 
 ---
 
-## 6. Shift-end cron → `prod_entry` (final)
+## 6. Shift-end cron — removed
 
-**File:** `backend/src/jobs/production/prodEntry.cron.js`
+`prodEntry.cron.js` / `initProdEntryCron` deleted. Planning does **not** auto-create `prod_entry` at shift end.
 
-Runs every minute (IST) + short lookback + on server start.
-
-### When a row is created
-
-1. Shift **end time** has already passed (today or lookback days).
-2. Manpower exists for that `date + shift + machine`.
-3. No existing entry for same `machine + docdt + shift`.
-4. Plan line on that machine is **planning / running / hold** only — **never pending**.
-5. JC is required — **no null-JC** System rows.
-
-### Progressive hours
-
-```text
-need   = qty × cycle math for this machine (planqty / cavity / cycle)
-logged = sum of this JC’s entries on this machine only
-hours  = min(shift.hours, remain)
-```
-
-If remain &lt; full shift → `shift_end` shortened.  
-`created_by = System`.
-
-### Manual Production Entry
-
-Unchanged: user form still creates/edits entries; Target / Loose / OK qty are calculated and read-only where designed.
+Duration for Board / Calendar Done comes from `prod_plan_log` Start → Hold / Complete (`ts`, `min`, `mpdocno`).  
+Manual Production Entry form is unchanged (separate product).
 
 ---
 
@@ -190,7 +180,7 @@ Unchanged: user form still creates/edits entries; Target / Loose / OK qty are ca
 | Calendar UI | `frontend/.../job-card-board/JobCardReportCalendar.js` |
 | Manpower drawer | `frontend/.../job-card-board/ShiftOpDrawer.js` |
 | Plan list + `logged_hours` | `backend/.../plan/controllers/plan.controller.helpers.js` |
-| Shift-end cron | `backend/.../jobs/production/prodEntry.cron.js` |
+| Plan log / Done minutes | `backend/.../plan/services/planLog.service.js` |
 | Shift net hours | `backend/.../core/lib/utils/shift/shiftHours.util.js` |
 | Manual entry form | `frontend/.../production-entry/EntryModal.js` |
 
@@ -198,7 +188,7 @@ Unchanged: user form still creates/edits entries; Target / Loose / OK qty are ca
 
 ## 9. Ops checklist
 
-1. Restart **backend** after cron / `logged_hours` changes.  
+1. Restart **backend** after plan-log / manpower / `logged_hours` changes.  
 2. Hard-refresh **frontend** (Board + Calendar).  
 3. Confirm Settings → Shifts: `hours`, `end_time`, `setting_allow`, `active_days`.  
-4. Manpower must exist for the date/shift before Calendar paints a JC or cron writes `prod_entry`.
+4. Manpower must exist for the date/shift before Calendar can paint a JC on that cell.

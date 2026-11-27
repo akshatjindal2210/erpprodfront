@@ -17,6 +17,7 @@ import WidgetBuilderPanel from "./WidgetBuilderPanel";
 import { applyMainLayoutPixelsToItem, buildCanvasWidgetsWithContainers, applyDesktopContainerLayout, containerAutoGridHeight, hasCustomMobileNestedLayout, hasCustomPhoneLayout, hasCustomTopLevelMobileLayout, hasManualWidgetLayout, hydrateContainerNestedLayouts, inferContainerPresetFromLayout, inferNestedContentCanvasWidthPx, inferNestedGridWidthPx, mainGridLayoutToPixels, mainLayoutItemPixelStyle, mergeNestedItemFromChild, nestedGridColWidthPx, NESTED_BUILDER_COLS, NESTED_GAP, NESTED_GRID_COLS, NESTED_ROW_HEIGHT, normalizeContainerLayoutItem, normalizeNestedLayoutItem, placeNextNestedLayoutItem, readNestedGridWidthPx, readWidgetLayoutPixels, resolveContainerDisplayHeight, resolveContainerGridHeight, resolveContainerPreset, resolveNextContainerLayoutHeightPx, resolvePhoneNestedLayoutForDisplay, resolvePhoneTopLevelLayout, resolvePublishedDesktopLayout, resolvePublishedNestedLayout, resolvePublishedPhoneLayout, sanitizeNestedLayoutItems, scaleNestedLayoutToBuilder, scaleNestedLayoutToStorage, shouldPreserveSavedLayout, stackLayoutForPhone, stackNestedLayoutForPhone, syncNestedChildLayoutsFromContainers } from "../utils/dashboardLayoutEngine";
 import { boxesFromChildren, boxesFromTopLevelWidgets, boxPxToGridItem, cloneBoxBeside, cloneBoxInContainer, clampLayoutPxToLaptopFrame, contentBoundsPx, defaultBoxForType, defaultTopLevelBoxForType, desktopPxFromWidgetBoxPx, ensurePhoneLayoutPx, fitNestedLayoutForPhoneEdit, fitNestedLayoutPxToWidth, FLOAT_GAP, isLaptopBoxPx, isLaptopSizedLayoutPx, isPhoneSizedLayoutPx, LAPTOP_DESIGN_CANVAS_WIDTH, LAPTOP_CANVAS_INSET, layoutPxFingerprint, mergeLayoutPxFromWidgets, normalizeBox, packLayoutPxGaps, placeNextBoxPx, PHONE_CONTENT_WIDTH, PHONE_FRAME_INSET, PHONE_OUTER_WIDTH, readWidgetBoxPx, recoverDesktopLayoutPxFromWidgets, resolvePhoneNestedLayoutPx, sanitizeNestedLayoutPx, scaleLayoutPx, widgetsForDesktopLayoutMerge } from "../utils/floatingLayoutEngine";
 import DashboardAudienceUserSelect from "./DashboardAudienceUserSelect";
+import DashboardAudienceAttributeSelect from "./DashboardAudienceAttributeSelect";
 import DashboardHome from "@/common/dashboard/components/DashboardHome";
 import { cloneDashboardToUsers, createWidget, deleteDashboardConfig, deleteWidget, getDashboardWidgets, hybridPreviewWidget, listDashboardConfigs, listWidgets, previewWidget, publishDashboardConfig, renameDashboardConfig, saveDashboardDraft, unpublishDashboardConfig, updateWidget as updateWidgetApi } from "../services/dashboardApi";
 import { useEscapeKey } from "@/platform/hooks/system/useEscapeKey";
@@ -524,10 +525,12 @@ const buildDashboardOptions = (rows = []) => {
         scope: String(row.scope || "global"),
         targetUserIds: Array.isArray(row.target_user_ids) ? row.target_user_ids : [],
         defaultForUserIds: Array.isArray(row.default_for_user_ids) ? row.default_for_user_ids : [],
+        targetAttributeIds: Array.isArray(row.target_attribute_ids) ? row.target_attribute_ids : [],
+        defaultForAttributeIds: Array.isArray(row.default_for_attribute_ids) ? row.default_for_attribute_ids : [],
         published: row.published === true,
       };
     })
-    : [{ value: "default", label: "Default", scope: "global", targetUserIds: [], defaultForUserIds: [], published: false }];
+    : [{ value: "default", label: "Default", scope: "global", targetUserIds: [], defaultForUserIds: [], targetAttributeIds: [], defaultForAttributeIds: [], published: false }];
 
   const dedup = new Map();
   normalized.forEach((row) => {
@@ -1115,8 +1118,9 @@ export default function DashboardBuilder({
   const [widgetClickDrawer, setWidgetClickDrawer] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [userOptions, setUserOptions] = useState([]);
+  const [attributeOptions, setAttributeOptions] = useState([]);
   const [dashboardOptions, setDashboardOptions] = useState([
-    { value: "default", label: "Default", scope: "global", targetUserIds: [], defaultForUserIds: [] },
+    { value: "default", label: "Default", scope: "global", targetUserIds: [], defaultForUserIds: [], targetAttributeIds: [], defaultForAttributeIds: [] },
   ]);
   const [cloneName, setCloneName] = useState("");
   const [showClonePanel, setShowClonePanel] = useState(false);
@@ -1124,10 +1128,13 @@ export default function DashboardBuilder({
   const [showWidgetsStrip, setShowWidgetsStrip] = useState(false);
   const [widgetsSearchQuery, setWidgetsSearchQuery] = useState("");
   const [selectedAudienceUserIds, setSelectedAudienceUserIds] = useState([]);
+  const [selectedAudienceAttributeIds, setSelectedAudienceAttributeIds] = useState([]);
   const [cloneAudienceUserIds, setCloneAudienceUserIds] = useState([]);
+  const [cloneAudienceAttributeIds, setCloneAudienceAttributeIds] = useState([]);
   const [cloneAsDefaultForUsers, setCloneAsDefaultForUsers] = useState(false);
   const [dashboardEditName, setDashboardEditName] = useState("");
   const [defaultForAssignedUsers, setDefaultForAssignedUsers] = useState([]);
+  const [defaultForAssignedAttributes, setDefaultForAssignedAttributes] = useState([]);
   const filters = useMemo(() => {
     const today = dayjs().format("YYYY-MM-DD");
     return buildDashboardRuntimeFilters({ searchParams, canFilterByUser, today });
@@ -1172,6 +1179,7 @@ export default function DashboardBuilder({
 
   const openClonePanel = () => {
     setCloneAudienceUserIds([]);
+    setCloneAudienceAttributeIds([]);
     setCloneAsDefaultForUsers(false);
     setShowClonePanel(true);
   };
@@ -2186,7 +2194,8 @@ export default function DashboardBuilder({
     if (selectedDashboardKey === "default") return [];
     const fromUi = selectedAudienceUserIds.map(Number).filter(Number.isFinite);
     if (fromUi.length) return fromUi;
-    if (selectedDashboardOption?.scope === "users") {
+    const scope = String(selectedDashboardOption?.scope || "");
+    if (scope === "users" || scope === "mixed") {
       const fromOption = Array.isArray(selectedDashboardOption.targetUserIds)
         ? selectedDashboardOption.targetUserIds.map(Number).filter(Number.isFinite)
         : [];
@@ -2195,12 +2204,31 @@ export default function DashboardBuilder({
     return [];
   }, [selectedDashboardKey, selectedDashboardOption, selectedAudienceUserIds]);
 
+  const dashboardTargetAttributesForSave = useMemo(() => {
+    if (selectedDashboardKey === "default") return [];
+    const fromUi = selectedAudienceAttributeIds.map(Number).filter(Number.isFinite);
+    if (fromUi.length) return fromUi;
+    const scope = String(selectedDashboardOption?.scope || "");
+    if (scope === "attributes" || scope === "mixed") {
+      const fromOption = Array.isArray(selectedDashboardOption.targetAttributeIds)
+        ? selectedDashboardOption.targetAttributeIds.map(Number).filter(Number.isFinite)
+        : [];
+      if (fromOption.length) return fromOption;
+    }
+    return [];
+  }, [selectedDashboardKey, selectedDashboardOption, selectedAudienceAttributeIds]);
+
   const dashboardScopeForSave = useMemo(() => {
     if (selectedDashboardKey === "default") return "global";
-    if (dashboardTargetUsersForSave.length) return "users";
-    if (selectedDashboardOption?.scope === "users") return "users";
+    const hasUsers = dashboardTargetUsersForSave.length > 0;
+    const hasAttrs = dashboardTargetAttributesForSave.length > 0;
+    if (hasUsers && hasAttrs) return "mixed";
+    if (hasUsers) return "users";
+    if (hasAttrs) return "attributes";
+    const scope = String(selectedDashboardOption?.scope || "");
+    if (scope === "users" || scope === "attributes" || scope === "mixed") return scope;
     return "global";
-  }, [selectedDashboardKey, selectedDashboardOption, dashboardTargetUsersForSave.length]);
+  }, [selectedDashboardKey, selectedDashboardOption, dashboardTargetUsersForSave.length, dashboardTargetAttributesForSave.length]);
 
   const defaultForUsersForSave = useMemo(() => {
     if (selectedDashboardKey === "default") return [];
@@ -2209,10 +2237,23 @@ export default function DashboardBuilder({
       .filter((id) => Number.isFinite(id) && dashboardTargetUsersForSave.includes(id));
   }, [selectedDashboardKey, defaultForAssignedUsers, dashboardTargetUsersForSave]);
 
+  const defaultForAttributesForSave = useMemo(() => {
+    if (selectedDashboardKey === "default") return [];
+    return defaultForAssignedAttributes
+      .map(Number)
+      .filter((id) => Number.isFinite(id) && dashboardTargetAttributesForSave.includes(id));
+  }, [selectedDashboardKey, defaultForAssignedAttributes, dashboardTargetAttributesForSave]);
+
   const isDefaultForAssignedUsers =
-    defaultForUsersForSave.length > 0 &&
-    dashboardTargetUsersForSave.length > 0 &&
-    dashboardTargetUsersForSave.every((id) => defaultForUsersForSave.includes(id));
+    (
+      (defaultForUsersForSave.length > 0 &&
+        dashboardTargetUsersForSave.length > 0 &&
+        dashboardTargetUsersForSave.every((id) => defaultForUsersForSave.includes(id)))
+      ||
+      (defaultForAttributesForSave.length > 0 &&
+        dashboardTargetAttributesForSave.length > 0 &&
+        dashboardTargetAttributesForSave.every((id) => defaultForAttributesForSave.includes(id)))
+    );
 
   const renderedLayout = useMemo(() => {
     const source = readOnly ? clampLayoutInBounds(visibleLayout, GRID_COLS) : visibleLayout;
@@ -2273,7 +2314,25 @@ export default function DashboardBuilder({
         setUserOptions([]);
       }
     };
+    const loadAttributes = async () => {
+      try {
+        const response = await api(CORE_ENDPOINTS.ATTRIBUTES.LIST, {
+          method: "POST",
+          body: { page: 1, limit: 5000 },
+        });
+        const rows = Array.isArray(response?.data) ? response.data : [];
+        setAttributeOptions(
+          rows.map((row) => ({
+            value: String(row.id),
+            label: row.name || `Attribute ${row.id}`,
+          })),
+        );
+      } catch (_error) {
+        setAttributeOptions([]);
+      }
+    };
     loadUsers();
+    loadAttributes();
   }, []);
 
   useEffect(() => {
@@ -2338,25 +2397,38 @@ export default function DashboardBuilder({
   useEffect(() => {
     if (selectedDashboardKey === "default") {
       setSelectedAudienceUserIds([]);
+      setSelectedAudienceAttributeIds([]);
       setDefaultForAssignedUsers([]);
+      setDefaultForAssignedAttributes([]);
       setDashboardEditName("");
       return;
     }
     if (!selectedDashboardOption) return;
     setDashboardEditName(selectedDashboardOption.label || "");
-    if (selectedDashboardOption.scope === "users") {
-      const assignedUsers = Array.isArray(selectedDashboardOption.targetUserIds)
-        ? selectedDashboardOption.targetUserIds.map(Number).filter(Number.isFinite)
-        : [];
+    const scope = String(selectedDashboardOption.scope || "");
+    const assignedUsers = Array.isArray(selectedDashboardOption.targetUserIds)
+      ? selectedDashboardOption.targetUserIds.map(Number).filter(Number.isFinite)
+      : [];
+    const assignedAttrs = Array.isArray(selectedDashboardOption.targetAttributeIds)
+      ? selectedDashboardOption.targetAttributeIds.map(Number).filter(Number.isFinite)
+      : [];
+    const defaultUsers = Array.isArray(selectedDashboardOption.defaultForUserIds)
+      ? selectedDashboardOption.defaultForUserIds.map(Number).filter(Number.isFinite)
+      : [];
+    const defaultAttrs = Array.isArray(selectedDashboardOption.defaultForAttributeIds)
+      ? selectedDashboardOption.defaultForAttributeIds.map(Number).filter(Number.isFinite)
+      : [];
+    if (scope === "users" || scope === "attributes" || scope === "mixed") {
       setSelectedAudienceUserIds(assignedUsers);
-      const defaultUsers = Array.isArray(selectedDashboardOption.defaultForUserIds)
-        ? selectedDashboardOption.defaultForUserIds.map(Number).filter(Number.isFinite)
-        : [];
+      setSelectedAudienceAttributeIds(assignedAttrs);
       setDefaultForAssignedUsers(defaultUsers.filter((id) => assignedUsers.includes(id)));
+      setDefaultForAssignedAttributes(defaultAttrs.filter((id) => assignedAttrs.includes(id)));
       return;
     }
     setSelectedAudienceUserIds([]);
+    setSelectedAudienceAttributeIds([]);
     setDefaultForAssignedUsers([]);
+    setDefaultForAssignedAttributes([]);
   }, [selectedDashboardKey, selectedDashboardOption]);
 
   const handleBuilderAppChange = (nextAppKey) => {
@@ -5323,6 +5395,8 @@ export default function DashboardBuilder({
         scope: dashboardScopeForSave,
         targetUserIds: dashboardTargetUsersForSave,
         defaultForUserIds: defaultForUsersForSave,
+        targetAttributeIds: dashboardTargetAttributesForSave,
+        defaultForAttributeIds: defaultForAttributesForSave,
         dashboardJson,
       });
       designCanvasWidthRef.current = LAPTOP_DESIGN_CANVAS_WIDTH;
@@ -5405,6 +5479,8 @@ export default function DashboardBuilder({
         scope: dashboardScopeForSave,
         targetUserIds: dashboardTargetUsersForSave,
         defaultForUserIds: defaultForUsersForSave,
+        targetAttributeIds: dashboardTargetAttributesForSave,
+        defaultForAttributeIds: defaultForAttributesForSave,
         dashboardJson,
       });
 
@@ -5505,17 +5581,21 @@ export default function DashboardBuilder({
         return;
       }
 
-      const cloneForAll = !cloneAudienceUserIds.length;
+      const cloneAttributeIds = cloneAudienceAttributeIds.map(Number).filter(Number.isFinite);
+      const hasAttributes = cloneAttributeIds.length > 0;
+      const hasSpecificCloneUsers = cloneAudienceUserIds.length > 0;
+      // All Users only when no users and no attributes picked.
+      const cloneForAll = !hasSpecificCloneUsers && !hasAttributes;
       const cloneUserIds = cloneForAll
         ? userOptions.map((option) => Number(option.value)).filter(Number.isFinite)
-        : cloneAudienceUserIds;
+        : cloneAudienceUserIds.map(Number).filter(Number.isFinite);
 
-      if (!cloneForAll && !cloneUserIds.length) {
-        alert("Select at least one user for this clone.");
+      if (!cloneForAll && !cloneUserIds.length && !hasAttributes) {
+        alert("Select at least one user or one attribute for this clone.");
         return;
       }
       if (cloneForAll && !cloneUserIds.length) {
-        alert("User list is not loaded yet. Wait a moment and try again, or select specific users.");
+        alert("User list is not loaded yet. Wait a moment and try again, or select users/attributes.");
         return;
       }
 
@@ -5529,6 +5609,7 @@ export default function DashboardBuilder({
         dashboardKey: normalizedDashboardKey,
         dashboardName: cloneName,
         userIds: cloneUserIds,
+        attributeIds: cloneAttributeIds,
         cloneForAll,
         setAsDefaultForUsers: cloneAsDefaultForUsers,
         dashboardJson,
@@ -5538,12 +5619,15 @@ export default function DashboardBuilder({
       setDashboardOptions(buildDashboardOptions(rows));
       setSelectedDashboardKey(normalizedDashboardKey);
       setSelectedAudienceUserIds(cloneUserIds.map(Number).filter(Number.isFinite));
+      setSelectedAudienceAttributeIds(cloneAttributeIds);
       if (cloneAsDefaultForUsers) {
         setDefaultForAssignedUsers(cloneUserIds.map(Number).filter(Number.isFinite));
+        setDefaultForAssignedAttributes(cloneAttributeIds);
       }
       setShowClonePanel(false);
       setCloneName("");
       setCloneAudienceUserIds([]);
+      setCloneAudienceAttributeIds([]);
       setCloneAsDefaultForUsers(false);
       await loadWidgets(normalizedDashboardKey);
       alert("Clone dashboard created.");
@@ -6424,8 +6508,24 @@ export default function DashboardBuilder({
                   compact
                 />
               )}
-              {isNonDefaultDashboard && dashboardTargetUsersForSave.length > 0 && (
-                <label className="hidden lg:flex items-center gap-1.5 shrink-0 cursor-pointer select-none" title="Default for assigned users">
+              {isNonDefaultDashboard && (
+                <DashboardAudienceAttributeSelect
+                  selectedAttributeIds={selectedAudienceAttributeIds}
+                  onSelectedAttributeIdsChange={(ids) => {
+                    const normalized = Array.isArray(ids)
+                      ? ids.map((value) => Number(value)).filter(Number.isFinite)
+                      : [];
+                    setSelectedAudienceAttributeIds(normalized);
+                    setDefaultForAssignedAttributes((prev) =>
+                      prev.filter((attrId) => normalized.includes(attrId)),
+                    );
+                  }}
+                  attributeOptions={attributeOptions}
+                  compact
+                />
+              )}
+              {isNonDefaultDashboard && (dashboardTargetUsersForSave.length > 0 || dashboardTargetAttributesForSave.length > 0) && (
+                <label className="hidden lg:flex items-center gap-1.5 shrink-0 cursor-pointer select-none" title="Default for assigned users/attributes">
                   <input
                     type="checkbox"
                     checked={isDefaultForAssignedUsers}
@@ -6434,8 +6534,12 @@ export default function DashboardBuilder({
                         setDefaultForAssignedUsers(
                           dashboardTargetUsersForSave.map(Number).filter(Number.isFinite),
                         );
+                        setDefaultForAssignedAttributes(
+                          dashboardTargetAttributesForSave.map(Number).filter(Number.isFinite),
+                        );
                       } else {
                         setDefaultForAssignedUsers([]);
+                        setDefaultForAssignedAttributes([]);
                       }
                     }}
                     className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
@@ -6611,7 +6715,7 @@ export default function DashboardBuilder({
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Create Clone Dashboard</p>
                   <p className="mt-1 text-[9px] text-slate-400 leading-relaxed">
-                    Current dashboard widgets will be copied to the selected users.
+                    Copy widgets to selected users and/or attributes.
                   </p>
                 </div>
                 <button
@@ -6660,6 +6764,12 @@ export default function DashboardBuilder({
                 userOptions={userOptions}
                 className="flex-col items-stretch !gap-1.5 [&>div:last-child]:w-full"
               />
+              <DashboardAudienceAttributeSelect
+                selectedAttributeIds={cloneAudienceAttributeIds}
+                onSelectedAttributeIdsChange={setCloneAudienceAttributeIds}
+                attributeOptions={attributeOptions}
+                className="flex-col items-stretch !gap-1.5 [&>div:last-child]:w-full"
+              />
               <label className="flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -6668,11 +6778,11 @@ export default function DashboardBuilder({
                   className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
                 />
                 <span className="text-[10px] font-semibold text-slate-600">
-                  Set as default dashboard for selected users
+                  Set as default for selected users/attributes
                 </span>
               </label>
               <p className="text-[9px] text-slate-400 leading-relaxed">
-                Leave users as All Users for everyone, or search and pick specific users.
+                Pick users and/or attributes. Attributes only → anyone with those attributes sees it. Leave users as All Users (and no attributes) for everyone.
               </p>
               <div className="flex items-center gap-2 pt-1">
                 <button

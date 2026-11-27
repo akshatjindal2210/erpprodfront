@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Inbox, Link2, MapPin, Package, Split } from "lucide-react";
+import { ArrowRightLeft, Inbox, MapPin, Package, Split } from "lucide-react";
 import Drawer from "@/ui/primitives/Drawer";
 import BinManageActionModal from "@/apps/production/modules/bin-manage/BinManageActionModal";
 
@@ -29,37 +29,38 @@ const ACCENT = {
 };
 
 const OPTIONS = [
-  {
-    id: "assign",
-    title: "Assign",
-    description: "Scan bin → Start/End → machine → JC (no qty).",
-    icon: Link2,
-    accent: "sky",
-    hint: "Bin → Start/End → Machine → JC",
-  },
+  // Temporarily hidden — Assign via Production Entry Input/Output bins for now.
+  // {
+  //   id: "assign",
+  //   title: "Assign",
+  //   description: "Link bin to machine + JC.",
+  //   icon: Link2,
+  //   accent: "sky",
+  //   hint: "Scan bin · Scan machine",
+  // },
   {
     id: "transfer",
     title: "Transfer",
-    description: "Pick Partial or Full, then scan start → end bin.",
+    description: "Move qty between bins.",
     icon: ArrowRightLeft,
     accent: "indigo",
-    hint: "Partial / Full → start → end",
+    hint: "Scan start · Scan end",
   },
   {
     id: "relieve",
     title: "Relieve",
-    description: "Clear JC qty from a bin (bin break).",
+    description: "Clear bin qty.",
     icon: Inbox,
     accent: "emerald",
-    hint: "Scan bin to empty",
+    hint: "Scan bin",
   },
   {
     id: "location",
     title: "Location",
-    description: "Scan bin, then scan Production Location Master code.",
+    description: "Map bin to location.",
     icon: MapPin,
     accent: "amber",
-    hint: "Bin → Location scan",
+    hint: "Scan bin · Scan location",
   },
 ];
 
@@ -67,25 +68,26 @@ const TRANSFER_MODES = [
   {
     id: "partial",
     title: "Partial",
-    description: "Move a chosen qty from start bin to end bin.",
+    description: "Move part qty.",
     icon: Split,
     accent: "indigo",
-    hint: "Partial · Start → End",
+    hint: "Scan start · Scan end",
   },
   {
     id: "full",
     title: "Full",
-    description: "Move all qty from the start bin to end bin.",
+    description: "Move all qty.",
     icon: Package,
     accent: "sky",
-    hint: "Full · Start → End",
+    hint: "Scan start · Scan end",
   },
 ];
 
 const TITLES = { assign: "Assign", transfer: "Transfer", relieve: "Relieve", location: "Location" };
 
-export default function BinManageStartModal({ open, onClose, onDone, editItem = null }) {
-  const isEdit = Boolean(editItem?.id);
+export default function BinManageStartModal({ open, onClose, onDone, editItem = null, readOnly = false }) {
+  const isEdit = Boolean(editItem?.id) && !readOnly;
+  const isView = Boolean(editItem?.id) && readOnly;
   const [action, setAction] = useState(null);
   const [transferMode, setTransferMode] = useState(null); // null | partial | full
   const [bind, setBind] = useState(null);
@@ -93,7 +95,7 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
   const modeOption = TRANSFER_MODES.find((o) => o.id === transferMode) || null;
   const accent = ACCENT[option?.accent] || ACCENT.indigo;
 
-  const needsTransferMode = action === "transfer" && !isEdit;
+  const needsTransferMode = action === "transfer" && !isEdit && !isView;
   const awaitingTransferMode = needsTransferMode && !transferMode;
   const showAction = Boolean(action) && !awaitingTransferMode;
 
@@ -106,7 +108,9 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
     }
     if (editItem?.id) {
       const t = String(editItem.type || "").toLowerCase();
-      setAction(OPTIONS.some((o) => o.id === t) ? t : "assign");
+      // Edit may still open legacy assign rows even while Assign is hidden from New.
+      const allowed = new Set([...OPTIONS.map((o) => o.id), "assign"]);
+      setAction(allowed.has(t) ? t : OPTIONS[0]?.id || "transfer");
       setTransferMode(editItem.mode === "full" ? "full" : editItem.mode === "partial" ? "partial" : null);
       setBind(null);
     } else {
@@ -114,7 +118,7 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       setTransferMode(null);
       setBind(null);
     }
-  }, [open, editItem?.id, editItem?.type, editItem?.mode]);
+  }, [open, editItem?.id, editItem?.type, editItem?.mode, readOnly]);
 
   const close = () => onClose?.();
 
@@ -144,6 +148,16 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       >
         Change type
       </button>
+    </span>
+  ) : isView ? (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
+      <span className="uppercase tracking-tight font-bold">View #{editItem.id}</span>
+      <span className="text-slate-300 font-normal" aria-hidden>
+        ·
+      </span>
+      <span className="text-slate-500 font-bold uppercase">
+        {action === "transfer" && modeOption ? modeOption.hint : option?.hint}
+      </span>
     </span>
   ) : isEdit ? (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
@@ -186,9 +200,9 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
   const footer = action ? (
     <div className="flex justify-end gap-3 w-full">
       <button type="button" onClick={close} className="px-5 py-2 text-sm font-bold text-slate-500">
-        Cancel
+        {isView ? "Close" : "Cancel"}
       </button>
-      {showAction ? (
+      {showAction && !isView ? (
         <>
           {!isEdit ? (
             <button
@@ -220,7 +234,15 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       onSubmit={() => {
         if (bind?.canSubmit) bind.submit();
       }}
-      title={action ? `${isEdit ? "Edit " : ""}${TITLES[action]}` : isEdit ? "Edit" : "New"}
+      title={
+        action
+          ? `${isView ? "View " : isEdit ? "Edit " : ""}${TITLES[action]}`
+          : isView
+            ? "View"
+            : isEdit
+              ? "Edit"
+              : "New"
+      }
       description={description}
       footer={footer}
       maxWidth="max-w-3xl"
@@ -287,13 +309,14 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
           <BinManageActionModal
             key={
               editItem?.id
-                ? `edit-${editItem.id}`
+                ? `${isView ? "view" : "edit"}-${editItem.id}`
                 : `new-${action}-${action === "transfer" ? transferMode || "mode" : "x"}`
             }
             embedded
             action={action}
             open={open}
-            editData={isEdit ? editItem : null}
+            readOnly={isView}
+            editData={editItem?.id ? editItem : null}
             initialTransferMode={action === "transfer" ? transferMode : null}
             onClose={close}
             onBind={setBind}

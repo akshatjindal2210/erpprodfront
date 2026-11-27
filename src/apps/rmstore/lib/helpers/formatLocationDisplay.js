@@ -25,6 +25,10 @@ export function formatLocationDisplay(input) {
   if (input == null || input === "") return "";
 
   if (typeof input === "object") {
+    // Production codes are Area_Zone_Number (e.g. NF_A_48) — don't collapse to Zone+Number ("A1").
+    const storedNo = String(input.location_no ?? "").trim().toUpperCase();
+    if (storedNo.includes("_")) return storedNo;
+
     const rack = String(input.rack_no ?? "").trim();
     const row = String(input.row_no ?? input.shelf_no ?? "")
       .trim()

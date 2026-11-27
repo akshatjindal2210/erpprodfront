@@ -141,7 +141,18 @@ export const renameDashboardConfig = async ({ appKey = "ims", pageKey = "default
   });
 };
 
-export const saveDashboardDraft = async ({ appKey = "ims", pageKey = "default", dashboardKey = "default", dashboardName = "Default", scope = "global", targetUserIds = [], defaultForUserIds = [], dashboardJson = {} } = {}) => {
+export const saveDashboardDraft = async ({
+  appKey = "ims",
+  pageKey = "default",
+  dashboardKey = "default",
+  dashboardName = "Default",
+  scope = "global",
+  targetUserIds = [],
+  defaultForUserIds = [],
+  targetAttributeIds = [],
+  defaultForAttributeIds = [],
+  dashboardJson = {},
+} = {}) => {
   return api(`${BASE_PATH}/configs/save-draft`, {
     method: "POST",
     body: {
@@ -152,12 +163,26 @@ export const saveDashboardDraft = async ({ appKey = "ims", pageKey = "default", 
       scope,
       target_user_ids: targetUserIds,
       default_for_user_ids: defaultForUserIds,
+      target_attribute_ids: targetAttributeIds,
+      default_for_attribute_ids: defaultForAttributeIds,
       dashboard_json: dashboardJson,
     },
   });
 };
 
-export const publishDashboardConfig = async ({ appKey = "ims", pageKey = "default", dashboardKey = "default", dashboardName = "Default", scope = "global", targetUserIds = [], defaultForUserIds = [], dashboardJson = {}, pageModule = null } = {}) => {
+export const publishDashboardConfig = async ({
+  appKey = "ims",
+  pageKey = "default",
+  dashboardKey = "default",
+  dashboardName = "Default",
+  scope = "global",
+  targetUserIds = [],
+  defaultForUserIds = [],
+  targetAttributeIds = [],
+  defaultForAttributeIds = [],
+  dashboardJson = {},
+  pageModule = null,
+} = {}) => {
   return api(`${BASE_PATH}/configs/publish`, {
     method: "POST",
     body: {
@@ -168,6 +193,8 @@ export const publishDashboardConfig = async ({ appKey = "ims", pageKey = "defaul
       scope,
       target_user_ids: targetUserIds,
       default_for_user_ids: defaultForUserIds,
+      target_attribute_ids: targetAttributeIds,
+      default_for_attribute_ids: defaultForAttributeIds,
       page_module: pageModule,
       dashboard_json: dashboardJson,
     },
@@ -196,7 +223,18 @@ export const deleteDashboardConfig = async ({ appKey = "ims", pageKey = "default
   });
 };
 
-export const cloneDashboardToUsers = async ({ appKey = "ims", pageKey = "default", sourceDashboardKey = "default", dashboardKey = "clone", dashboardName = "Clone", userIds = [], cloneForAll = false, setAsDefaultForUsers = false, dashboardJson = null } = {}) => {
+export const cloneDashboardToUsers = async ({
+  appKey = "ims",
+  pageKey = "default",
+  sourceDashboardKey = "default",
+  dashboardKey = "clone",
+  dashboardName = "Clone",
+  userIds = [],
+  attributeIds = [],
+  cloneForAll = false,
+  setAsDefaultForUsers = false,
+  dashboardJson = null,
+} = {}) => {
   return api(`${BASE_PATH}/configs/clone-users`, {
     method: "POST",
     body: {
@@ -206,6 +244,7 @@ export const cloneDashboardToUsers = async ({ appKey = "ims", pageKey = "default
       dashboard_key: dashboardKey,
       dashboard_name: dashboardName,
       user_ids: userIds,
+      attribute_ids: attributeIds,
       clone_for_all: cloneForAll,
       set_as_default_for_users: setAsDefaultForUsers,
       ...(dashboardJson ? { dashboard_json: dashboardJson } : {}),

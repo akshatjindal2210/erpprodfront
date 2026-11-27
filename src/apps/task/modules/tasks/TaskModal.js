@@ -5,7 +5,7 @@ import { taskService }     from "@/apps/task/lib/services/taskApi";
 import { userService }     from "@/apps/task/lib/services/userApi";
 import { categoryService } from "@/apps/task/lib/services/categoryApi";
 import { PRIORITIES, TASK_STATUSES, RECURRENCE_TYPES, WEEKDAYS, MONTHS, TASK_STATUSES_OPTIONS, } from "@/apps/task/lib/ui/common/Constants";
-import { extractList, mapTaskUserToOption }  from "@/apps/task/lib/helpers/utilHelper";
+import { extractList, mapTaskUserToOption, toDateInputValue, calcAutoReminder, validateTaskDateYmd } from "@/apps/task/lib/helpers/utilHelper";
 import { parseArr } from "@/apps/task/lib/helpers/formArrays";
 import { compareLabelAsc } from "@/apps/task/lib/helpers/sortOptions";
 import Drawer from "@/ui/primitives/Drawer";
@@ -69,18 +69,6 @@ const EMPTY_SELF = {
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const getToday   = () => new Date().toISOString().slice(0, 10);
-
-const calcAutoReminder = (due) => {
-  if (!due) return "";
-  const today  = getToday();
-  const dueD   = new Date(due   + "T00:00:00");
-  const todayD = new Date(today + "T00:00:00");
-  const diff   = Math.round((dueD - todayD) / 864e5);
-  if (diff <= 1) return today;
-  const r = new Date(dueD);
-  r.setDate(r.getDate() - 1);
-  return r.toISOString().slice(0, 10);
-};
 
 function FieldError({ msg }) {
   if (!msg) return null;
@@ -260,7 +248,7 @@ function SubUserSelector({ users, value = [], onChange, disabled }) {
 
 
 // ─── Recurring Section ────────────────────────────────────────────────────────
-function RecurringSection({ form, setForm, isEdit }) {
+function RecurringSection({ form, setForm, isEdit, errors = {}, setErrors }) {
   const safeWeekdays   = Array.isArray(form.recurrence_weekdays)    ? form.recurrence_weekdays    : [];
   const safeMonthDates = Array.isArray(form.recurrence_month_dates) ? form.recurrence_month_dates : [];
   const safeYearDates  = Array.isArray(form.recurrence_year_dates)  ? form.recurrence_year_dates  : [];
@@ -353,10 +341,19 @@ function RecurringSection({ form, setForm, isEdit }) {
               <input
                 type="date"
                 value={form.end_date}
-                onChange={(e) => setForm((p) => ({ ...p, end_date: e.target.value }))}
-                className={`${okCls} w-full`}
-                min={new Date().toISOString().split("T")[0]} // disable dates before today
+                min={isEdit ? undefined : getToday()}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setForm((p) => ({ ...p, end_date: v }));
+                  const err = validateTaskDateYmd(v, {
+                    minYmd: isEdit ? undefined : getToday(),
+                    label: "End date",
+                  });
+                  setErrors?.((p) => ({ ...p, end_date: err || "" }));
+                }}
+                className={`${errors.end_date ? errCls : okCls} w-full`}
               />
+              <FieldError msg={errors.end_date} />
           </div>
           {isEdit && (
             <div>
@@ -615,11 +612,7 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
 
   // ── Form fill ─────────────────────────────────────────────────────────────
   useEffect(() => {
-    const toDateStr = (val) => {
-      if (!val) return "";
-      const s = String(val);
-      return s.includes("T") ? s.split("T")[0] : s.split(" ")[0];
-    };
+    const toDateStr = (val) => toDateInputValue(val);
 
     // Handle both boolean + integer
     /*
@@ -752,6 +745,24 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
       if (form.recurrence_type === "weekly"  && weekdays.length === 0) e.recurring = "Select at least one day";
       if (form.recurrence_type === "monthly" && monthDates.length === 0) e.recurring = "Select at least one date";
       if (form.recurrence_type === "yearly"  && yearDates.length === 0) e.recurring = "Select at least one date";
+    }
+
+    if (!form.is_recurring) {
+      const dueMin = isEdit ? undefined : today;
+      const dueErr = validateTaskDateYmd(form.due_date, {
+        required: !isEdit,
+        minYmd: dueMin,
+        label: "Due date",
+      });
+      if (dueErr) e.due_date = dueErr;
+    }
+
+    if (form.is_recurring && form.end_date) {
+      const endErr = validateTaskDateYmd(form.end_date, {
+        minYmd: isEdit ? undefined : today,
+        label: "End date",
+      });
+      if (endErr) e.end_date = endErr;
     }
 
     return e;
@@ -1216,9 +1227,17 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
                 {!form.is_recurring && (
                   <div className="min-w-0 w-full space-y-1">
                     <Label>Due Date</Label>
-                    <input type="date" value={form.due_date} min={today}
+                    <input
+                      type="date"
+                      value={form.due_date}
+                      min={isEdit ? undefined : today}
+                      className={errors.due_date ? errCls : okCls}
                       onChange={(e) => {
-                        const due = e.target.value;
+                        const due = toDateInputValue(e.target.value) || e.target.value;
+                        const dueErr = validateTaskDateYmd(due, {
+                          minYmd: isEdit ? undefined : today,
+                          label: "Due date",
+                        });
                         setForm((p) => ({
                           ...p,
                           due_date: due,
@@ -1227,10 +1246,15 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
                             : { reminder_date:      isEdit ? p.reminder_date      : calcAutoReminder(due) }
                           ),
                         }));
-                        setErrors((p) => ({ ...p, due_date: "", reminder_date: "", self_reminder_date: "" }));
+                        setErrors((p) => ({
+                          ...p,
+                          due_date: dueErr || "",
+                          reminder_date: "",
+                          self_reminder_date: "",
+                        }));
                       }}
-                      className={okCls}
                     />
+                    <FieldError msg={errors.due_date} />
                   </div>
                 )}
               </div>
@@ -1518,6 +1542,8 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
                         form={form}
                         setForm={setForm}
                         isEdit={isEdit}
+                        errors={errors}
+                        setErrors={setErrors}
                       />
                       <FieldError msg={errors.recurring} />
                     </>

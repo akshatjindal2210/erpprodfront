@@ -76,7 +76,34 @@ const STATUS_BADGE = {
 /** Plan step machines → "NF-1, NF-2". */
 const machinesText = (step) => (step.machines || []).map((m) => m.machine_name).join(", ");
 /** Plan step RM → "WIRE A, WIRE B" (priority order). */
-const rmText = (step) => (step.rm_items || []).map((r) => r.rm_item_code).join(", ");
+const rmText = (step) =>
+  (step.rm_items || [])
+    .map((r) => r.rm_item_code || (r.rm_item_dcode != null ? `RM ${r.rm_item_dcode}` : null))
+    .filter(Boolean)
+    .join(", ");
+
+/**
+ * View RM label — same wire as Edit:
+ * saved plan code → resolve code from prime-process mapping by dcode → first mapped wire.
+ */
+function viewRmLabel(step, process) {
+  const saved = step?.rm_items || [];
+  if (saved.length) {
+    const codes = saved.map((r) => {
+      if (r.rm_item_code) return String(r.rm_item_code).trim();
+      const dcode = Number(r.rm_item_dcode ?? r.itemdcode);
+      const hit = (process?.rm_items || []).find((p) => Number(p.rm_item_dcode) === dcode);
+      return hit?.rm_item_code ? String(hit.rm_item_code).trim() : null;
+    }).filter(Boolean);
+    if (codes.length) return codes.join(", ");
+  }
+  // Edit auto-picks first mapped wire when pick empty — View shows the same.
+  if (process?.rm_wire && process?.rm_items?.length) {
+    const first = process.rm_items[0]?.rm_item_code;
+    if (first) return String(first).trim();
+  }
+  return rmText(step);
+}
 
 function processPlanText(plan) {
   if (!Array.isArray(plan) || !plan.length) return "—";
@@ -1279,7 +1306,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
           <Loader2 size={14} className="animate-spin" /> Loading…
         </div>
       ) : (
-        <div className="space-y-2 pb-1">
+        <div className="min-w-0 max-w-full space-y-2 pb-1">
           <DrawerSection
             title="Prime Item Details"
             bar="bg-indigo-500"
@@ -1498,7 +1525,8 @@ const TD = JOB_CARD_PLAN_TD;
 function PlanTable({ children, showMachineStatus = false }) {
   const colWidths = jobCardPlanColgroupWidths(showMachineStatus);
   return (
-    <div className="overflow-x-auto">
+    /** max-w-full so drawer overflow-x-hidden does not clip Time/Shift — scroll inside. */
+    <div className="max-w-full min-w-0 overflow-x-auto overscroll-x-contain">
       <table className={`w-full table-fixed border-collapse text-left ${jobCardPlanTableMinWidthClass(showMachineStatus)}`}>
         <colgroup>
           {colWidths.map((width, i) => (
@@ -1592,7 +1620,7 @@ function PlanBadge({ count, estimate, loading, qty }) {
   );
 }
 
-const timeTd = `${TD} ${IMS_TABLE_CELL_TEXT} text-right tabular-nums text-[11px] whitespace-nowrap`;
+const timeTd = `${TD} ${IMS_TABLE_CELL_TEXT} text-right tabular-nums text-[11px] whitespace-nowrap overflow-visible`;
 
 function stageEstimateRow(estimate, stageNo) {
   if (!estimate?.valid) return null;
@@ -1824,7 +1852,7 @@ function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issue
             <StageNo no={step.stage_no} />
             <td className={`${TD} ${IMS_TABLE_CELL_TEXT} text-slate-800 font-semibold`}>{step.process_name || "—"}</td>
             <td className={`${TD} ${IMS_TABLE_CELL_TEXT}`}>{machinesText(step) || "—"}</td>
-            <ViewRmCell hasRm={hasRmWire} label={rmText(step)} />
+            <ViewRmCell hasRm={hasRmWire} label={viewRmLabel(step, process)} />
             <IssueQtyCell show={hasRmWire} issueQty={issueQty} empty={JOB_CARD_PLAN_RM_EMPTY_VIEW} />
             <RmAvailableCell
               show={hasRmWire}

@@ -62,6 +62,7 @@ export const ENDPOINTS = {
     LIST: `${BASE}/coils/list`,
     GET: `${BASE}/coils/get`,
     HELPER: `${BASE}/coils/helper`,
+    JC_HEAT_VENDORS: `${BASE}/coils/jc-heat-vendors`,
     FINDER_REPORT: `${BASE}/coils/finder-report`,
   },
   INVENTORY_INWARDS: {

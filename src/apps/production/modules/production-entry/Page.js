@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
-import { Plus, Edit3, Trash2, RefreshCcw, ClipboardPen } from "lucide-react";
+import { Plus, Edit3, Eye, Trash2, RefreshCcw, ClipboardPen } from "lucide-react";
 import { toast } from "react-toastify";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
@@ -41,7 +41,7 @@ const cell = (v, cls = "") => (
 const num = (v) => cell(v == null || v === "" ? "" : String(v), "tabular-nums");
 const HEADERS = [
   ["Doc", "docno", (v) => <span className="font-mono text-indigo-600 font-bold text-[11px]">{v}</span>, { width: "70px", fixed: true }],
-  ["Dept", "dept", (v) => cell(DEPT_LABEL[Number(v)] || String(v ?? "")), { width: "100px" }],
+  // ["Dept", "dept", (v) => cell(DEPT_LABEL[Number(v)] || String(v ?? "")), { width: "100px" }],
   ["Date", "docdt", (v) => cell(String(v || "").slice(0, 10), "tabular-nums"), { width: "100px" }],
   ["Shift", "shift_name", (v, row) => cell(v || (Number(row?.shift) >= 1 ? String(row.shift) : "")), { width: "70px", copyValue: (r) => r.shift_name || String(r.shift ?? "—") }],
   ["JC", "jc", (v) => cell(v, "font-bold uppercase text-slate-800"), { width: "110px" }],
@@ -131,20 +131,33 @@ export default function ProductionEntryPage() {
     setModalOpen(true);
   }, []);
 
+  const openViewEntry = useCallback((row) => {
+    if (!row) return;
+    setPhoneMode(false);
+    setEditItem(row);
+    setModalMode("view");
+    setModalOpen(true);
+  }, []);
+
+  const openEditEntry = useCallback((row) => {
+    setPhoneMode(isMobileDevice());
+    setEditItem(row);
+    setModalMode("edit");
+    setModalOpen(true);
+  }, []);
+
   const { openNewModal, openEditModal, tableHotkeyProps } = useListDrawerHotkeys({
     module: MODULE,
     modalOpen: modalOpen || !!deleteItem,
     selectedId: selected,
     getSelectedRow,
     openAdd: openAddEntry,
-    openEdit: useCallback((row) => {
-      setPhoneMode(isMobileDevice());
-      setEditItem(row);
-      setModalMode("edit");
-      setModalOpen(true);
-    }, []),
+    openEdit: openEditEntry,
     openDelete: useCallback((row) => setDeleteItem(row), []),
-    canDeleteSelection: useCallback(() => !!selected, [selected]),
+    canDeleteSelection: useCallback(
+      () => !!selected && canAccess(MODULE, "delete").allowed,
+      [selected, canAccess]
+    ),
   });
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
@@ -161,6 +174,18 @@ export default function ProductionEntryPage() {
             actions={
               <>
                 <ActionButton module={MODULE} action="add" label="New" icon={Plus} onClick={openNewModal} title="Ctrl+Alt+N" className={BTN} />
+                <ActionButton
+                  module={MODULE}
+                  action="view"
+                  variant="outline"
+                  label="View"
+                  icon={Eye}
+                  disabled={!selected}
+                  record={selectedRecord}
+                  onClick={() => openViewEntry(selectedRecord)}
+                  title="View selected entry"
+                  className={`${BTN} bg-white border-slate-300`}
+                />
                 <ActionButton module={MODULE} action="edit" variant="outline" label="Edit" icon={Edit3} disabled={!selected} record={selectedRecord} onClick={openEditModal} className={`${BTN} bg-white border-slate-300`} />
                 <ActionButton module={MODULE} action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected} onClick={() => setDeleteItem(selectedRecord)} className={BTN} />
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />

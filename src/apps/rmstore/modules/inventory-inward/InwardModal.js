@@ -10,7 +10,6 @@ import { inventoryInwardService } from "@/apps/rmstore/lib/services/inventoryInw
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CLOSE, IMS_DRAWER_BTN_PRIMARY } from "@/apps/ims/lib/helpers/masterListUi";
 import { storeLocationService } from "@/apps/rmstore/lib/services/storeLocation";
 import { lookupCoilByUid } from "@/apps/rmstore/lib/services/coil";
-import { resolveCoilLocationDetail, resolveCoilLocationLabel } from "@/apps/rmstore/modules/coil/coilTableVisuals";
 import { extractLocationNo, extractCoilUid, extractQcStickerUid, normalizeScanInput, coilUidDisplayLabel, locationNoDisplayLabel, looksLikeStickerUid, stickerUidsMatch } from "@/apps/rmstore/lib/helpers/qrScan";
 import { getLocationDisplayNo, getLocationStoredNo } from "@/apps/rmstore/lib/helpers/locationQrLabel";
 import { locationScanMatches } from "@/apps/rmstore/lib/helpers/formatLocationDisplay";
@@ -89,8 +88,7 @@ function isHistoricalLoc(loc) {
 
 function isLiveInwardCoil(coil) {
   const st = String(coil?.status || "active").toLowerCase();
-  if (st === "active") return true;
-  return st === "rejected" && coil?.ipr_uid != null;
+  return st === "active" || st === "rejected";
 }
 
 /** Normalize API locations[] — backend is source of truth for edit layout. */
@@ -619,16 +617,11 @@ export default function InwardModal({ open, onClose, onSuccess, mode = "add", ed
         );
         return;
       }
-      if (status !== "active" && !(status === "rejected" && coil.ipr_uid)) {
-        const zone = resolveCoilLocationLabel(coil);
-        const ref = resolveCoilLocationDetail(coil);
-        const held = ref && ref !== zone ? `${zone} (${ref})` : zone;
+      if (status !== "active" && status !== "rejected") {
         showScanToast(
           "error",
           "coil-status",
-          status === "rejected"
-            ? `Coil ${uid} is in ${held}. Send it from RM Rejection / Store Out, not Store In.`
-            : `Coil ${uid} is not available. Its current status is ${status}.`
+          `Coil ${uid} is not available. Its current status is ${status}.`
         );
         return;
       }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, Cpu, RefreshCcw, Edit3, Trash2, CheckCircle, Copy, Printer } from "lucide-react";
+import { Plus, Cpu, RefreshCcw, Edit3, Trash2, CheckCircle, Copy, Printer, Eye } from "lucide-react";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import { toast } from "react-toastify";
 
@@ -217,6 +217,22 @@ export default function MachineMasterPage() {
                 <ActionButton module={MODULE} action="add" variant="outline" label="Clone" icon={Copy} disabled={!selected}
                   onClick={() => { if (!selectedRecord) return; setEditItem(selectedRecord); setModalMode("add"); setModalOpen(true); }}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none" />
+                <ActionButton
+                  module={MODULE}
+                  action="view"
+                  variant="outline"
+                  label="View"
+                  icon={Eye}
+                  disabled={!selected}
+                  record={selectedRecord}
+                  onClick={() => {
+                    if (!selectedRecord) return;
+                    setEditItem(selectedRecord);
+                    setModalMode("view");
+                    setModalOpen(true);
+                  }}
+                  className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none"
+                />
                 <ActionButton module={MODULE} action="edit" variant="outline" label="Edit" icon={Edit3} disabled={!selected} record={selectedRecord} onClick={openEditModal} className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none" />
                 <ActionButton module={MODULE} action="authorize" variant="outline" label="Approve" icon={CheckCircle}
                   disabled={!selected || !!selectedRecord?.approved}

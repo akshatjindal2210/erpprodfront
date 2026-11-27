@@ -20,10 +20,19 @@ import { processMasterService } from "@/apps/engineering/lib/services/processMas
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { entryService } from "@/apps/production/lib/services/entry";
-import { binManageService } from "@/apps/production/lib/services/binManage";
 import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, calcTargetQty, deriveQtyFields, qtyOrZero, resolveMachineFromScan } from "./phoneEntryHelpers";
+import {
+  applySplitQtyToBins,
+  assertBinFreeForJc,
+  assertEntryBinQtys,
+  assertStartBinHasQty,
+  buildProdEntryBinFlow,
+  entryBinQtyMismatch,
+  formatEntryBinField,
+  primaryBinOkSum,
+} from "./entryBinLedger";
 
 const MODULE = "production_entry";
 const SCANNER_ID = "phone-prod-entry-scanner";
@@ -93,8 +102,11 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
   const [operatorId, setOperatorId] = useState("");
   const [operatorName, setOperatorName] = useState("");
 
-  const [startBin, setStartBin] = useState(null);
-  const [endBin, setEndBin] = useState(null);
+  const [inputBins, setInputBins] = useState([]);
+  const [outputBins, setOutputBins] = useState([]);
+  const [linkedStarts, setLinkedStarts] = useState([]);
+  const [linkedEnds, setLinkedEnds] = useState([]);
+  const [linkedPairs, setLinkedPairs] = useState([]);
 
   const [prdQty, setPrdQty] = useState("");
   const [rejQty, setRejQty] = useState("");
@@ -104,6 +116,8 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
   const scanRef = useRef(async () => {});
   const toastRef = useRef({});
   const prevOpen = useRef(false);
+  const inputBinsRef = useRef([]);
+  const outputBinsRef = useRef([]);
 
   const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
   const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
@@ -137,8 +151,13 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
     setCycle("");
     setOperatorId("");
     setOperatorName("");
-    setStartBin(null);
-    setEndBin(null);
+    setInputBins([]);
+    setOutputBins([]);
+    inputBinsRef.current = [];
+    outputBinsRef.current = [];
+    setLinkedStarts([]);
+    setLinkedEnds([]);
+    setLinkedPairs([]);
     setPrdQty("");
     setRejQty("");
     setCameraOn(false);
@@ -243,6 +262,52 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
     return { stage, run, item };
   };
 
+  const applyLinkedSetupBins = async (macRow, jcNo, stage) => {
+    try {
+      const res = await entryService.getLinkedBins({
+        jc: String(jcNo || "").trim(),
+        machine: Number(macRow?.maccode) || null,
+        stage: Number(stage) || null,
+      });
+      const data = res?.data || {};
+      const starts = Array.isArray(data.starts) ? data.starts : [];
+      const ends = Array.isArray(data.ends) ? data.ends : [];
+      const pairs = Array.isArray(data.pairs) ? data.pairs : [];
+      setLinkedStarts(starts);
+      setLinkedEnds(ends);
+      setLinkedPairs(pairs);
+      const mode = binModeForStage(stage);
+      if (mode === "assign" && ends.length) {
+        setOutputBins(ends);
+        outputBinsRef.current = ends;
+        showScanSuccess(`link-e-${ends[0].id}`, `Linked ${ends.length} output bin(s)`, 2000);
+        setStep("qty");
+        return true;
+      }
+      if (mode === "relieve" && starts.length) {
+        setInputBins(starts);
+        inputBinsRef.current = starts;
+        showScanSuccess(`link-s-${starts[0].id}`, `Linked ${starts.length} input bin(s)`, 2000);
+        setStep("qty");
+        return true;
+      }
+      if (mode === "transfer" && pairs.length) {
+        const ins = pairs.map((p) => p.start).filter((b) => Number(b?.id) > 0);
+        const outs = pairs.map((p) => p.end).filter((b) => Number(b?.id) > 0);
+        setInputBins(ins);
+        setOutputBins(outs);
+        inputBinsRef.current = ins;
+        outputBinsRef.current = outs;
+        showScanSuccess(`link-p-${pairs[0].start?.id}`, `Linked ${pairs.length} pair(s)`, 2200);
+        setStep("qty");
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
   const afterMachineResolved = async (macRow) => {
     setMachine(macRow);
     const mac = Number(macRow.maccode);
@@ -261,10 +326,16 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
       const ctx = await loadPlanContext(macRow, nos[0]);
       const mode = binModeForStage(ctx.stage);
       setScanKind(mode === "assign" ? "end_bin" : "start_bin");
-      setStartBin(null);
-      setEndBin(null);
-      setStep("bins");
+      setInputBins([]);
+      setOutputBins([]);
+      inputBinsRef.current = [];
+      outputBinsRef.current = [];
+      setLinkedStarts([]);
+      setLinkedEnds([]);
+      setLinkedPairs([]);
       showScanSuccess(`mac-${mac}`, `${macRow.macno || mac} → ${nos[0]}`, 2200);
+      const linked = await applyLinkedSetupBins(macRow, nos[0], ctx.stage);
+      if (!linked) setStep("bins");
       return;
     }
     setJc("");
@@ -280,9 +351,15 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
       const ctx = await loadPlanContext(machine, jcNo);
       const mode = binModeForStage(ctx.stage);
       setScanKind(mode === "assign" ? "end_bin" : "start_bin");
-      setStartBin(null);
-      setEndBin(null);
-      setStep("bins");
+      setInputBins([]);
+      setOutputBins([]);
+      inputBinsRef.current = [];
+      outputBinsRef.current = [];
+      setLinkedStarts([]);
+      setLinkedEnds([]);
+      setLinkedPairs([]);
+      const linked = await applyLinkedSetupBins(machine, jcNo, ctx.stage);
+      if (!linked) setStep("bins");
     } catch (err) {
       toast.error(err?.message || "Failed to load job card plan.");
     } finally {
@@ -293,7 +370,7 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
   const scanBin = async (raw) => {
     const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(raw);
     if (!valid) throw new Error("Invalid bin scan.");
-    const res = await binManageService.scan(lookupKey || normalizedRaw);
+    const res = await entryService.scanBin(lookupKey || normalizedRaw);
     if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
     const bin = res?.data;
     if (!bin?.id) throw new Error("Bin not found.");
@@ -323,36 +400,50 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
         if (step !== "bins") return;
 
         const bin = await scanBin(rawInput);
-        if (binMode === "assign") {
-          setEndBin(bin);
-          showScanSuccess(`bin-${bin.id}`, `End bin ${bin.code}`, 2000);
+        if (!String(jc || "").trim()) throw new Error("Select job card first.");
+
+        const pushUnique = (listRef, setter, row, label) => {
+          const cur = listRef.current || [];
+          if (cur.some((b) => Number(b.id) === Number(row.id))) {
+            showScanToast("error", "dup-bin", `${row.code} already added.`, 2000);
+            return null;
+          }
+          const next = [...cur, row];
+          listRef.current = next;
+          setter(next);
+          showScanSuccess(`bin-${row.id}`, `${label} ${row.code}`, 2000);
           void playScanSuccessBeep();
-          setStep("qty");
+          return next;
+        };
+
+        if (binMode === "assign") {
+          assertBinFreeForJc(bin, jc, "output");
+          pushUnique(outputBinsRef, setOutputBins, bin, "Output");
           return;
         }
         if (binMode === "relieve") {
-          setStartBin(bin);
-          showScanSuccess(`bin-${bin.id}`, `Start bin ${bin.code}`, 2000);
-          void playScanSuccessBeep();
-          setStep("qty");
+          assertBinFreeForJc(bin, jc, "input");
+          assertStartBinHasQty(bin);
+          pushUnique(inputBinsRef, setInputBins, bin, "Input");
           return;
         }
-        // transfer: first start, then end
-        if (!startBin) {
-          setStartBin(bin);
+        // transfer: Input then Output (multi)
+        if (scanKind !== "end_bin") {
+          assertBinFreeForJc(bin, jc, "input");
+          assertStartBinHasQty(bin);
+          pushUnique(inputBinsRef, setInputBins, bin, "Input");
           setScanKind("end_bin");
-          showScanSuccess(`bin-s-${bin.id}`, `From ${bin.code} — scan To bin`, 2500);
-          void playScanSuccessBeep();
           return;
         }
-        if (Number(bin.id) === Number(startBin.id)) {
-          showScanToast("error", "same-bin", "To bin must be different.", 2000);
+        if ((inputBinsRef.current || []).some((b) => Number(b.id) === Number(bin.id))) {
+          showScanToast("error", "same-bin", "Output bin must be different.", 2000);
           return;
         }
-        setEndBin(bin);
-        showScanSuccess(`bin-e-${bin.id}`, `To ${bin.code}`, 2000);
-        void playScanSuccessBeep();
-        setStep("qty");
+        assertBinFreeForJc(bin, jc, "output");
+        const outs = pushUnique(outputBinsRef, setOutputBins, bin, "Output");
+        if (!outs) return;
+        const ins = (inputBinsRef.current || []).length;
+        setScanKind(outs.length < ins ? "end_bin" : "start_bin");
       } catch (err) {
         showScanToast("error", "scan-fail", err?.message || "Scan failed.", 2400);
       } finally {
@@ -361,7 +452,7 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scanKind, step, saving, helper, binMode, startBin, showScanSuccess, showScanToast]
+    [scanKind, step, saving, helper, binMode, jc, showScanSuccess, showScanToast]
   );
 
   useEffect(() => {
@@ -384,9 +475,39 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
   });
 
   const binsReady =
-    (binMode === "assign" && endBin?.id) ||
-    (binMode === "relieve" && startBin?.id) ||
-    (binMode === "transfer" && startBin?.id && endBin?.id);
+    (binMode === "assign" && outputBins.length > 0) ||
+    (binMode === "relieve" && inputBins.length > 0) ||
+    (binMode === "transfer" && inputBins.length > 0 && outputBins.length === inputBins.length);
+  const phoneOkQty = Number(qtyDerived.ok_qty) || 0;
+  const phoneBinMismatch = entryBinQtyMismatch(binMode, inputBins, outputBins, phoneOkQty);
+  const phoneBinSum = primaryBinOkSum(binMode, inputBins, outputBins);
+  const hasLinkedPick =
+    (binMode === "assign" && linkedEnds.length > 0) ||
+    (binMode === "relieve" && linkedStarts.length > 0) ||
+    (binMode === "transfer" && linkedPairs.length > 0);
+
+  useEffect(() => {
+    inputBinsRef.current = inputBins;
+  }, [inputBins]);
+  useEffect(() => {
+    outputBinsRef.current = outputBins;
+  }, [outputBins]);
+
+  useEffect(() => {
+    if (step !== "qty") return;
+    const prd = qtyOrZero(prdQty);
+    const rej = qtyOrZero(rejQty);
+    if (prd == null || rej == null) return;
+    const ok = Math.max(0, prd - rej);
+    if (!(ok > 0)) return;
+    if (binMode === "assign" || binMode === "transfer") {
+      setOutputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+    }
+    if (binMode === "relieve" || binMode === "transfer") {
+      setInputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, binMode, prdQty, rejQty, inputBins.length, outputBins.length]);
 
   const canSubmitShift = Number(shiftId) >= 1 && docdt && toHm(startTime) && toHm(endTime);
 
@@ -433,17 +554,38 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
     if (startHm && endHm && endHm <= startHm && endDay === startDay) endDay = addDaysYmd(startDay, 1);
 
     const ok = Math.max(0, prd - rej);
+    if (ok <= 0) {
+      toast.error("OK qty must be greater than 0 for bin.");
+      return;
+    }
+    try {
+      assertEntryBinQtys(binMode, inputBins, outputBins, ok);
+    } catch (matchErr) {
+      toast.error(matchErr?.message || "Bin qty must equal OK qty.");
+      return;
+    }
     const loose = Math.max(0, (targetQty || 0) - prd);
-    const binLabel =
-      binMode === "assign"
-        ? endBin?.code
-        : binMode === "relieve"
-          ? startBin?.code
-          : `${startBin?.code}→${endBin?.code}`;
+    const binLabel = formatEntryBinField(binMode, inputBins, outputBins);
+
+    let binFlow;
+    try {
+      binFlow = buildProdEntryBinFlow({
+        okQty: ok,
+        binMode,
+        inputBins,
+        outputBins,
+        jc,
+        machine: machine?.maccode,
+        stage: procStage,
+      });
+    } catch (binErr) {
+      toast.error(binErr?.message || "Bin check failed.");
+      return;
+    }
 
     setSaving(true);
     try {
-      await entryService.create({
+      const created = await entryService.create({
         dept: 0,
         jc,
         itemdcode: Number(itemdcode),
@@ -467,34 +609,11 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
         ok_qty: ok,
         bin: binLabel || null,
         remark: `Phone entry · ${stageMeta(procStage).label} · ${binModeLabel(binMode)}`,
+        bin_flow: binFlow,
       });
-
-      // Bin ledger after entry
-      const qty = Math.max(prd, 1);
-      if (binMode === "assign") {
-        const res = await binManageService.assign({
-          end_bin: endBin.id,
-          pjobcardno: jc,
-          qty,
-          remark: `Prod entry ${jc}`,
-        });
-        if (res?.success === false) throw new Error(res?.message || "Bin assign failed.");
-      } else if (binMode === "transfer") {
-        const res = await binManageService.transfer({
-          start_bin: startBin.id,
-          end_bin: endBin.id,
-          mode: "partial",
-          qty,
-          remark: `Prod entry ${jc}`,
-        });
-        if (res?.success === false) throw new Error(res?.message || "Bin transfer failed.");
-      } else {
-        const res = await binManageService.relieve({
-          end_bin: startBin.id,
-          qty,
-          remark: `Prod entry ${jc}`,
-        });
-        if (res?.success === false) throw new Error(res?.message || "Bin relieve failed.");
+      if (created?.success === false) throw new Error(created?.message || "Entry create failed.");
+      if (created?.bin_ok === false) {
+        throw new Error(created?.message || "Entry saved, but bin failed.");
       }
 
       toast.success("Production entry saved.");
@@ -523,10 +642,8 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
     scanKind === "machine"
       ? "Scan machine QR"
       : scanKind === "start_bin"
-        ? binMode === "transfer"
-          ? "Scan From bin"
-          : "Scan Start bin"
-        : "Scan End / To bin";
+        ? "Scan Input bin"
+        : "Scan Output bin";
 
   const footer = (
     <div className="flex items-center gap-2 w-full">
@@ -542,8 +659,10 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
             setStep("machine");
             setScanKind("machine");
           } else if (step === "bins") {
-            setStartBin(null);
-            setEndBin(null);
+            setInputBins([]);
+            setOutputBins([]);
+            inputBinsRef.current = [];
+            outputBinsRef.current = [];
             if (jcList.length > 1) setStep("jc");
             else {
               setMachine(null);
@@ -555,14 +674,6 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
           } else if (step === "qty") {
             setStep("bins");
             setScanKind(binMode === "assign" ? "end_bin" : "start_bin");
-            if (binMode === "transfer") {
-              setEndBin(null);
-              if (!startBin) setScanKind("start_bin");
-              else setScanKind("end_bin");
-            } else {
-              setStartBin(null);
-              setEndBin(null);
-            }
           }
         }}
         className="h-11 px-4 rounded-xl border border-slate-200 text-slate-600 text-sm font-bold inline-flex items-center gap-1"
@@ -699,70 +810,189 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
             </div>
 
             {step === "bins" ? (
-              <div className="grid grid-cols-2 gap-2">
-                {(binMode === "transfer" || binMode === "relieve") && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <p className="text-[10px] font-bold uppercase text-slate-400">
-                      {binMode === "transfer" ? "From" : "Start"}
-                    </p>
-                    <p className="text-sm font-mono font-bold text-slate-800">{startBin?.code || "—"}</p>
+              <div className="space-y-2">
+                {(binMode === "transfer" || binMode === "relieve") && inputBins.length ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Input bin(s)</p>
+                    {inputBins.map((b) => (
+                      <p key={b.id} className="text-sm font-mono font-bold text-slate-800">
+                        {b.code}
+                        {Number(b.qty) > 0 ? <span className="ml-1 text-[10px] text-slate-400">stock {b.qty}</span> : null}
+                      </p>
+                    ))}
                   </div>
-                )}
-                {(binMode === "transfer" || binMode === "assign") && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <p className="text-[10px] font-bold uppercase text-slate-400">
-                      {binMode === "transfer" ? "To" : "End"}
-                    </p>
-                    <p className="text-sm font-mono font-bold text-slate-800">{endBin?.code || "—"}</p>
+                ) : null}
+                {(binMode === "transfer" || binMode === "assign") && outputBins.length ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Output bin(s)</p>
+                    {outputBins.map((b) => (
+                      <p key={b.id} className="text-sm font-mono font-bold text-slate-800">
+                        {b.code}
+                      </p>
+                    ))}
                   </div>
-                )}
+                ) : null}
+                {binMode === "transfer" ? (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setScanKind("start_bin")}
+                      className={`h-8 px-3 rounded-lg text-[11px] font-bold ${scanKind !== "end_bin" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Scan Input
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScanKind("end_bin")}
+                      className={`h-8 px-3 rounded-lg text-[11px] font-bold ${scanKind === "end_bin" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Scan Output
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
-            <div className="flex items-end gap-2">
-              <div className="flex-1 space-y-1.5">
-                {showLaser && (
-                  <LaserScanField
-                    active={open && showLaser && !saving && (step === "machine" || step === "bins")}
-                    onScanned={(v) => void processScan(v)}
-                    keyboardInputRef={inputRef}
-                    requireArmButton={false}
-                  />
-                )}
-                {keyboardType && (
-                  <div className="relative">
-                    <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                    <ScanEnterInput
-                      ref={inputRef}
-                      placeholder={scanHint}
-                      onEnter={(v) => void processScan(v)}
-                      className="w-full h-11 pl-10 pr-4 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            {step === "bins" && hasLinkedPick ? (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold uppercase text-slate-500">Assigned bins</p>
+                {binMode === "assign"
+                  ? linkedEnds.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          try {
+                            assertBinFreeForJc(b, jc, "output");
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          const cur = outputBinsRef.current || [];
+                          if (cur.some((x) => Number(x.id) === Number(b.id))) return;
+                          const next = [...cur, b];
+                          outputBinsRef.current = next;
+                          setOutputBins(next);
+                        }}
+                        className="w-full h-12 rounded-xl border border-slate-200 bg-white px-4 text-left font-mono font-bold text-slate-800"
+                      >
+                        {b.code}
+                      </button>
+                    ))
+                  : null}
+                {binMode === "relieve"
+                  ? linkedStarts.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          try {
+                            assertBinFreeForJc(b, jc, "input");
+                            assertStartBinHasQty(b);
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          const cur = inputBinsRef.current || [];
+                          if (cur.some((x) => Number(x.id) === Number(b.id))) return;
+                          const next = [...cur, b];
+                          inputBinsRef.current = next;
+                          setInputBins(next);
+                        }}
+                        className="w-full h-12 rounded-xl border border-slate-200 bg-white px-4 text-left font-mono font-bold text-slate-800"
+                      >
+                        {b.code}
+                      </button>
+                    ))
+                  : null}
+                {binMode === "transfer"
+                  ? linkedPairs.map((p, idx) => (
+                      <button
+                        key={`${p.start?.id}-${p.end?.id}-${idx}`}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          try {
+                            if (p.start?.id) assertBinFreeForJc(p.start, jc, "input");
+                            if (p.end?.id) assertBinFreeForJc(p.end, jc, "output");
+                          } catch (err) {
+                            toast.error(err?.message || "Bin not free.");
+                            return;
+                          }
+                          if (p.start?.id) {
+                            const cur = inputBinsRef.current || [];
+                            if (!cur.some((x) => Number(x.id) === Number(p.start.id))) {
+                              const next = [...cur, p.start];
+                              inputBinsRef.current = next;
+                              setInputBins(next);
+                            }
+                          }
+                          if (p.end?.id) {
+                            const cur = outputBinsRef.current || [];
+                            if (!cur.some((x) => Number(x.id) === Number(p.end.id))) {
+                              const next = [...cur, p.end];
+                              outputBinsRef.current = next;
+                              setOutputBins(next);
+                            }
+                          }
+                        }}
+                        className="w-full h-12 rounded-xl border border-slate-200 bg-white px-4 text-left font-mono font-bold text-slate-800"
+                      >
+                        {p.start?.code} → {p.end?.code}
+                      </button>
+                    ))
+                  : null}
+              </div>
+            ) : null}
+
+            {step === "machine" || step === "bins" ? (
+              <div className="flex items-end gap-2">
+                <div className="flex-1 space-y-1.5">
+                  {showLaser && (
+                    <LaserScanField
+                      active={open && showLaser && !saving && (step === "machine" || step === "bins")}
+                      onScanned={(v) => void processScan(v)}
+                      keyboardInputRef={inputRef}
+                      requireArmButton={false}
                     />
-                  </div>
-                )}
-                {!showLaser && !keyboardType && (
-                  <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
+                  )}
+                  {keyboardType && (
+                    <div className="relative">
+                      <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                      <ScanEnterInput
+                        ref={inputRef}
+                        placeholder={scanHint}
+                        onEnter={(v) => void processScan(v)}
+                        className="w-full h-11 pl-10 pr-4 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      />
+                    </div>
+                  )}
+                  {!showLaser && !keyboardType && (
+                    <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
+                  )}
+                </div>
+                {showPhoneQr ? (
+                  <button
+                    type="button"
+                    disabled={saving || busy}
+                    onClick={() => {
+                      prepareQrScanSession();
+                      setCameraOn(true);
+                    }}
+                    className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
+                    title="Camera QR"
+                  >
+                    <QrCode size={18} />
+                  </button>
+                ) : (
+                  <span className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                    <CameraOff size={16} />
+                  </span>
                 )}
               </div>
-              {showPhoneQr ? (
-                <button
-                  type="button"
-                  disabled={saving || busy}
-                  onClick={() => {
-                    prepareQrScanSession();
-                    setCameraOn(true);
-                  }}
-                  className="h-11 w-11 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center"
-                  title="Camera QR"
-                >
-                  <QrCode size={18} />
-                </button>
-              ) : (
-                <span className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                  <CameraOff size={16} />
-                </span>
-              )}
-            </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -796,16 +1026,54 @@ export default function PhoneEntryWizard({ open, onClose, onSuccess }) {
                 <span className="font-bold text-slate-800">{jc}</span> · {machine?.macno} ·{" "}
                 {stageMeta(procStage).label}
               </p>
-              <p>
-                Bins:{" "}
-                <span className="font-mono font-semibold text-slate-800">
-                  {binMode === "assign"
-                    ? endBin?.code
-                    : binMode === "relieve"
-                      ? startBin?.code
-                      : `${startBin?.code} → ${endBin?.code}`}
-                </span>
-              </p>
+              {(binMode === "transfer" || binMode === "relieve") && inputBins.length ? (
+                <div className="space-y-1">
+                  <p className="font-bold text-slate-500 uppercase text-[10px]">Input</p>
+                  {inputBins.map((b, idx) => (
+                    <div key={b.id} className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
+                      <span className="flex-1 font-mono font-semibold text-slate-800">{b.code}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={b.ok_qty ?? ""}
+                        onChange={(e) => {
+                          const n = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          setInputBins((prev) => prev.map((x) => (Number(x.id) === Number(b.id) ? { ...x, ok_qty: n } : x)));
+                        }}
+                        className="w-20 h-8 rounded-lg border border-slate-200 px-2 text-sm font-mono"
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {(binMode === "transfer" || binMode === "assign") && outputBins.length ? (
+                <div className="space-y-1">
+                  <p className="font-bold text-slate-500 uppercase text-[10px]">Output</p>
+                  {outputBins.map((b, idx) => (
+                    <div key={b.id} className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
+                      <span className="flex-1 font-mono font-semibold text-slate-800">{b.code}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={b.ok_qty ?? ""}
+                        onChange={(e) => {
+                          const n = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          setOutputBins((prev) => prev.map((x) => (Number(x.id) === Number(b.id) ? { ...x, ok_qty: n } : x)));
+                        }}
+                        className="w-20 h-8 rounded-lg border border-slate-200 px-2 text-sm font-mono"
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {phoneOkQty > 0 ? (
+                <p className={`font-semibold ${phoneBinMismatch ? "text-rose-600" : "text-emerald-700"}`}>
+                  Bin total {phoneBinSum} / OK {phoneOkQty}
+                  {phoneBinMismatch ? " — must match exactly" : " ✓"}
+                </p>
+              ) : null}
               {operatorName ? <p>Ops: {operatorName}</p> : null}
             </div>
             <div className="grid grid-cols-2 gap-2">

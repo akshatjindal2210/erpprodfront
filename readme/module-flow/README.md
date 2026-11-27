@@ -7,6 +7,7 @@
 | IMS           | [ims/ims.md](./ims/ims.md) |
 | Task          | [task/task.md](./task/task.md) |
 | Production    | [production-planning-flow.md](./production/production-planning-flow.md) · [job-card-board.md](./production/job-card-board.md) |
+| Engineering   | [prime-process-rm.md](./engineering/prime-process-rm.md) |
 | Admin Console | [admin-console/](./admin-console/admin-console.md) |
 | Hard delete  | [hard-delete.md](./hard-delete.md)                 |
 | Inventory Audit (IMS + RM) | [INVENTORY-AUDIT.md](./INVENTORY-AUDIT.md) |

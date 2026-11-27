@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronDown, History, Loader2 } from "lucide-react";
+import { ChevronDown, History, Loader2, Printer } from "lucide-react";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { boxJourneyKey, buildBoxDetailRows, fetchBoxFinderData } from "@/apps/ims/lib/finder/boxFinderData";
 import { getBoxKindStickerChipClass } from "@/apps/ims/lib/utils/boxTransactionVisuals";
+import { coilService } from "@/apps/rmstore/lib/services/coil";
+import { printCoilReport } from "@/apps/rmstore/lib/utils/coilReportActions";
 
-function Panel({ title, sub, count, children }) {
+function Panel({ title, sub, count, actions, children }) {
   return (
     <div className="rounded-xl border border-slate-200 overflow-hidden">
       <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
@@ -17,9 +19,12 @@ function Panel({ title, sub, count, children }) {
             {sub ? <p className="text-[10px] text-slate-500">{sub}</p> : null}
           </div>
         </div>
-        {count != null ? (
-          <span className="text-[10px] font-bold text-slate-500 uppercase">{count}</span>
-        ) : null}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {actions || null}
+          {count != null ? (
+            <span className="text-[10px] font-bold text-slate-500 uppercase">{count}</span>
+          ) : null}
+        </div>
       </div>
       <div className="p-3">{children}</div>
     </div>
@@ -118,6 +123,100 @@ function JourneyTimeline({ events }) {
   );
 }
 
+/** JC → heat / vendor rows + Print (own state; does not block journey load). */
+function RmReportPanel({ jobCard }) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [printingUid, setPrintingUid] = useState("");
+
+  useEffect(() => {
+    if (!jobCard) {
+      setRows([]);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    void coilService
+      .jcHeatVendors({
+        pjobcardno: jobCard,
+        permission_module: "boxes",
+        permission_action: "view",
+      })
+      .then((res) => {
+        if (alive) setRows(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (alive) setRows([]);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [jobCard]);
+
+  const onPrint = async (coil_no_uid) => {
+    if (!coil_no_uid || printingUid) return;
+    setPrintingUid(coil_no_uid);
+    try {
+      await printCoilReport({ coil_no_uid, permissionModule: "boxes" });
+    } finally {
+      setPrintingUid("");
+    }
+  };
+
+  return (
+    <Panel
+      title="RM report"
+      sub="Job card · heat · vendor"
+      count={loading ? null : `${rows.length}`}
+    >
+      {loading ? (
+        <Loader2 className="animate-spin text-indigo-500 mx-auto" size={22} />
+      ) : !rows.length ? (
+        <p className="text-[11px] text-slate-400 italic">No RM heat / vendor for this job card.</p>
+      ) : (
+        <div className="overflow-x-auto rounded border border-slate-200">
+          <table className="w-full text-[10px] text-left">
+            <thead className="bg-slate-50 border-b uppercase text-[9px] text-slate-500">
+              <tr>
+                <th className="px-2 py-1.5">Job Card</th>
+                <th className="px-2 py-1.5">Heat No</th>
+                <th className="px-2 py-1.5">Vendor</th>
+                <th className="px-2 py-1.5 text-right">Report</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const busy = printingUid === r.coil_no_uid;
+                return (
+                  <tr key={`${r.heat_no}-${r.vendor}-${r.coil_no_uid}`} className="border-b border-slate-100">
+                    <td className="px-2 py-1.5 font-mono font-bold text-slate-800">{jobCard}</td>
+                    <td className="px-2 py-1.5 font-mono font-bold text-amber-800">{r.heat_no}</td>
+                    <td className="px-2 py-1.5 text-slate-700 break-all">{r.vendor}</td>
+                    <td className="px-2 py-1.5 text-right">
+                      <button
+                        type="button"
+                        disabled={!!printingUid}
+                        onClick={() => void onPrint(r.coil_no_uid)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase rounded-md bg-rose-50 text-rose-700 border border-rose-200 disabled:opacity-60"
+                      >
+                        {busy ? <Loader2 size={11} className="animate-spin" /> : <Printer size={11} />}
+                        Print
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 /** IMS Box Finder — details + journey (not Location Finder). */
 export default function BoxFinderDetailsSection({ box }) {
   const [loading, setLoading] = useState(false);
@@ -125,6 +224,7 @@ export default function BoxFinderDetailsSection({ box }) {
   const [events, setEvents] = useState([]);
 
   const scanKey = box ? boxJourneyKey(box) : "";
+  const jc = String(box?.job_card_no ?? box?.job_no ?? "").trim();
 
   useEffect(() => {
     if (!box || !scanKey) {
@@ -179,6 +279,8 @@ export default function BoxFinderDetailsSection({ box }) {
           </dl>
         )}
       </Panel>
+
+      {jc ? <RmReportPanel jobCard={jc} /> : null}
 
       <Panel title="Journey" sub="Top to bottom · newest first" count={loading ? null : `${events.length} events`}>
         {loading && !events.length ? (

@@ -3,18 +3,32 @@ import { resolveInAppScanValue } from "@/platform/utils/global/publicQrScanValue
 import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 
-/** Bin scan mode from Process Master stage (START / MID / END). */
+/**
+ * Bin scan from Process Master stage → DB columns on prod_bin_manage:
+ * - START → Output bin(s)  → end_bin (+OK assign)
+ * - MID   → Input + Output → start_bin + end_bin (transfer)
+ * - END   → Input bin(s)   → start_bin (−OK relieve)
+ * UI names: Input = start_bin · Output = end_bin (multi allowed).
+ */
 export function binModeForStage(stage) {
   const s = Number(stage);
-  if (s === PROCESS_STAGE.START) return "assign"; // one end bin
-  if (s === PROCESS_STAGE.END) return "relieve"; // one start bin (relieve API uses end_bin id)
-  return "transfer"; // MID (or unknown) → from + to
+  if (s === PROCESS_STAGE.START) return "assign";
+  if (s === PROCESS_STAGE.END) return "relieve";
+  return "transfer"; // MID (or unknown)
 }
 
+/** Short UI label for which bin(s) this stage needs. */
 export function binModeLabel(mode) {
-  if (mode === "assign") return "End bin";
-  if (mode === "relieve") return "Start bin";
-  return "From / To bin";
+  if (mode === "assign") return "Output bin(s)";
+  if (mode === "relieve") return "Input bin(s)";
+  return "Input + Output bin(s)";
+}
+
+/** Next scan field label. */
+export function binScanFieldLabel(mode, target) {
+  if (mode === "assign") return "Output bin";
+  if (mode === "relieve") return "Input bin";
+  return target === "end_bin" ? "Output bin" : "Input bin";
 }
 
 /** Strip public machine QR URL → plain macno. */

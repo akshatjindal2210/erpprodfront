@@ -91,6 +91,9 @@ export function shortageMasterSearchParts(row) {
     row.remaining_balance,
     row.entry_count,
     row.year_month,
+    row.remarks,
+    row.created_by_name,
+    row.created_by,
     ...(row.type_qty || []).map((x) => `${x.type} ${x.qty}`),
   ];
 }
@@ -111,8 +114,8 @@ export function shortageItemWiseSearchParts(row) {
   ];
 }
 
-export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
-  return [
+export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = false } = {}) {
+  const cols = [
     [
       "Item Code",
       "item_code",
@@ -171,6 +174,24 @@ export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
       return <span className={`font-black text-[11px] tabular-nums ${tone}`}>{n.toLocaleString()}</span>;
     }, { width: "110px", align: "center" }],
   ];
+
+  if (showPendingAudit) {
+    cols.push(
+      ["Remarks", "remarks", (v) => (
+        <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={v || ""}>
+          {v || "—"}
+        </span>
+      ), { width: "200px" }],
+      ["Created By", "created_by_name", (v, row) => (
+        <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>
+      ), { width: "110px" }],
+      ["Created At", "created_at", (v) => (
+        <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>
+      ), { width: "150px" }],
+    );
+  }
+
+  return cols;
 }
 
 export function buildShortageItemWiseHeaders() {

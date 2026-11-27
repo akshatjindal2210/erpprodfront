@@ -348,8 +348,11 @@ export default function ShortagePage({
   });
 
   const masterHeaders = useMemo(
-    () => buildShortageMasterHeaders({ onDrillToItems: drillToItemWise }),
-    [drillToItemWise]
+    () => buildShortageMasterHeaders({
+      onDrillToItems: drillToItemWise,
+      showPendingAudit: params.status === "pending",
+    }),
+    [drillToItemWise, params.status]
   );
   const itemHeaders = useMemo(() => buildShortageItemWiseHeaders(), []);
   const HEADERS = isMasterTab ? masterHeaders : itemHeaders;

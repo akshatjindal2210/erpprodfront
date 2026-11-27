@@ -196,16 +196,9 @@ breakdown_sec = (loose / cavity) × cycle    // lost time for shortfall
 **Example:** 8h, cycle 30s, cavity 4 → target `3840`. Produce `3810` → loose `30`.  
 Loose `30`, cavity `150`, cycle `60` → breakdown `12s`.
 
-### 3.5 Shift-end cron entry hours
+### 3.5 Shift-end cron entry hours — removed
 
-**File:** `backend/src/jobs/production/prodEntry.cron.js`
-
-```
-need   = (setup + ceil(qty/cavity)×cycle) / 3600
-hours  = min(full_shift_hours, need − logged)
-```
-
-If remain ≈ 0, insert only on setting_allow / waste paths.
+Auto `prod_entry` at shift end is gone. Planning hours use `prod_plan_log` sessions (Start → Hold/Complete) painted on `prod_plan_mp` cells.
 
 ### 3.6 RM required KG (also RM Store / shortage / tooling)
 

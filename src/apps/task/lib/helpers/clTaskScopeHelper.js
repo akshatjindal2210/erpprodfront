@@ -13,6 +13,11 @@ export function parseAssigneePersonIds(raw) {
   return [];
 }
 
+/** Parse assignee_attribute_ids from master row. */
+export function parseAssigneeAttributeIds(raw) {
+  return parseAssigneePersonIds(raw);
+}
+
 /**
  * True if a master/Due row is assigned to personScope.
  * Covers person_id, assignee_person_ids, and department(+designation) scope.
@@ -25,8 +30,20 @@ export function rowMatchesPersonScope(row, personScope, users = []) {
   const ids = parseAssigneePersonIds(row.assignee_person_ids);
   if (ids.some((id) => id === pid)) return true;
 
-  // Dept / designation scope (no explicit person list)
-  if (!row.person_id && !ids.length && row.department_id) {
+  // Attribute-assigned masters: match if the person's attributes overlap master attributes
+  const attrIds = parseAssigneeAttributeIds(row.assignee_attribute_ids);
+  if (attrIds.length && users.length) {
+    const user = users.find((u) => Number(u.id) === pid);
+    if (user) {
+      const uAttrs = Array.isArray(user.attribute_ids)
+        ? user.attribute_ids.map(Number).filter((n) => n > 0)
+        : [];
+      if (uAttrs.some((id) => attrIds.includes(id))) return true;
+    }
+  }
+
+  // Dept / designation scope (no explicit person list / attributes)
+  if (!row.person_id && !ids.length && !attrIds.length && row.department_id) {
     const user = users.find((u) => Number(u.id) === pid);
     if (!user) return false;
     const userDept = Number(user.department?.id ?? user.department_id);
@@ -52,6 +69,17 @@ export function rowMatchesDepartmentScope(row, departmentId, users = []) {
       return u && Number(u.department?.id ?? u.department_id) === deptId;
     });
   }
+
+  const attrIds = parseAssigneeAttributeIds(row.assignee_attribute_ids);
+  if (attrIds.length && users.length) {
+    return users.some((u) => {
+      const uAttrs = Array.isArray(u.attribute_ids)
+        ? u.attribute_ids.map(Number).filter((n) => n > 0)
+        : [];
+      if (!uAttrs.some((id) => attrIds.includes(id))) return false;
+      return Number(u.department?.id ?? u.department_id) === deptId;
+    });
+  }
   return false;
 }
 
@@ -66,6 +94,17 @@ export function rowMatchesDesignationScope(row, designationId, users = []) {
     return ids.some((pid) => {
       const u = users.find((x) => Number(x.id) === Number(pid));
       return u && Number(u.designation?.id ?? u.designation_id) === desigId;
+    });
+  }
+
+  const attrIds = parseAssigneeAttributeIds(row.assignee_attribute_ids);
+  if (attrIds.length && users.length) {
+    return users.some((u) => {
+      const uAttrs = Array.isArray(u.attribute_ids)
+        ? u.attribute_ids.map(Number).filter((n) => n > 0)
+        : [];
+      if (!uAttrs.some((id) => attrIds.includes(id))) return false;
+      return Number(u.designation?.id ?? u.designation_id) === desigId;
     });
   }
   return false;

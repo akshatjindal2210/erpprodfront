@@ -26,15 +26,46 @@ export function binManageTransferModeLabel(mode) {
   return "—";
 }
 
-/** Setup assign: bin_role start|end — which table column shows the bin. */
+/**
+ * Process stage stored as bin_role:
+ * START → End column · END → Start column · MID → both
+ */
 export function binManageBinRole(row) {
   return String(row?.data?.bin_role || "").trim().toLowerCase();
 }
 
+function uniqJoin(parts) {
+  const list = [];
+  const seen = new Set();
+  for (const p of parts) {
+    const s = String(p || "").trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    list.push(s);
+  }
+  return list.length ? list.join(", ") : null;
+}
+
+function batchLines(row) {
+  return Array.isArray(row?.data?.lines) ? row.data.lines : [];
+}
+
 export function binManageStartDisplay(row) {
+  const lines = batchLines(row);
+  if (lines.length > 1) {
+    const fromLines = uniqJoin(
+      lines.map((L) => {
+        if (L.start_code && L.end_code) return L.start_code;
+        return L.start_code || null;
+      })
+    );
+    if (fromLines) return fromLines;
+  }
+
   const role = binManageBinRole(row);
-  if (role === "end") return null;
-  if (role === "start") {
+  // Process START = destination in End column only
+  if (role === "start") return null;
+  if (role === "end") {
     const code = row?.data?.start_code || row?.data?.code;
     if (code) return String(code).trim();
     const id = row?.start_bin ?? row?.end_bin;
@@ -46,16 +77,82 @@ export function binManageStartDisplay(row) {
 }
 
 export function binManageEndDisplay(row) {
+  const lines = batchLines(row);
+  const type = String(row?.type || "").toLowerCase();
+  if (lines.length > 1) {
+    return uniqJoin(
+      lines.map((L) => {
+        // Location type: bin codes only (location has its own column)
+        if (type === "location") return L.code || L.end_code || null;
+        if (L.start_code && L.end_code) return `${L.start_code} → ${L.end_code}`;
+        return L.end_code || L.code || L.start_code || null;
+      })
+    );
+  }
+
   const role = binManageBinRole(row);
-  if (role === "start") return null;
+  // Process END = last source in Start column only
+  if (role === "end") return null;
+  if (role === "start") {
+    const code = row?.data?.end_code || row?.data?.code;
+    if (code) return String(code).trim();
+    const id = row?.end_bin ?? row?.start_bin;
+    return id != null ? String(id) : null;
+  }
   const code = row?.data?.end_code || row?.data?.code;
   if (code) return String(code).trim();
   return row?.end_bin != null ? String(row.end_bin) : null;
 }
 
-/** Prefer location_no — never show raw #id. */
+/** Prefer location_no — batch lines listed comma-separated (no +1 / ×n). */
 export function binManageLocationDisplay(row) {
+  const lines = batchLines(row);
+  if (lines.length > 0) {
+    const nos = uniqJoin(lines.map((L) => L.location_no));
+    if (nos) return nos;
+  }
   const no = row?.location_no || row?.data?.location_no;
   if (no != null && String(no).trim() !== "") return String(no).trim();
+  return null;
+}
+
+/** All bin codes in one cell — comma-separated (IMS list style). */
+export function binManageBinsDisplay(row) {
+  const lines = batchLines(row);
+  if (lines.length > 0) {
+    const codes = [];
+    for (const L of lines) {
+      if (L.start_code) codes.push(L.start_code);
+      if (L.end_code) codes.push(L.end_code);
+      else if (L.code) codes.push(L.code);
+    }
+    const joined = uniqJoin(codes);
+    if (joined) return joined;
+  }
+  return uniqJoin([binManageStartDisplay(row), binManageEndDisplay(row)]);
+}
+
+/**
+ * Qty at bin level:
+ * - multi lines → `BIN (qty), BIN (qty)`
+ * - setup 0 → Setup
+ * - else head qty
+ */
+export function binManageQtyDisplay(row) {
+  const lines = batchLines(row);
+  const setup = row?.data?.setup === true;
+  if (lines.length > 1) {
+    const parts = lines.map((L) => {
+      const code = String(L.code || L.end_code || L.start_code || "").trim();
+      if (!code) return null;
+      const q = L.qty;
+      if (setup && !(Number(q) > 0)) return `${code} (Setup)`;
+      if (q != null && q !== "") return `${code} (${Number(q)})`;
+      return `${code} (—)`;
+    });
+    return uniqJoin(parts);
+  }
+  if (setup && !(Number(row?.qty) > 0)) return "Setup";
+  if (row?.qty != null && row.qty !== "") return String(Number(row.qty));
   return null;
 }

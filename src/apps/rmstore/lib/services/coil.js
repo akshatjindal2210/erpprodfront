@@ -6,6 +6,7 @@ export const coilService = {
   getAll: (params) => api(ENDPOINTS.COIL.LIST, { method: "POST", body: params }),
   getByUid: (coil_no_uid) => api(ENDPOINTS.COIL.GET, { method: "POST", body: { coil_no_uid } }),
   getViews: (params) => rmApiViews(ENDPOINTS.COIL.HELPER, params, "coil_no_uid"),
+  jcHeatVendors: (body) => api(ENDPOINTS.COIL.JC_HEAT_VENDORS, { method: "POST", body }),
   finderReport: (body) => api(ENDPOINTS.COIL.FINDER_REPORT, { method: "POST", body }),
 };
 

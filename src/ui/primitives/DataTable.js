@@ -1040,7 +1040,9 @@ export default function DataTable({
     if (mode === "card" && config?.cardRender) {
       return config.cardRender(value, item, index);
     }
-    return renderFn ? renderFn(value, item, index) : (value || "—");
+    /** 3rd slot must be a function — ignore type strings / bad values (avoids runtime crash). */
+    if (typeof renderFn === "function") return renderFn(value, item, index);
+    return value ?? "—";
   };
 
   const SortIcon = ({ k }) => (

@@ -1,5 +1,11 @@
 /**
  * Job Card Board + Calendar — rows from prod_plan (synced on authorized JC).
+ *
+ * Split of duties
+ * ---------------
+ * Board     → manage JC queue per machine (queue_seq drag order).
+ * Calendar  → book manpower day/shift/person; FIFO paint uses same queue_seq.
+ * Same JC on another machine/stage → use planCardOnMachine for remain/need.
  */
 import { planService } from "@/apps/production/lib/services/plan";
 import { fetchPlanLines } from "@/apps/production/modules/plan/planTable";
@@ -28,13 +34,8 @@ export function shiftsForDate(shifts, ymd) {
 export const PLANNING_MODULE = "production_planning";
 export { SHIFT_HOURS, isValidShift };
 /**
- * Min leftover hours on a day/shift cell before FIFO starts the next JC
- * (only when that day+shift has setting_allow — never JC-level).
- * Change here later: 0 / 1 / 2 …
- *   0 → any leftover > ~0.05h takes next JC
- *   1 → default (skip sub-hour float crumbs)
- *   2 → only fill next JC if leftover ≥ 2h
- * Docs: frontend/readme/module-flow/formula.md Section 3.3
+ * Mirror of BE planOccupancy.MIN_NEXT_JC_HOURS — paint comes from API.
+ * Keep equal for interactive add/orphan helpers until those move to BE.
  */
 export const MIN_NEXT_JC_HOURS = 1;
 export const RANGE_MODES = [
@@ -44,11 +45,23 @@ export const RANGE_MODES = [
 ];
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const STATUS_OPTS = ["Pending", "Planning", "Running", "Hold", "Complete"];
-/** Stable filter options for Board / Plan toolbar (avoid new array each render). */
-export const STATUS_FILTER_OPTIONS = [
-  { label: "All", value: "all" },
-  ...STATUS_OPTS.map((s) => ({ label: s, value: s })),
-];
+/** Default Status multi = open board (Complete unchecked). */
+export const STATUS_FILTER_OPEN = ["Pending", "Planning", "Running", "Hold"];
+/** Multi-select options (Process-style) — no separate "All" row. */
+export const STATUS_FILTER_OPTIONS = STATUS_OPTS.map((s) => ({ label: s, value: s }));
+
+/**
+ * Match Status multi-select.
+ * [] = default open (Pending/Planning/Running/Hold).
+ * ["__none__"] = nothing. Else selected labels.
+ */
+export function cardMatchesStatusFilter(card, statusIds = []) {
+  const st = String(card?.status || "").trim();
+  const ids = Array.isArray(statusIds) ? statusIds.map(String) : [];
+  if (!ids.length) return STATUS_FILTER_OPEN.includes(st);
+  if (ids.length === 1 && ids[0] === "__none__") return false;
+  return ids.includes(st);
+}
 
 const MOD = PLANNING_MODULE;
 const VIEW = () => helperPerms(MOD, "view");
@@ -258,55 +271,58 @@ export function machineBusyStatus(machineId, cards) {
 }
 
 /**
- * Board column order:
- * - Running top · Complete last
- * - Same status → JC no ASC (true FIFO: 14246 before 14247)
- * - Then jobcarddt · mp_start
+ * Board / calendar order (v5.2.9)
+ * -------------------------------
+ * queue_seq (from API) is the source of truth for drag order.
+ * Drag updates that one field only; sys_start/sys_end are live from the API
+ * (applyLiveSystemDates) — do not rewrite dates in the FE on drop.
+ *
+ * Column: Running pinned top → other open by queue_seq ASC → Complete last.
+ * Hold the Running job first, then it can drag below. Calendar FIFO uses queue_seq.
  */
-const BOARD_STATUS_RANK = { Running: 0, Hold: 2, Pending: 2, Planning: 2, Complete: 9 };
 
-function jcNoSortKey(no) {
-  const s = String(no || "").trim();
-  const m = s.match(/(\d+)/);
-  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+/** Single source for board drag lock toasts / titles. */
+export const BOARD_REORDER_MSG = {
+  running: "Hold this job first to move it.",
+  complete: "Completed jobs cannot be moved.",
+  runningMustTop: "Running jobs must stay at the top.",
+};
+
+/** Message when this status cannot be reordered; null if free to move. */
+export function boardReorderBlockMsg(status) {
+  const s = String(status || "").toLowerCase();
+  if (s === "running") return BOARD_REORDER_MSG.running;
+  if (s === "complete") return BOARD_REORDER_MSG.complete;
+  return null;
+}
+function queueSeqOf(card) {
+  const n = Number(card?.queue_seq);
+  if (Number.isFinite(n)) return n;
+  const p = Number(card?.position);
+  return Number.isFinite(p) ? p : Number.MAX_SAFE_INTEGER;
 }
 
-/** Tie-break: earlier JC no, then jobcarddt. */
-function cmpJcNo(a, b) {
-  const na = jcNoSortKey(a.job_card_no);
-  const nb = jcNoSortKey(b.job_card_no);
-  if (na !== nb) return na - nb;
-  const ja = String(a.jobcarddt || "").slice(0, 10);
-  const jb = String(b.jobcarddt || "").slice(0, 10);
-  if (ja && jb && ja !== jb) return ja.localeCompare(jb);
-  if (ja && !jb) return -1;
-  if (!ja && jb) return 1;
-  return String(a.job_card_no || "").localeCompare(String(b.job_card_no || ""));
+function cmpQueueSeq(a, b) {
+  const qa = queueSeqOf(a);
+  const qb = queueSeqOf(b);
+  if (qa !== qb) return qa - qb;
+  return (Number(a.planLineDocno || a.id) || 0) - (Number(b.planLineDocno || b.id) || 0);
 }
 
-/** Same-machine queue = plan start (date/mp_start/sys_start) ASC, then shift, then JC no. */
-function cmpJcFifo(a, b) {
-  const da = String(a.date || a.mp_start || a.sys_start || a.jobcarddt || "").slice(0, 10);
-  const db = String(b.date || b.mp_start || b.sys_start || b.jobcarddt || "").slice(0, 10);
-  if (da && db && da !== db) return da.localeCompare(db);
-  if (da && !db) return -1;
-  if (!da && db) return 1;
-  const sa = Number(a.shift) || 1;
-  const sb = Number(b.shift) || 1;
-  if (sa !== sb) return sa - sb;
-  return cmpJcNo(a, b);
-}
-
+/** Machine column sort: Running top → open by queue_seq → Complete last. */
 export function sortBoardColumn(cards = []) {
   return [...cards].sort((a, b) => {
-    const ra = BOARD_STATUS_RANK[a.status] ?? 5;
-    const rb = BOARD_STATUS_RANK[b.status] ?? 5;
-    if (ra !== rb) return ra - rb;
-    return cmpJcFifo(a, b);
+    const sa = String(a.status || "").toLowerCase();
+    const sb = String(b.status || "").toLowerCase();
+    if (sa === "complete" && sb !== "complete") return 1;
+    if (sb === "complete" && sa !== "complete") return -1;
+    if (sa === "running" && sb !== "running") return -1;
+    if (sb === "running" && sa !== "running") return 1;
+    return cmpQueueSeq(a, b);
   });
 }
 
-/** Cards in one machine column, top → bottom (Running pinned to top). */
+/** Cards in one machine column, top → bottom. */
 export function columnQueue(cards = [], machineId) {
   const key = machineId == null || machineId === "" || machineId === UNASSIGNED ? UNASSIGNED : String(machineId);
   return sortBoardColumn(
@@ -318,19 +334,21 @@ export function columnQueue(cards = [], machineId) {
 }
 
 /**
- * Calendar manpower FIFO — same JC order as board (NOT Running-first, NOT drag position).
- * 14246 fills every shift first; only then 14247. Delete Mon → Tue still starts with 14246.
+ * Calendar manpower FIFO = drag queue_seq only (Complete last).
+ * Do NOT pin Running here — if Running is first but its start date is later,
+ * FIFO would `break` and leave earlier cells as "Manpower / No JC yet".
+ * Board column UI still pins Running via sortBoardColumn.
  */
 export function sortPlanFifo(cards = []) {
   return [...cards].sort((a, b) => {
     const aDone = String(a.status || "").toLowerCase() === "complete" ? 1 : 0;
     const bDone = String(b.status || "").toLowerCase() === "complete" ? 1 : 0;
     if (aDone !== bDone) return aDone - bDone;
-    return cmpJcFifo(a, b);
+    return cmpQueueSeq(a, b);
   });
 }
 
-/** Machine queue for calendar manpower attribution (plan order). */
+/** Machine queue for calendar manpower attribution. */
 export function planFifoQueue(cards = [], machineId) {
   const key = machineId == null || machineId === "" || machineId === UNASSIGNED ? UNASSIGNED : String(machineId);
   return sortPlanFifo(
@@ -342,13 +360,55 @@ export function planFifoQueue(cards = [], machineId) {
 }
 
 /**
- * First day this plan line may run.
- * Prefer sys_start (cascaded: stage 2 = after stage 1 end), then mp_start, then JC date.
+ * Plan line for JC on a machine (same JC can exist on multiple machines / stages).
+ * Prefer this machine’s row so remain / need never pick another stage’s hours.
  */
-export function cardPlanStartDate(card) {
-  return toDateKey(card?.sys_start || card?.mp_start || card?.jobcarddt);
+export function planCardOnMachine(cards = [], machineId, jcNo) {
+  if (jcNo == null || jcNo === "") return null;
+  const key = machineId == null || machineId === "" || machineId === UNASSIGNED ? UNASSIGNED : String(machineId);
+  const jc = String(jcNo);
+  const list = cards || [];
+  const onMac = list.find((c) => {
+    const id = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
+    return id === key && String(c.job_card_no || "") === jc;
+  });
+  if (onMac) return onMac;
+  return list.find((c) => String(c.job_card_no || "") === jc) || null;
 }
 
+/**
+ * Earliest day this plan line may paint JC hours.
+ * Past: only from real Start (act/log); before Start → operators only / No JC yet.
+ * Today+future: act || log || sys || jobcarddt.
+ */
+export function cardPlanStartDate(card, opts = {}) {
+  const act = toDateKey(card?.act_start);
+  const logStart = toDateKey(card?.log_start);
+  const sys = toDateKey(card?.sys_start);
+  const jcDt = toDateKey(card?.jobcarddt);
+  const st = String(card?.status || "").toLowerCase();
+  const today = toDateKey(opts.today);
+  const forDay = toDateKey(opts.forDay);
+
+  if (today && forDay && forDay < today) {
+    if ((st === "running" || st === "hold") && (act || logStart)) {
+      const candidates = [logStart, act].filter(Boolean).sort();
+      return candidates[0] || act || logStart;
+    }
+    /** Manpower booked before Start — no JC paint on past. */
+    return today;
+  }
+  return act || logStart || sys || jcDt;
+}
+
+/** False when cell date is before this line’s paint floor. */
+export function canPlanOnDate(card, dateYmd, opts = {}) {
+  const day = String(toDateKey(dateYmd) || dateYmd || "").slice(0, 10);
+  if (!day) return true;
+  const start = cardPlanStartDate(card, { ...opts, forDay: day });
+  if (!start) return true;
+  return day >= start;
+}
 /** Est. hours for FIFO (same total as Maintain JC / plan API). */
 export function jcNeedHours(card) {
   const setup = Math.max(0, Number(card?.est_setup_seconds) || 0);
@@ -360,18 +420,63 @@ export function jcNeedHours(card) {
   return sh > 0 ? sh * SHIFT_HOURS : 0;
 }
 
-/** Hours still to plan after production entries (logged_hours from API). */
-export function jcRemainHours(card) {
-  const need = jcNeedHours(card);
-  const logged = Math.max(0, Number(card?.logged_hours) || 0);
-  return Math.max(0, Math.round((need - logged) * 100) / 100);
+/**
+ * BE minutes → true decimal hours (math / remain only).
+ * 110m → 1.83. Prefer minToClockHours for UI labels.
+ */
+export function minToHours(m) {
+  if (m == null || m === "" || !Number.isFinite(Number(m))) return null;
+  return Math.round((Number(m) / 60) * 100) / 100;
 }
 
 /**
- * Earliest manpower date per machine + JC.
- * Key = `${maccode}:${jc}` — Stage 1 / Stage 2 of same JC must not share one date.
+ * Minutes → clock-style hours for screen: fraction = minutes (0–59).
+ * 90m → "1.30" (1h 30m), 110m → "1.50", 10m → "0.10" — not decimal 1.83 / 0.17.
  */
-export function manpowerPlanDateByJc(occupiedMap) {
+export function minToClockHours(m) {
+  if (m == null || m === "" || !Number.isFinite(Number(m))) return null;
+  const total = Math.max(0, Math.round(Number(m)));
+  const h = Math.floor(total / 60);
+  const mm = total % 60;
+  return `${h}.${String(mm).padStart(2, "0")}`;
+}
+
+/** Screen label from minutes: `1.50h`. */
+export function formatMinHours(m) {
+  const c = minToClockHours(m);
+  return c == null ? null : `${c}h`;
+}
+
+/** Done hours — BE done_min preferred (API minutes → hours). Math only. */
+export function doneHoursFromCard(card) {
+  if (card?.done_min != null && card.done_min !== "") {
+    return Math.max(0, minToHours(card.done_min) || 0);
+  }
+  const h = Number(card?.logged_hours);
+  return Number.isFinite(h) && h > 0 ? Math.round(h * 100) / 100 : 0;
+}
+
+/** Screen label for Consume / Done: `1.50h` from done_min (or logged_hours). */
+export function formatDoneHoursLabel(card) {
+  if (card?.done_min != null && card.done_min !== "") {
+    return formatMinHours(card.done_min);
+  }
+  const h = Number(card?.logged_hours);
+  if (!(Number.isFinite(h) && h > 0)) return null;
+  return formatMinHours(h * 60);
+}
+
+/** Hours still to plan after Done. */
+export function jcRemainHours(card) {
+  const need = jcNeedHours(card);
+  return Math.max(0, Math.round((need - doneHoursFromCard(card)) * 100) / 100);
+}
+
+/**
+ * Manpower window from calendar occupancy (no prod_plan.mp_*).
+ * Key = `${maccode}:${jc}` → { start, end } YMD.
+ */
+export function manpowerPlanRangeByJc(occupiedMap) {
   const map = new Map();
   if (!occupiedMap?.forEach) return map;
   occupiedMap.forEach((v, key) => {
@@ -385,10 +490,21 @@ export function manpowerPlanDateByJc(occupiedMap) {
       if (!jc) continue;
       const k = `${mac}:${jc}`;
       const cur = map.get(k);
-      if (!cur || d < cur) map.set(k, d);
+      if (!cur) map.set(k, { start: d, end: d });
+      else {
+        if (d < cur.start) cur.start = d;
+        if (d > cur.end) cur.end = d;
+      }
     }
   });
   return map;
+}
+
+/** Earliest manpower date per machine + JC (compat). */
+export function manpowerPlanDateByJc(occupiedMap) {
+  const out = new Map();
+  manpowerPlanRangeByJc(occupiedMap).forEach((v, k) => out.set(k, v.start));
+  return out;
 }
 
 /** Manpower segment hours counted toward FIFO (partial last slot). */
@@ -473,8 +589,10 @@ export function resolveCardShiftStats(card, hoursPerShift = SHIFT_HOURS) {
 }
 
 /**
- * Manpower rows have no JC — attach live board FIFO JC by consuming hours
- * chronologically per machine (plan queue + jcRemainHours). No session / extra table.
+ * Manpower rows have no JC — attach FIFO JC by consuming hours chronologically
+ * per machine (plan queue + jcRemainHours).
+ * Display source of truth = BE `/plan/shift-op/get` (attribute:true).
+ * This FE copy is fallback + interactive add helpers only.
  *
  * Per occupied cell (prod_plan_manpower date+shift already exists):
  *   shiftHrs = Settings shift.hours
@@ -482,14 +600,15 @@ export function resolveCardShiftStats(card, hoursPerShift = SHIFT_HOURS) {
  *   paint    = min(cellLeft, remain, sliceLeft)   // never exceed cellLeft
  *   wasteHrs = max(0, shiftHrs − sum painted JC hours)
  *
- * First JC always takes as much as it can (min(cell, remain)).
- * Next JC on leftover only when (DAY + SHIFT level — never JC-level setting):
- *   1) first JC remain hit ~0 mid-cell (calc), AND
- *   2) THIS cell’s date+shift has Settings setting_allow ON (and shift active that day), AND
- *   3) leftover >= MIN_NEXT_H (skip only tiny float crumbs; 2h+ always fills next)
+ * First JC always takes as much as it can (min(cell, remain)) — any day from plan start.
+ * Next JC (after prior remain hits 0):
+ *   • START only on a day+shift with setting_allow ON (active that day)
+ *   • same-day leftover with allow OFF → waste; wait for a later allow day
+ *   • mid-cell with first JC when allow ON + leftover >= MIN_NEXT_H
+ *   • after started, continues on later days even if allow OFF
  *
  * Example A — that day/shift setting_allow OFF:
- *   JC-A remain 4h, shift 10h → A=4h, waste=6h.
+ *   JC-A remain 4h, shift 10h → A=4h, waste=6h. JC-B waits for next allow day.
  *
  * Example B — that day/shift setting_allow ON, A finishes mid-cell:
  *   JC-A remain 4h, JC-B remain 8h, shift 10h
@@ -531,6 +650,8 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
     if (mac) macs.add(mac);
   });
 
+  const todayYmdOpen = toDateKey(opts.today) || toDateKey(new Date());
+
   for (const mac of macs) {
     const cells = [];
     out.forEach((v, key) => {
@@ -545,10 +666,15 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
     });
     cells.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
 
-    /** Plan order — first JC then next (ignore Running pin). */
+    /** Plan order — queue_seq FIFO (ignore Running pin; see sortPlanFifo). */
     const queue = planFifoQueue(cards, mac);
     let qi = 0;
     let remain = 0;
+    /** Last date we painted any JC on this machine — next JC may continue from here. */
+    let lastPaintDate = null;
+    /** After an open JC finishes, next JC may only START on setting_allow cells. */
+    let requireAllowToStart = false;
+    let startedCurrent = false;
     const arm = () => {
       while (qi < queue.length) {
         const c = queue[qi];
@@ -559,6 +685,7 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
           continue;
         }
         remain = need;
+        startedCurrent = false;
         break;
       }
     };
@@ -590,19 +717,24 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
         const card = queue[qi] || null;
         if (!card || !(remain > 0.05)) break;
 
-        /** Stage 2+ — no JC on days before previous stage ends (sys_start). */
-        const planStart = cardPlanStartDate(card);
-        if (planStart && String(cell.date) < planStart) break;
+        /**
+         * Paint floor = cardPlanStartDate (past = real Start only).
+         * Past before Start → never waive via continuity (operators stay, No JC yet).
+         */
+        if (!canPlanOnDate(card, cell.date, { today: todayYmdOpen })) {
+          if (todayYmdOpen && String(cell.date) < String(todayYmdOpen)) break;
+          const cont = lastPaintDate && String(cell.date) >= String(lastPaintDate);
+          if (!cont) break;
+        }
 
         const jc = String(card.job_card_no || "").trim();
-        /**
-         * Next JC only after current remain is done mid-cell (calc),
-         * THIS date+shift has setting_allow (not JC-level),
-         * and leftover ≥ MIN_NEXT_JC_HOURS (board.js top — change 0/1/2 there).
-         */
         if (firstJc && jc !== firstJc) {
+          /** Mid-cell next JC — this day+shift must allow. */
           if (!cellAllowsNext(cell.date, cell.shift)) break;
           if (cellLeft < MIN_NEXT_H) break;
+        } else if (!startedCurrent && requireAllowToStart) {
+          /** Fresh-cell start for next JC — wait for an allow day. */
+          if (!cellAllowsNext(cell.date, cell.shift)) break;
         }
         if (!firstJc) firstJc = jc;
 
@@ -625,6 +757,9 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
           needAssign = Math.max(0, Math.round((needAssign - use) * 100) / 100);
           cellLeft = Math.max(0, Math.round((cellLeft - use) * 100) / 100);
           remain = Math.max(0, Math.round((remain - use) * 100) / 100);
+          startedCurrent = true;
+          lastPaintDate = cell.date;
+          if (!(remain > 0.05)) requireAllowToStart = true;
         }
       }
 
@@ -644,7 +779,262 @@ export function attributeFifoJcToOccupied(occupiedMap, cards = [], shiftList = [
       cell.segs = cell.parent.segments;
     }
   }
+
+  /**
+   * Past (< today): Completes overlay shift∩[act_start, act_end] on cells they cover.
+   * Other past manpower keeps open FIFO JC (so Hold/Running never show as orphan "No JC yet").
+   */
+  const todayYmd = todayYmdOpen;
+  if (todayYmd) {
+    for (const mac of macs) {
+      const pastCells = [];
+      out.forEach((v, key) => {
+        if (!String(key).startsWith(`${mac}:`)) return;
+        const parts = String(key).split(":");
+        const date = parts[1];
+        const shift = Number(parts[2]);
+        if (!date || !(date < todayYmd)) return;
+        const full = shiftHrsOf(shift);
+        const segs = Array.isArray(v.segments) && v.segments.length ? v.segments : [];
+        pastCells.push({ key, date, shift, full, parent: v, segs });
+      });
+      pastCells.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
+      if (!pastCells.length) continue;
+
+      const actMs = (v) => {
+        if (!v) return null;
+        const d = v instanceof Date ? v : new Date(v);
+        return Number.isNaN(d.getTime()) ? null : d.getTime();
+      };
+      const clockMs = (ymd, clock) => {
+        const m = String(clock || "").trim().match(/(\d{1,2}):(\d{2})/);
+        if (!m || !ymd) return null;
+        const d = new Date(`${ymd}T${String(m[1]).padStart(2, "0")}:${m[2]}:00`);
+        return Number.isNaN(d.getTime()) ? null : d.getTime();
+      };
+      const shiftWin = (ymd, shId) => {
+        const meta = (shiftList || []).find((x) => Number(x.id) === Number(shId));
+        if (!meta) return null;
+        const a = clockMs(ymd, meta.start_time || meta.start || meta.from_time);
+        let b = clockMs(ymd, meta.end_time || meta.end || meta.to_time);
+        if (a == null || b == null) return null;
+        if (b <= a) b += 24 * 3600 * 1000;
+        return { a, b, meta };
+      };
+      const doneQueue = (cards || [])
+        .filter((c) => {
+          if (String(c?.status || "").toLowerCase() !== "complete") return false;
+          const id = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
+          if (id !== String(mac)) return false;
+          return actMs(c.act_start) != null || actMs(c.log_start) != null;
+        })
+        .sort((a, b) => {
+          const ta = actMs(a.act_start) || actMs(a.log_start) || 0;
+          const tb = actMs(b.act_start) || actMs(b.log_start) || 0;
+          if (ta !== tb) return ta - tb;
+          return cmpQueueSeq(a, b);
+        });
+
+      const paintRange = (card) => {
+        const a0 = actMs(card.act_start) || actMs(card.log_start);
+        if (a0 == null) return null;
+        let a1 = actMs(card.act_end);
+        if (a1 == null || a1 <= a0) {
+          const day = toDateKey(new Date(a0));
+          if (day) {
+            const end = new Date(`${day}T23:59:59`);
+            a1 = Number.isNaN(end.getTime()) ? a0 + 60 * 1000 : Math.max(a0 + 60 * 1000, end.getTime());
+          } else {
+            a1 = a0 + 60 * 1000;
+          }
+        }
+        return { a0, a1 };
+      };
+      const actDaySpan = (range) => {
+        if (!range) return { s: null, e: null };
+        const s = toDateKey(new Date(range.a0));
+        const e = toDateKey(new Date(Math.max(range.a0, range.a1 - 1)));
+        return { s, e: e || s };
+      };
+      const dayCovers = (range, ymd) => {
+        const { s, e } = actDaySpan(range);
+        return !!(s && ymd >= s && ymd <= (e || s));
+      };
+      const q1 = (h) => Math.round(Math.max(0, Number(h) || 0) * 10) / 10;
+      const sliceHrs = (range, ymd, shId, fullHrs) => {
+        if (!range) return 0;
+        const win = shiftWin(ymd, shId);
+        if (win) {
+          const lo = Math.max(win.a, range.a0);
+          const hi = Math.min(win.b, range.a1);
+          if (hi > lo) {
+            const h = (hi - lo) / 3600000;
+            if (!(h > 0)) return 0;
+            return h < 0.1 ? 0.1 : q1(h);
+          }
+          return 0;
+        }
+        if (!dayCovers(range, ymd)) return 0;
+        return q1(Number(fullHrs) || 0);
+      };
+      const coversCell = (range, ymd, shId, fullHrs) => sliceHrs(range, ymd, shId, fullHrs) > 0;
+
+      const jobs = doneQueue.map((c) => {
+        const range = paintRange(c);
+        let budget = 0;
+        if (range) {
+          for (const cell of pastCells) {
+            const win = shiftWin(cell.date, cell.shift);
+            if (win) {
+              const lo = Math.max(win.a, range.a0);
+              const hi = Math.min(win.b, range.a1);
+              if (hi > lo) budget += (hi - lo) / 3600000;
+            } else if (dayCovers(range, cell.date)) {
+              budget += cell.full;
+            }
+          }
+        }
+        return {
+          card: c,
+          range,
+          remain: Math.max(q1(budget), 0.1),
+          painted: 0,
+        };
+      });
+
+      for (const cell of pastCells) {
+        const covering = jobs.filter((j) => j.range && coversCell(j.range, cell.date, cell.shift, cell.full));
+        if (!covering.length) continue;
+
+        const segs = cell.parent.segments || [];
+        let openJcBefore = String(cell.parent.pjobcardno || "").trim();
+        if (!openJcBefore) {
+          for (const s of segs) {
+            const jc = String(s?.pjobcardno || "").trim();
+            if (jc) {
+              openJcBefore = jc;
+              break;
+            }
+          }
+        }
+        const hasExplicit = segs.some((s) => Number(s?.hours) > 0);
+        const capacity = q1(
+          hasExplicit
+            ? segs.reduce((a, s) => a + (Number(s?.hours) > 0 ? Number(s.hours) : 0), 0)
+            : cell.full
+        );
+        const baseSeg = mergeCellOperators(segs) || segs[0] || {};
+        let cellLeft = capacity;
+        const outSegs = [];
+        let firstJc = "";
+
+        for (let i = 0; i < covering.length; i += 1) {
+          if (!(cellLeft > 0)) break;
+          const job = covering[i];
+          const jc = String(job.card.job_card_no || "").trim();
+          if (!jc) continue;
+          const nextA0 = covering[i + 1]?.range?.a0;
+          const capped =
+            nextA0 != null && job.range && nextA0 > job.range.a0 && nextA0 < job.range.a1
+              ? { a0: job.range.a0, a1: nextA0 }
+              : job.range;
+          const slice = sliceHrs(capped, cell.date, cell.shift, cell.full);
+          if (!(slice > 0)) continue;
+          const take = q1(Math.min(cellLeft, job.remain, slice));
+          if (!(take > 0)) continue;
+
+          if (!firstJc) firstJc = jc;
+          outSegs.push({ ...baseSeg, pjobcardno: jc, fifoHours: take, hours: take });
+          job.painted = q1(job.painted + take);
+          job.remain = Math.max(0, q1(job.remain - take));
+          cellLeft = q1(Math.max(0, cellLeft - take));
+        }
+
+        if (!outSegs.length) continue;
+
+        if (cellLeft > 0) {
+          outSegs.push({
+            ...baseSeg,
+            pjobcardno: openJcBefore || "",
+            fifoHours: openJcBefore ? cellLeft : null,
+            hours: cellLeft,
+          });
+        }
+
+        cell.parent.segments = outSegs;
+        cell.parent.pjobcardno = firstJc || openJcBefore || "";
+        out.set(cell.key, cell.parent);
+      }
+
+      const totalByJc = new Map();
+      for (const job of jobs) {
+        const jc = String(job.card.job_card_no || "").trim();
+        if (jc && job.painted > 0) totalByJc.set(jc, job.painted);
+      }
+      for (const cell of pastCells) {
+        const segs = cell.parent.segments || [];
+        let changed = false;
+        const next = segs.map((seg) => {
+          const jc = String(seg?.pjobcardno || "").trim();
+          const tot = jc ? totalByJc.get(jc) : null;
+          if (tot == null) return seg;
+          changed = true;
+          return { ...seg, actTotalHrs: tot };
+        });
+        if (changed) {
+          cell.parent.segments = next;
+          out.set(cell.key, cell.parent);
+        }
+      }
+
+      /**
+       * Past orphan manpower → Running/Hold only on/after real Start.
+       * Before Start → leave operators, No JC yet.
+       */
+      const openHead = (cards || [])
+        .filter((c) => {
+          const id = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
+          if (id !== String(mac)) return false;
+          const st = String(c?.status || "").toLowerCase();
+          return st === "running" || st === "hold";
+        })
+        .sort(cmpQueueSeq)[0];
+      const openJc = String(openHead?.job_card_no || "").trim();
+      const openHasStart = !!(toDateKey(openHead?.act_start) || toDateKey(openHead?.log_start));
+      if (openJc && openHasStart) {
+        for (const cell of pastCells) {
+          if (!canPlanOnDate(openHead, cell.date, { today: todayYmdOpen })) continue;
+          const segs = cell.parent.segments || [];
+          const hasJc = segs.some((s) => String(s?.pjobcardno || "").trim());
+          if (hasJc || String(cell.parent.pjobcardno || "").trim()) continue;
+          const hasExplicit = segs.some((s) => Number(s?.hours) > 0);
+          const capacity = q1(
+            hasExplicit
+              ? segs.reduce((a, s) => a + (Number(s?.hours) > 0 ? Number(s.hours) : 0), 0)
+              : cell.full
+          );
+          if (!(capacity > 0)) continue;
+          const baseSeg = mergeCellOperators(segs) || segs[0] || {};
+          cell.parent.segments = [{ ...baseSeg, pjobcardno: openJc, fifoHours: capacity, hours: capacity }];
+          cell.parent.pjobcardno = openJc;
+          out.set(cell.key, cell.parent);
+        }
+      }
+    }
+  }
   return out;
+}
+
+/**
+ * Actual working hint for Complete cards (wall-clock only when both stamps exist).
+ * Calendar past paint prefers shift∩act totals stamped on segments.
+ */
+export function actDurationHours(card) {
+  const a = card?.act_start ? new Date(card.act_start).getTime() : NaN;
+  const b = card?.act_end ? new Date(card.act_end).getTime() : NaN;
+  if (!Number.isFinite(a)) return 0;
+  if (Number.isFinite(b) && b > a) return Math.round(((b - a) / 3600000) * 100) / 100;
+  return 0;
 }
 
 function occSegsFifo(occ) {
@@ -700,25 +1090,34 @@ export function jcHasPriorManpower(occupiedMap, machineKey, jcNo, beforeDate, be
 }
 
 /**
- * JC to plan when adding on a slot (empty or OPEN leftover):
- * continue previous calendar JC if it still needs hours beyond what is
- * already on THIS cell; else next board FIFO JC.
- * Example: cell has JC-14238 @ 1.7h completing its need → OPEN click → 14240.
+ * Which JC to book when adding on a cell (empty or leftover).
+ * Same machine FIFO as board (queue_seq). Prefer previous JC if still open
+ * at this slot; else next. Head blocked by stage floor → wait (no jump),
+ * except continuity after prior JC paint (same as attributeFifoJcToOccupied).
  */
 export function jcForAddAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift) {
   const queue = planFifoQueue(cards, machineKey);
   const td = String(toDateKey(targetDate) || targetDate || "").slice(0, 10);
-  const ts = Number(targetShift);
-  /** Still needs hours to ADD on open (excludes hours already on this cell). */
+  const slot = fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift);
+  const slotJc = String(slot.card?.job_card_no || "");
+  /** Still needs hours; date floor may be waived for the FIFO slot card (continuity). */
   const open = (c) => {
     if (!c || String(c.status || "").toLowerCase() === "complete") return false;
-    const need = jcRemainHours(c);
-    if (!(need > 0)) return false;
-    const before = remainNeedHours(c, occupiedMap, machineKey, shiftList, td, ts);
-    const onCell = cellBookedForJc(occupiedMap, machineKey, shiftList, td, ts, c.job_card_no);
-    return Math.max(0, before - onCell) > 0.05;
+    const jc = String(c.job_card_no || "");
+    if (!canPlanOnDate(c, td) && jc !== slotJc) return false;
+    return (
+      addRemainAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift, c.job_card_no) >
+      0.05
+    );
   };
-  const slot = fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift);
+
+  // Head still needs hours but FIFO has no card for this date → wait (do not jump).
+  const head = queue.find((c) => {
+    if (!c || String(c.status || "").toLowerCase() === "complete") return false;
+    return jcRemainHours(c) > 0;
+  });
+  if (head && !slot.card && !canPlanOnDate(head, td)) return null;
+
   if (slot.card && open(slot.card)) return slot.card;
 
   const prevJcNo = previousOccupiedJcNo(
@@ -732,20 +1131,22 @@ export function jcForAddAtSlot(occupiedMap, cards, machineKey, shiftList, dateKe
   if (prevJcNo) {
     const prevIdx = queue.findIndex((c) => String(c.job_card_no) === String(prevJcNo));
     const prevCard = prevIdx >= 0 ? queue[prevIdx] : null;
+    /** Continue first JC only — do not jump to next JC when FIFO gated (setting_allow). */
     if (prevCard && open(prevCard)) return prevCard;
-    for (let i = Math.max(0, prevIdx + 1); i < queue.length; i += 1) {
-      if (open(queue[i])) return queue[i];
-    }
+    return null;
   }
   return queue.find((c) => open(c)) || null;
 }
 
-/** Remain hours still to add for jc at slot (after counting this cell’s existing booking). */
+/**
+ * Hours still to add for JC at this cell.
+ * Uses this machine’s plan line (not another stage with the same JC#).
+ */
 export function addRemainAtSlot(occupiedMap, cards, machineKey, shiftList, dateKeys, targetDate, targetShift, jcNo) {
   if (!jcNo) return 0;
   const td = String(toDateKey(targetDate) || targetDate || "").slice(0, 10);
   const ts = Number(targetShift);
-  const card = (cards || []).find((c) => String(c.job_card_no) === String(jcNo));
+  const card = planCardOnMachine(cards, machineKey, jcNo);
   if (!card) return 0;
   const before = remainNeedHours(card, occupiedMap, machineKey, shiftList, td, ts);
   const onCell = cellBookedForJc(occupiedMap, machineKey, shiftList, td, ts, jcNo);
@@ -836,6 +1237,8 @@ export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKey
 
   let qi = 0;
   let remain = 0;
+  let requireAllowToStart = false;
+  let startedCurrent = false;
   const arm = () => {
     while (qi < queue.length) {
       const c = queue[qi];
@@ -846,10 +1249,17 @@ export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKey
         continue;
       }
       remain = need;
+      startedCurrent = false;
       break;
     }
   };
   arm();
+
+  const cellAllowsNext = (date, shiftNo) => {
+    const s = (shiftList || []).find((x) => Number(x.id) === Number(shiftNo));
+    if (!s?.setting_allow) return false;
+    return isShiftActiveOnDate(s, date);
+  };
 
   /** Consume only manpower cells BEFORE target (later days never reduce remain here). */
   const prefix = `${machineKey}:`;
@@ -870,6 +1280,7 @@ export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKey
   before.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.shift - b.shift);
 
   let gapBefore = false;
+  let lastPaintDate = null;
   /** Gaps in dateKeys between last before-cell and target (optional UX flag). */
   if (Array.isArray(dateKeys) && dateKeys.length) {
     for (const date of dateKeys) {
@@ -905,6 +1316,9 @@ export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKey
       const take = Math.min(openHrs, remain);
       remain = Math.max(0, Math.round((remain - take) * 100) / 100);
       openHrs = Math.max(0, Math.round((openHrs - take) * 100) / 100);
+      startedCurrent = true;
+      lastPaintDate = cell.date;
+      if (!(remain > 0.05)) requireAllowToStart = true;
     }
   }
 
@@ -913,6 +1327,17 @@ export function fifoJcForSlot(occupiedMap, cards, machineKey, shiftList, dateKey
     arm();
   }
   const card = queue[qi] && remain > 0.05 ? queue[qi] : null;
+  if (card) {
+    /** Same continuity as paint: act_start/sys/jobcarddt floor + prior paint. */
+    if (!canPlanOnDate(card, td)) {
+      const cont = lastPaintDate && td >= String(lastPaintDate);
+      if (!cont) return { card: null, gapBefore: true, remain };
+    }
+    /** Next JC start on target only when setting_allow (matches BE paint). */
+    if (requireAllowToStart && !startedCurrent && !cellAllowsNext(td, ts)) {
+      return { card: null, gapBefore, remain };
+    }
+  }
   return { card, gapBefore, remain };
 }
 
@@ -950,90 +1375,106 @@ function estimateEndDate(startDate, startShift, shiftCount, shiftsPerDay = 1) {
   return `${y}-${m}-${day}`;
 }
 
+/** Start unlock statuses for previous stage (mirror planSchedule.canStart). */
+const PREV_STAGE_READY = new Set(["running", "hold", "complete"]);
+
+function prevStageBlockReason(prevNo) {
+  return `Stage ${prevNo} must be Running, Hold, or Complete first`;
+}
+
 /**
- * Board actions (per machine column) — first row only:
- * - Start / Hold / Complete only on the top card (drag bottom → top, then act)
- * - At most one Running · Pending = later stage locked
+ * UI Start gate — Stage N needs previous Running | Hold | Complete.
+ * Multi-machine same stage: any ready line unlocks Start.
  */
-export function canFifoAction(card, columnCards, key) {
+export function prevStageAllowsStart(card, allCards = []) {
+  const stageNo = Number(card?.stage_no);
+  if (!Number.isFinite(stageNo) || stageNo <= 1) return { ok: true, reason: null };
+  const prevNo = stageNo - 1;
+  const jc = String(card?.job_card_no || "").trim();
+  if (!jc) return { ok: true, reason: null };
+  const prevRows = (allCards || []).filter(
+    (c) => String(c.job_card_no || "").trim() === jc && Number(c.stage_no) === prevNo
+  );
+  if (!prevRows.length) {
+    return { ok: false, reason: prevStageBlockReason(prevNo) };
+  }
+  const ready = prevRows.some((c) => PREV_STAGE_READY.has(String(c.status || "").toLowerCase().trim()));
+  if (ready) return { ok: true, reason: null };
+  return { ok: false, reason: prevStageBlockReason(prevNo) };
+}
+
+/**
+ * UI Complete gate (Rule 4A) — every previous-stage line must be Complete.
+ * Hold on previous shows a clear reason; does not auto-complete later stages.
+ */
+export function prevStageAllowsComplete(card, allCards = []) {
+  const stageNo = Number(card?.stage_no);
+  if (!Number.isFinite(stageNo) || stageNo <= 1) return { ok: true, reason: null };
+  const prevNo = stageNo - 1;
+  const jc = String(card?.job_card_no || "").trim();
+  if (!jc) return { ok: true, reason: null };
+  const prevRows = (allCards || []).filter(
+    (c) => String(c.job_card_no || "").trim() === jc && Number(c.stage_no) === prevNo
+  );
+  if (!prevRows.length) {
+    return { ok: false, reason: `Stage ${prevNo} must be Complete first` };
+  }
+  const allDone = prevRows.every((c) => String(c.status || "").toLowerCase().trim() === "complete");
+  if (allDone) return { ok: true, reason: null };
+  const held = prevRows.some((c) => String(c.status || "").toLowerCase().trim() === "hold");
+  if (held) {
+    return { ok: false, reason: `Stage ${prevNo} is on Hold — Complete it first` };
+  }
+  return { ok: false, reason: `Stage ${prevNo} must be Complete first` };
+}
+
+/** FIFO actions — first open card only. Start manpower (day/night) is gated on BE. */
+export function canFifoAction(card, columnCards, key, allCards = null) {
   if (!card || card.status === "Complete") return false;
   const ordered = sortBoardColumn(columnCards || []).filter((c) => c.status !== "Complete");
   const top = ordered[0];
-  const isTop = top && String(top.id) === String(card.id);
+  if (!(top && String(top.id) === String(card.id))) return false;
+
   const running = ordered.find((c) => c.status === "Running");
-
-  if (key === "extend") return card.status !== "Complete";
-
-  // Only the first row (top of queue) can Start / Hold / Complete.
-  if (!isTop) return false;
-
-  if (key === "hold") return card.status === "Running";
-  if (key === "complete") return card.status === "Running" || card.status === "Hold";
-
+  if (key === "extend" || key === "hold") return card.status === "Running";
+  if (key === "complete") {
+    if (!(card.status === "Running" || card.status === "Hold")) return false;
+    if (allCards != null && !prevStageAllowsComplete(card, allCards).ok) return false;
+    return true;
+  }
   if (key === "start") {
-    if (card.status === "Running") return false;
-    if (running) return false;
-    if (card.status === "Pending") return false;
-    return card.status === "Planning" || card.status === "Hold";
+    if (card.status === "Running" || running) return false;
+    if (!(card.status === "Planning" || card.status === "Hold")) return false;
+    if (allCards != null && !prevStageAllowsStart(card, allCards).ok) return false;
+    return true;
   }
   return false;
 }
 
-/** Shifts currently covered (base est_shifts + extra from mp_end). */
+/** Shifts currently covered (base est_shifts + extra from estimate_date). */
 export function effectivePlanShiftCount(card, shiftsPerDay = 1) {
   const base = Math.max(1, Math.floor(Number(card?.est_shifts) || 1));
   const stored = card?.estimate_date ? String(card.estimate_date).slice(0, 10) : null;
-  if (!stored || !card?.date) return base;
+  const start = toDateKey(card?.date) || toDateKey(card?.sys_start);
+  if (!stored || !start) return base;
   for (let n = base; n <= base + 120; n++) {
-    const end = estimateEndDate(card.date, card.shift, n, shiftsPerDay);
+    const end = estimateEndDate(start, card.shift, n, shiftsPerDay);
     if (end && end >= stored) return n;
   }
   return base;
 }
 
-/** +1 production shift on mp_end (prod_plan). */
+/** +1 production shift on display estimate (calendar is source of manpower). */
 export async function extendPlanLineByShift(card, shiftsPerDay = 1) {
   const n = effectivePlanShiftCount(card, shiftsPerDay) + 1;
-  const mp_end = estimateEndDate(card.date, card.shift, n, shiftsPerDay);
-  if (!mp_end) throw new Error("Cannot extend schedule.");
-  await updatePlanLineSchedule(card, card.date, mp_end);
-  return mp_end;
+  const start = toDateKey(card?.date) || toDateKey(card?.sys_start);
+  const end = estimateEndDate(start, card.shift, n, shiftsPerDay);
+  if (!end) throw new Error("Cannot extend schedule.");
+  return end;
 }
 
 export function columnHasRunning(columnCards = []) {
   return columnCards.some((c) => c.status === "Running");
-}
-
-/**
- * After drag reorder (nothing Running): anchor = previous column head start slot;
- * each card gets that window in order, then the next starts after est_shifts.
- */
-export function cascadeColumnSchedules(orderedCards = [], anchor = {}, shiftsPerDay = 1) {
-  const perDay = Math.max(1, Number(shiftsPerDay) || 1);
-  if (!orderedCards.length) return [];
-  let date = anchor.date || orderedCards[0].date || toDateKey(new Date());
-  let shift = isValidShift(anchor.shift, perDay)
-    ? Number(anchor.shift)
-    : isValidShift(orderedCards[0].shift, perDay)
-      ? Number(orderedCards[0].shift)
-      : 1;
-  const out = [];
-  for (const card of orderedCards) {
-    const est = Math.max(1, Math.floor(Number(card.est_shifts) || 1));
-    const estimate_date = estimateEndDate(date, shift, est, perDay);
-    out.push({
-      ...card,
-      date,
-      shift,
-      estimate_date,
-      est_shifts: Number(card.est_shifts) > 0 ? Number(card.est_shifts) : est,
-    });
-    const next = nextSlotAfter(date, shift, est, perDay);
-    if (!next) break;
-    date = next.date;
-    shift = next.shift;
-  }
-  return out;
 }
 
 function normAttrIds(ids) {
@@ -1194,7 +1635,7 @@ export async function fetchBoard(opts = {}) {
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(c);
   }
-  /** Position from FIFO board order (status + jobcarddt ASC) — not API DESC dump. */
+  /** Position from queue_seq board order. */
   const positioned = [];
   for (const list of grouped.values()) {
     sortBoardColumn(list.map((c) => ({ ...c, position: Number.NaN }))).forEach((c, i) => {
@@ -1241,30 +1682,13 @@ export async function fetchCalendar(opts = {}) {
   return scopeBoardData(machines, cards, opts);
 }
 
-/** Start / Hold / Complete → prod_plan.status (+ act_start / act_end on backend). */
+/** Start / Hold / Complete → prod_plan.status. Hold returns pending until authorize Accept. */
 export async function updatePlanLineStatus(cardOrId, status) {
   const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
   const st = String(status || "").toLowerCase();
   if (!docno) throw new Error("Invalid plan line.");
   if (!["running", "hold", "complete", "pending", "planning"].includes(st)) throw new Error("Invalid status.");
-  await planService.update(docno, { status: st });
-}
-
-/**
- * Calendar / reorder → prod_plan.mp_start and/or mp_end.
- * planEnd: omit = leave; date string = set; null = clear (hours not fully planned yet).
- */
-export async function updatePlanLineSchedule(cardOrId, dateKey, planEnd = undefined) {
-  const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
-  if (!docno) throw new Error("Invalid schedule.");
-  const body = {};
-  const day = toDateKey(dateKey);
-  if (day) body.mp_start = day;
-  if (planEnd !== undefined) {
-    body.mp_end = planEnd == null ? null : toDateKey(planEnd) || planEnd;
-  }
-  if (!Object.keys(body).length) throw new Error("Invalid schedule.");
-  await planService.update(docno, body);
+  return planService.update(docno, { status: st });
 }
 
 /** Board column drag → prod_plan.maccode only. */
@@ -1295,12 +1719,11 @@ export const SHIFT_BOOKING_DELETE = {
  * Always clear the whole cell (all operators on that machine/date/shift).
  * Per-row id delete left half-operators and made 2 JCs look “broken”.
  */
-export async function deletePlanShiftCell({ maccode, date, shift, skipRepack = false }) {
+export async function deletePlanShiftCell({ maccode, date, shift }) {
   const res = await planService.deleteShiftOp({
     maccode,
     date,
     shift: Number(shift) || 1,
-    skip_repack: Boolean(skipRepack),
   });
   if (res?.success === false) throw new Error(res?.message || "Remove failed");
   return res;
@@ -1376,7 +1799,7 @@ export async function pruneOrphanManpowerAfterEarlierAdd({
     const hasJc = segs.some((seg) => String(seg?.pjobcardno || "").trim());
     if (hasJc) continue;
     /** Orphan cleanup only — clear whole cell, do not slide others up. */
-    await deletePlanShiftCell({ maccode, date: d, shift: s, skipRepack: true });
+    await deletePlanShiftCell({ maccode, date: d, shift: s });
     removed += 1;
   }
   return removed;

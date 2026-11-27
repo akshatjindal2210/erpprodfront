@@ -1,12 +1,13 @@
 /**
  * CL Task assignee helpers.
- * One master stores department / designation / person scope.
+ * One master stores department / designation / person / attribute scope.
  * Backend resolves people when spawning Due instances (not at create time as N masters).
  */
 
 export const ASSIGNMENT_TYPE = {
   DEPT_DESIG: "DEPT_DESIG",
   PERSON: "PERSON",
+  ATTRIBUTE: "ATTRIBUTE",
 };
 
 /** User is assignable when status is missing or explicitly active. */
@@ -25,6 +26,11 @@ function userDesigId(user) {
   return user?.designation?.id ?? user?.designation_id ?? null;
 }
 
+function userAttrIds(user) {
+  if (!Array.isArray(user?.attribute_ids)) return [];
+  return user.attribute_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+}
+
 /**
  * Resolve active users for the current assignment mode.
  * @returns {{ users: object[], error?: string }}
@@ -34,6 +40,7 @@ export function resolveAssigneeUsers({
   departmentId,
   designationIds = [],
   assignedUserIds = [],
+  assignedAttributeIds = [],
   users = [],
 }) {
   const active = users.filter(isActiveTaskUser);
@@ -48,6 +55,29 @@ export function resolveAssigneeUsers({
       return { users: [], error: "No active users match the selected person(s)" };
     }
     return { users: matched };
+  }
+
+  if (assignmentType === ASSIGNMENT_TYPE.ATTRIBUTE) {
+    const attrIds = [
+      ...new Set((assignedAttributeIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0)),
+    ];
+    if (!attrIds.length) {
+      return { users: [], error: "Select at least one attribute" };
+    }
+    const attrSet = new Set(attrIds);
+    const matched = active.filter((u) => userAttrIds(u).some((id) => attrSet.has(id)));
+    if (!matched.length) {
+      return { users: [], error: "No active users have the selected attribute(s)" };
+    }
+    const seen = new Set();
+    const unique = [];
+    for (const u of matched) {
+      const id = String(u.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unique.push(u);
+    }
+    return { users: unique };
   }
 
   // DEPT_DESIG
@@ -81,13 +111,19 @@ export function resolveAssigneeUsers({
 
 /**
  * Logical payload shape (for docs / debugging).
- * Create stores one master with department / designation / person scope.
+ * Create stores one master with department / designation / person / attribute scope.
  */
 export function buildAssignmentPayloadPreview(form) {
   if (form.assignment_type === ASSIGNMENT_TYPE.PERSON) {
     return {
       assignmentType: ASSIGNMENT_TYPE.PERSON,
       assignedUserIds: (form.assigned_user_ids || []).map(String),
+    };
+  }
+  if (form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) {
+    return {
+      assignmentType: ASSIGNMENT_TYPE.ATTRIBUTE,
+      assignedAttributeIds: (form.assigned_attribute_ids || []).map(Number),
     };
   }
   return {

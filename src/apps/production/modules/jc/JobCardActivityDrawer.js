@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import { planService } from "@/apps/production/lib/services/plan";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
+import { formatMinHours } from "@/apps/production/modules/job-card-board/board";
 
 /**
  * History drawer.
@@ -86,7 +87,7 @@ export default function JobCardActivityDrawer({ card, onClose }) {
                 <th className="p-2">Mach</th>
                 <th className="p-2">St</th>
                 <th className="p-2">Sys Est</th>
-                <th className="p-2">MP Plan</th>
+                <th className="p-2">Setup/Run Hrs</th>
                 <th className="p-2">Actual</th>
                 <th className="p-2">Stat</th>
               </tr>
@@ -100,8 +101,12 @@ export default function JobCardActivityDrawer({ card, onClose }) {
                   <td className="p-2 whitespace-nowrap">
                     {r.sys_start ? String(r.sys_start).slice(0, 10) : "—"} → {r.sys_end ? String(r.sys_end).slice(0, 10) : "—"}
                   </td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.mp_start ? String(r.mp_start).slice(0, 10) : "—"} → {r.mp_end ? String(r.mp_end).slice(0, 10) : "—"}
+                  <td className="p-2 whitespace-nowrap tabular-nums">
+                    {r.setup_min != null || r.run_min != null
+                      ? `${r.setup_min != null ? formatMinHours(r.setup_min) || "—" : "—"} / ${
+                          r.run_min != null ? formatMinHours(r.run_min) || "—" : "—"
+                        }`
+                      : "—"}
                   </td>
                   <td className="p-2 whitespace-nowrap">
                     {r.act_start ? new Date(r.act_start).toLocaleString() : "—"}

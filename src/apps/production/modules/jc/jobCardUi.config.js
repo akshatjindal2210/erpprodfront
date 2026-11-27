@@ -23,8 +23,8 @@ export const JOB_CARD_PLAN_COL_WIDTH = {
   rmAvailable: "6.5rem",
   tooling: "5rem",
   machineStatus: "7.5rem",
-  timeRequired: "6rem",
-  shiftRequired: "5.5rem",
+  timeRequired: "7rem",
+  shiftRequired: "6rem",
 };
 
 export const JOB_CARD_PLAN_TH =

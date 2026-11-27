@@ -56,7 +56,7 @@ const CFG = {
     existsToast: "This item already has a prime process — saving will update it.",
     existsNoEditToast: "This item already has a prime process. You need edit permission to change it.",
     viewDesc: "Prime item process",
-    formDesc: "Prime item → stages → processes → machines + RM",
+    formDesc: "Prime item → RM → stages → processes → machines",
   },
   fg: {
     module: ENG_MODULES.FINISH_PROCESS_MASTER,
@@ -143,23 +143,35 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     setConnectingName("");
   }, [isFg, stagesHaveEnd]);
 
-  const applyPrimeMeta = (row, rm) => {
+  /** View = DB stages as returned (process/machine names from Eng masters). Edit/add may stamp Item RM defaults. */
+  const applyPrimeMeta = (row, rm, { stampRm = true } = {}) => {
     setPrimeItemCode(row?.prime_item_code || null);
-    setPrimeStages(asList(row?.[c.primeKey]?.stages).length ? stagesFromJson(row[c.primeKey], rm) : []);
-    const pcid = Number(row?.[c.primeKey]?.connecting_process_id);
+    const plan = row?.[c.primeKey];
+    setPrimeStages(asList(plan?.stages).length ? stagesFromJson(plan, stampRm ? rm : null) : []);
+    const pcid = Number(plan?.connecting_process_id);
     setPrimeConnectingId(pcid > 0 ? pcid : null);
-    setPrimeConnectingName(row?.[c.primeKey]?.connecting_process_name || "");
+    setPrimeConnectingName(plan?.connecting_process_name || "");
   };
 
   const applyRow = (row) => {
     const rm = normalizeRmItems(row?.rm_items);
     setDefaultRm(rm);
+    /** View must not fill empty process RM from Item RM defaults — show DB as saved. */
+    const stampRm = !isView;
     if (isFg) {
-      applyPrimeMeta(row, rm);
-      setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : [createNewStage()]);
+      applyPrimeMeta(row, rm, { stampRm });
+      setStages(
+        asList(row?.[c.planKey]?.stages).length
+          ? stagesFromJson(row[c.planKey], stampRm ? rm : null)
+          : [createNewStage()]
+      );
       applyTrailing(row?.[c.planKey]);
     } else {
-      setStages(asList(row?.[c.planKey]?.stages).length ? stagesFromJson(row[c.planKey], rm) : []);
+      setStages(
+        asList(row?.[c.planKey]?.stages).length
+          ? stagesFromJson(row[c.planKey], stampRm ? rm : null)
+          : []
+      );
       applyTrailing(row?.[c.planKey]);
       setPrimeConnectingId(null);
     }
@@ -309,6 +321,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         itemDcode,
         stages,
         defaultRm,
+        requireRm: !isFg,
         ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
         existingPlanId: isAddLike && existingPlanId && (canEdit || canApprove) ? existingPlanId : null,
         statusOverride,
@@ -363,12 +376,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             <ProcessItemHeader label={c.itemLabel} itemCode={editData?.item_code} itemDesc={editData?.item_desc} accent={c.accent} />
             {isFg ? (
               <>
-                <ProcessMappingView title={primeTitle} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
+                <ProcessMappingView title={primeTitle} stages={primeStages} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
                 <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
                 <ProcessMappingView
                   title="Finish process"
                   stages={stages}
-                  defaultRm={defaultRm}
                   accent="emerald"
                   emptyHint="No finish process saved."
                   connectingName={connectingName || undefined}
@@ -380,7 +392,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
               <ProcessMappingView
                 title="Prime process"
                 stages={stages}
-                defaultRm={defaultRm}
                 accent="indigo"
                 emptyHint="No prime process saved."
                 connectingName={connectingName}
@@ -408,11 +419,37 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
               preserveApiOrder
               usePortal={false}
             />
+            {!isFg && itemDcode ? (
+              <SearchableSelect
+                multiple
+                showTags
+                maxVisibleTags={4}
+                label="RM Items (Raw Material)"
+                required
+                value={defaultRm.map((r) => r.rm_item_dcode)}
+                onChange={(ids, rows) => {
+                  const next = normalizeRmItems(asList(rows).length ? rows : ids);
+                  setDefaultRm(next);
+                  setStages((prev) => stampItemRmOnStages(prev, next, { force: true }));
+                }}
+                disabled={loading}
+                heightClass={SELECT_H}
+                fetchService={(params) => c.helpers.getRmItemsViews({ ...params, ...PERMS })}
+                getByIdService={(id) => c.helpers.getRmItemViewById(id, PERMS)}
+                dataKey="id"
+                labelKey="item_code"
+                subLabelKey="itemdesc"
+                showDuplicateSubLabel
+                preserveApiOrder
+                usePortal={false}
+                helperText="Select one or more raw materials for this prime item."
+              />
+            ) : null}
             {itemDcode && (
               <>
                 {isFg ? (
                   <>
-                    <ProcessMappingView title={`${primeTitle} (locked)`} stages={primeStages} defaultRm={defaultRm} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
+                    <ProcessMappingView title={`${primeTitle} (locked)`} stages={primeStages} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
                     <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
                   </>
                 ) : null}

@@ -246,14 +246,10 @@ function pickCoilsByCount(pool, count, excludeUids, fifoStartMrnKey = null) {
   return { picked, pickedQty, storeQty, available };
 }
 
-/**
- * FIFO seed: default to 1 coil in FIFO order; user may add more via + or Dispatch Qty.
- */
-function seedCoilsForRow(row, fifoPool, excludeUids) {
-  if (!fifoPool?.length) {
-    return { picked: [], pickedQty: 0, storeQty: 0 };
-  }
-  const remain = remainingRmMax(row);
+/** FIFO seed 1 coil; `skipCap` = ignore required-RM remaining (allow-over). */
+function seedCoilsForRow(row, fifoPool, excludeUids, skipCap = false) {
+  if (!fifoPool?.length) return { picked: [], pickedQty: 0, storeQty: 0 };
+  const remain = skipCap ? null : remainingRmMax(row);
   const startKey = fifoStartKeyForRow(row);
   if (remain != null && remain <= 0) {
     const { storeQty } = pickCoilsByCount(fifoPool, 0, excludeUids, startKey);
@@ -476,6 +472,12 @@ export default function IssueRequestModal({
   const authRole = useSelector(selectRole);
   const rmSelectionMode = issueRmSelectionMode(user, authRole);
   const canFifoStartMrn = isRmstoreSuperAdmin(user, authRole);
+  // Future: show checkbox to toggle. For now SA always allow-over (default true, UI hidden).
+  const [allowOverRmQty, setAllowOverRmQty] = useState(true);
+  const skipRmQtyCap = canFifoStartMrn && allowOverRmQty;
+  const remRm = (row) => (skipRmQtyCap ? null : remainingRmMax(row));
+  const rmBlocked = (row) => !skipRmQtyCap && isRmFullyIssued(row);
+  const showAllowOverRmQtyToggle = false;
   const [allRmWireItems, setAllRmWireItems] = useState([]);
   const [loadingAllRmWire, setLoadingAllRmWire] = useState(false);
 
@@ -631,7 +633,7 @@ export default function IssueRequestModal({
       const row = currentRows[idx];
       if (!row) return { rows: currentRows, notices };
 
-      const rmMax = remainingRmMax(row);
+      const rmMax = remRm(row);
       const typed = Number(nextIssueQty);
       const prevIssue = Number(row.issue_qty) || 0;
       const { target, capped, max } = resolveDispatchTarget(nextIssueQty, rmMax);
@@ -688,7 +690,7 @@ export default function IssueRequestModal({
       );
       return { rows: rebalanceSharedRmRows(idx, updated), notices };
     },
-    [excludedUidsForRow, rebalanceSharedRmRows]
+    [excludedUidsForRow, rebalanceSharedRmRows, skipRmQtyCap]
   );
 
   const flushNotices = useCallback((notices) => {
@@ -980,7 +982,8 @@ export default function IssueRequestModal({
           const { picked, pickedQty, storeQty } = seedCoilsForRow(
             rowForSeed,
             fifoPool,
-            excludedUidsForRow(idx, withRow)
+            excludedUidsForRow(idx, withRow),
+            skipRmQtyCap
           );
           const seeded = withRow.map((r, i) =>
             i === idx
@@ -1074,7 +1077,8 @@ export default function IssueRequestModal({
           const { picked, pickedQty, storeQty } = seedCoilsForRow(
             rowForSeed,
             fifoPool,
-            excludedUidsForRow(idx, withRow)
+            excludedUidsForRow(idx, withRow),
+            skipRmQtyCap
           );
           const seeded = withRow.map((r, i) =>
             i === idx
@@ -1118,6 +1122,7 @@ export default function IssueRequestModal({
       setShift("A");
       setRemarks("");
       setApproved(false);
+      setAllowOverRmQty(true);
       setRows([emptyRow()]);
       setJcPickerReset({});
       setErrors({});
@@ -1128,12 +1133,14 @@ export default function IssueRequestModal({
     }
 
     setErrors({});
+    setAllowOverRmQty(true);
 
     const hydrate = async () => {
       if (!editIssueUid) {
         setShift("A");
         setRemarks("");
         setApproved(false);
+        setAllowOverRmQty(true);
         setRows([emptyRow()]);
         return;
       }
@@ -1417,13 +1424,13 @@ export default function IssueRequestModal({
     if (readOnly) return;
     const prev = rowsRef.current;
     const row = prev[idx];
-    if (!row || row.mappingError || isRmFullyIssued(row)) return;
+    if (!row || row.mappingError || rmBlocked(row)) return;
     const { availableCount, selectedCount } = getRowAvailability(idx, prev);
     const nextCount = action === "add" ? selectedCount + 1 : selectedCount - 1;
-    const remain = remainingRmMax(row);
+    const remain = remRm(row);
     const minCount = remain != null && remain > 0 ? 1 : 0;
     if (nextCount < minCount || nextCount > availableCount) return;
-    if (action === "add") {
+    if (action === "add" && !skipRmQtyCap) {
       const need = coilAddCoverNeed(row);
       if (need != null && rowCoilQty(row) >= need - 1e-9) {
         toast.warning(
@@ -1467,11 +1474,11 @@ export default function IssueRequestModal({
   const canAddCoil = (idx) => {
     const row = rows[idx];
     const { availableCount, selectedCount } = getRowAvailability(idx, rows);
-    if (readOnly || row?.mappingError || isRmFullyIssued(row) || selectedCount >= availableCount) {
-      return false;
+    if (readOnly || row?.mappingError || rmBlocked(row) || selectedCount >= availableCount) return false;
+    if (!skipRmQtyCap) {
+      const need = coilAddCoverNeed(row);
+      if (need != null && rowCoilQty(row) >= need - 1e-9) return false;
     }
-    const need = coilAddCoverNeed(row);
-    if (need != null && rowCoilQty(row) >= need - 1e-9) return false;
     return true;
   };
 
@@ -1517,7 +1524,7 @@ export default function IssueRequestModal({
           next.job_cards = r.mappingError;
           break;
         }
-        if (isRmFullyIssued(r)) {
+        if (rmBlocked(r)) {
           next.job_cards = `Required RM weight already issued for job card ${r.pjobcardno}. No further coils can be selected.`;
           break;
         }
@@ -1539,18 +1546,10 @@ export default function IssueRequestModal({
           next.job_cards = `Issue quantity must match coil total for job card ${r.pjobcardno}.`;
           break;
         }
-        // FIFO quotas for cover/dispatch; issue_qty (coil total) may overshoot
-        const coverQty = dispatchCoverQty(r);
+        const fifoQty = skipRmQtyCap ? issueQty : dispatchCoverQty(r) || issueQty;
         if (r.fifoPool?.length) {
           const idx = rows.indexOf(r);
-          const fifoOk = assertMrnLevelFifo(
-            r.fifoPool,
-            r.coils,
-            coverQty > 0 ? coverQty : issueQty,
-            excludedUidsForRow(idx, rows),
-            fifoStartKeyForRow(r)
-          );
-          if (!fifoOk) {
+          if (!assertMrnLevelFifo(r.fifoPool, r.coils, fifoQty, excludedUidsForRow(idx, rows), fifoStartKeyForRow(r))) {
             next.job_cards = `Coils for job card ${r.pjobcardno} must follow MRN FIFO. Please refresh and try again.`;
             break;
           }
@@ -1604,7 +1603,7 @@ export default function IssueRequestModal({
           rm_item_dcode: r.rm_item_dcode ?? null,
           rm_item_code: r.rm_item_code || null,
           rm_item_desc: r.rm_item_desc || null,
-          dispatch_qty: dispatchCoverQty(r),
+          dispatch_qty: skipRmQtyCap ? Number(r.issue_qty) : dispatchCoverQty(r),
           issue_qty: Number(r.issue_qty),
           ...(canFifoStartMrn
             ? {
@@ -1620,6 +1619,7 @@ export default function IssueRequestModal({
           })),
         })),
       ...(approvedFlag !== undefined ? { approved: approvedFlag } : {}),
+      ...(skipRmQtyCap ? { skip_rm_qty_cap: true } : {}),
     };
 
     setSaving(true);
@@ -1740,6 +1740,17 @@ export default function IssueRequestModal({
                   ))}
                 </select>
               </label>
+              {showAllowOverRmQtyToggle && canFifoStartMrn && !readOnly ? (
+                <label
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[9px] font-bold uppercase tracking-wide cursor-pointer ${
+                    allowOverRmQty ? "border-amber-400 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-500"
+                  }`}
+                  title="Off = required/pending limit. On = allow over required qty (FIFO still applies)."
+                >
+                  <input type="checkbox" className="rounded border-slate-300" checked={allowOverRmQty} onChange={(e) => setAllowOverRmQty(e.target.checked)} />
+                  Allow over required qty
+                </label>
+              ) : null}
             </div>
             <div className="text-[10px] font-bold tabular-nums text-indigo-700">
               {totals.issueQty.toLocaleString()} issue · {totals.coilCount} coils ·{" "}

@@ -4,12 +4,11 @@ import { ArrowDown } from "lucide-react";
 import { asList, normalizeRmItems } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
 
 /**
- * Simple view — Stage card → Process | Machines | RM, ↓ between stages.
- * Optional connecting card at the end (same stage look).
+ * Read-only mapping view — shows DB / API values only (no Item RM Master fill).
+ * Columns: Process (Process Master name) | Machines (Machine Master labels) | RM (saved dcodes).
  */
 export default function ProcessMappingView({
   stages = [],
-  defaultRm = [],
   accent = "indigo",
   emptyHint = "No mapping yet.",
   title = null,
@@ -62,12 +61,15 @@ export default function ProcessMappingView({
                 <tbody>
                   {asList(stage.processes).map((proc, pIdx) => {
                     const machines = asList(proc.machines);
-                    const rms =
-                      proc.rm_wire === false
-                        ? []
-                        : asList(proc.rm_items).length
-                          ? normalizeRmItems(proc.rm_items)
-                          : normalizeRmItems(defaultRm);
+                    /** DB truth only — empty saved RM shows "—", never Item RM Master defaults. */
+                    const rms = proc.rm_wire === false ? [] : normalizeRmItems(proc.rm_items);
+                    const machineText = proc.all_mc
+                      ? "All"
+                      : machines.length
+                        ? machines
+                            .map((m) => m.machine_label || [m.macno, m.macname].filter(Boolean).join(" — ") || `Machine ${m.machine_id}`)
+                            .join(", ")
+                        : "—";
                     return (
                       <tr key={proc.process_id || pIdx} className="border-b border-slate-50 last:border-0">
                         <td className="px-3 py-2 align-top">
@@ -75,15 +77,9 @@ export default function ProcessMappingView({
                             {proc.process_name || `Process ${proc.process_id}`}
                           </span>
                         </td>
+                        <td className="px-3 py-2 align-top text-[11px] text-slate-600">{machineText}</td>
                         <td className="px-3 py-2 align-top text-[11px] text-slate-600">
-                          {proc.all_mc
-                            ? "All"
-                            : machines.length
-                              ? machines.map((m) => m.machine_label || `Machine ${m.machine_id}`).join(", ")
-                              : "—"}
-                        </td>
-                        <td className="px-3 py-2 align-top text-[11px] text-slate-600">
-                          {rms.length ? rms.map((r) => r.rm_item_code).join(", ") : "—"}
+                          {rms.length ? rms.map((r) => r.rm_item_desc || r.rm_item_code).join(", ") : "—"}
                         </td>
                       </tr>
                     );

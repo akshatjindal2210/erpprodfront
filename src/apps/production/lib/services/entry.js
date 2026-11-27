@@ -9,4 +9,7 @@ export const entryService = {
   getJcsByMachine: (maccode) => api(ENDPOINTS.ENTRY.JCS_BY_MACHINE, { method: "POST", body: { maccode } }),
   getShiftOps: ({ maccode, date, shift }) => api(ENDPOINTS.ENTRY.SHIFT_OPS, { method: "POST", body: { maccode, date, shift } }),
   getEmployees: (params = {}) => api(ENDPOINTS.ENTRY.EMPLOYEES, { method: "POST", body: params }),
+  scanBin: (code) => api(ENDPOINTS.ENTRY.BIN_SCAN, { method: "POST", body: { code } }),
+  getLinkedBins: ({ jc, machine, stage } = {}) => api(ENDPOINTS.ENTRY.LINKED_BINS, { method: "POST", body: { jc, machine, stage } }),
+  getBins: (docno) => api(ENDPOINTS.ENTRY.BINS, { method: "POST", body: { docno } }),
 };

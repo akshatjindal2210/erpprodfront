@@ -52,3 +52,16 @@ export const HRMS_SPECIAL_PERMS = [
     desc: "Manager Approve button. Module Approve is separate.",
   },
 ];
+
+export const PRODUCTION_SPECIAL_PERMS = [
+  {
+    key: "jc_create_duplicate",
+    label: "JC Duplicate + Force New",
+    desc: "Allow both actions: create duplicate job card item (with reason) and skip auto-merge to force new job card creation.",
+  },
+  {
+    key: "calendar_mp_today",
+    label: "Calendar MP — Today + Future",
+    desc: "Unlocks today (and running shift) for calendar manpower. Still needs module Add / Edit / Delete for each action. Without this, only future days. Past needs super admin.",
+  },
+];

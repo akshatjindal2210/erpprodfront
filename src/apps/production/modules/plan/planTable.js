@@ -2,7 +2,7 @@ import { planService } from "@/apps/production/lib/services/plan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { PROCESS_STATUS_LABELS, parseProcessPlan } from "@/apps/production/lib/constants/processStatus";
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
-import { filterMachinesByUserAttributes } from "@/apps/production/modules/job-card-board/board";
+import { filterMachinesByUserAttributes, toDateKey, minToHours } from "@/apps/production/modules/job-card-board/board";
 
 const PLANNING_MODULE = "production_planning";
 const perms = (action) => helperPerms(PLANNING_MODULE, action);
@@ -24,9 +24,9 @@ export function mapPlanRowToBoardCard(r) {
   const statusKey = String(r.status || "pending").toLowerCase();
   const proccode = Number(r.proccode);
   const maccode = r.maccode != null ? Number(r.maccode) : null;
-  // Board order: manpower dates first; if not planned → system start/end.
-  const planStart = (r.mp_start || r.sys_start) ? String(r.mp_start || r.sys_start).slice(0, 10) : null;
-  const planEnd = (r.mp_end || r.sys_end) ? String(r.mp_end || r.sys_end).slice(0, 10) : null;
+  const planStart = r.sys_start ? String(r.sys_start).slice(0, 10) : null;
+  const planEnd = r.sys_end ? String(r.sys_end).slice(0, 10) : null;
+  const queueSeq = r.queue_seq != null ? Number(r.queue_seq) : null;
   const shift = 1;
   const processName = r.process_name || String(proccode);
   const machineName = r.machine_name || "—";
@@ -60,24 +60,40 @@ export function mapPlanRowToBoardCard(r) {
     est_error: r.est_error ? String(r.est_error) : null,
     qty_total: Number(r.plan_qty ?? r.qty) || 0,
     qty_multi_mc: !!r.multi_jc_split,
-    qty: Number(r.line_qty ?? r.qty) || 0,
-    status: PROCESS_STATUS_LABELS[statusKey] || "Pending",
+    qty: Number(r.qty ?? r.line_qty) || 0,
+    status: PROCESS_STATUS_LABELS[statusKey] || "Planning",
     date: planStart,
     shift,
     stage_no: r.stage_no != null ? Number(r.stage_no) : null,
+    block_reason: null,
     /** prod_jc.jobcarddt — calendar: no occupy before this date on the machine */
     jobcarddt: r.jobcarddt ? String(r.jobcarddt).slice(0, 10) : null,
     est_shifts: estNum(r.est_shifts),
     est_hours: estNum(r.est_hours),
     est_setup_seconds: estNum(r.est_setup_seconds),
     est_run_seconds: estNum(r.est_run_seconds),
-    /** Hours already in prod_entry (shift-end cron + hold). Drives FIFO remain. */
-    logged_hours: Math.max(0, Number(r.logged_hours) || 0),
+    /** Done minutes from prod_plan_log — FE shows hours via doneHoursFromCard. */
+    done_min: Math.max(0, Number(r.done_min) || 0),
+    /** Derived hours for FIFO remain helpers that still read logged_hours. */
+    logged_hours: Math.max(0, minToHours(r.done_min) || 0),
+    hold_count: Math.max(0, Number(r.hold_count) || 0),
+    hold_since: r.hold_since ? String(r.hold_since) : null,
+    act_qty: r.act_qty != null ? Number(r.act_qty) : null,
+    act_shifts: r.act_shifts != null ? Number(r.act_shifts) : null,
+    act_hours: r.act_hours != null ? Number(r.act_hours) : null,
     estimate_date: planEnd,
-    mp_start: r.mp_start ? String(r.mp_start).slice(0, 10) : null,
-    mp_end: r.mp_end ? String(r.mp_end).slice(0, 10) : null,
+    setup_min: r.setup_min != null ? Number(r.setup_min) : null,
+    run_min: r.run_min != null ? Number(r.run_min) : null,
     sys_start: r.sys_start ? String(r.sys_start).slice(0, 10) : null,
     sys_end: r.sys_end ? String(r.sys_end).slice(0, 10) : null,
+    /** Board Pl/Est from BE resolveBoardSchedule (occupancy sched_by_jc may override). */
+    pl_dt: r.pl_dt ? String(r.pl_dt).slice(0, 10) : null,
+    est_dt: r.est_dt ? String(r.est_dt).slice(0, 10) : null,
+    pl_kind: r.pl_kind ? String(r.pl_kind) : null,
+    /** Keep full ISO time — Complete calendar paint / same-day handoff needs HH:mm. */
+    act_start: r.act_start ? String(r.act_start) : null,
+    act_end: r.act_end ? String(r.act_end) : null,
+    queue_seq: Number.isFinite(queueSeq) ? queueSeq : null,
     position: 0,
     approved: true,
     stages: 1,
@@ -88,18 +104,24 @@ export function mapPlanRowToBoardCard(r) {
   };
 }
 
-/** All prod_plan lines (production_planning views). */
+/** Board / Calendar plan lines — live sys_* + Complete act_* from BE. */
 export async function fetchPlanLines() {
-  const res = await planService.getTable();
-  return (res?.data || []).map(mapPlanRowToBoardCard);
+  const res = await planService.getTable({
+    include_process_plans: true,
+    include_sys_dates: true,
+  });
+  const plans = res?.process_plans && typeof res.process_plans === "object" ? res.process_plans : {};
+  return (res?.data || []).map((r) => {
+    const pjc = String(r?.pjobcardno || "").trim();
+    const process_plan = r?.process_plan || (pjc ? plans[pjc] : null) || [];
+    return mapPlanRowToBoardCard({ ...r, process_plan });
+  });
 }
 
 function mapRow(r) {
   const statusKey = String(r.status || "pending").toLowerCase();
   const sysStart = r.sys_start ? String(r.sys_start).slice(0, 10) : "";
   const sysEnd = r.sys_end ? String(r.sys_end).slice(0, 10) : "";
-  const mpStart = r.mp_start ? String(r.mp_start).slice(0, 10) : "";
-  const mpEnd = r.mp_end ? String(r.mp_end).slice(0, 10) : "";
   return {
     /** prod_plan.docno — Edit / Delete target */
     id: String(r.docno),
@@ -113,16 +135,19 @@ function mapRow(r) {
     process: r.process_name || String(r.proccode),
     machineId: r.maccode != null ? Number(r.maccode) : null,
     machine: r.machine_name || "—",
-    qty: Number(r.line_qty ?? r.qty) || 0,
+    qty: Number(r.qty ?? r.line_qty) || 0,
     qty_total: Number(r.plan_qty ?? r.qty) || 0,
     sys_start: sysStart || "",
     sys_end: sysEnd || "",
-    mp_start: mpStart || "",
-    mp_end: mpEnd || "",
+    setup_min: r.setup_min != null ? Number(r.setup_min) : null,
+    run_min: r.run_min != null ? Number(r.run_min) : null,
+    /** BE minutes only — FE formats hours. */
+    done_min: Math.max(0, Number(r.done_min) || 0),
+    act_hours: r.act_hours != null ? Number(r.act_hours) : null,
     sysStart: sysStart || "—",
     sysEnd: sysEnd || "—",
-    mpStart: mpStart || "—",
-    mpEnd: mpEnd || "—",
+    setupMin: r.setup_min != null ? String(r.setup_min) : "—",
+    runMin: r.run_min != null ? String(r.run_min) : "—",
     actStart: dt(r.act_start),
     actEnd: dt(r.act_end),
     status: PROCESS_STATUS_LABELS[statusKey] || statusKey,
@@ -146,7 +171,8 @@ export async function fetchPlanTable(opts = {}) {
     ...(to_date ? { to_date } : {}),
   };
   const [res, macRes] = await Promise.all([
-    planService.getTable(body),
+    /** Table: no process_plans; no live sys_* (board/calendar still request them). */
+    planService.getTable({ ...body, include_process_plans: false, include_sys_dates: false }),
     machineMasterService.getViews({ ...perms("view"), page: 1, limit: 1000 }),
   ]);
   const machinesAll = (macRes?.data || [])

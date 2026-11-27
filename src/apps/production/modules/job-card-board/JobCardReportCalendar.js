@@ -6,12 +6,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useSelector } from "react-redux";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, jcRemainHours, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, jcRemainHours, doneHoursFromCard, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
 import { C, CALENDAR_LEGEND, CARD } from "@/apps/production/lib/config/calendarColors.config";
+import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
+import { canEditCalendarMpToday, isProductionSuperAdmin } from "@/apps/production/lib/utils/productionSpecialPermissions";
 
 const TIP_W = 240;
 const TIP_H_EST = 168;
@@ -114,8 +117,48 @@ export const TODAY_COLUMN = {
   text: C.fg,
 };
 
+/** Live (running) shift — stronger green than whole today column. */
+export const LIVE_SHIFT = {
+  headerBg: C.live,
+  headerText: C.liveFg,
+  bodyBg: C.liveBody,
+  ring: C.liveRing,
+};
 
 const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** "09:00:00" / "09:00" → "09:00" */
+function fmtClockHm(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return "";
+  return `${String(m[1]).padStart(2, "0")}:${m[2]}`;
+}
+
+/** Shift start / end clocks (header: start left, end right). */
+function shiftClocks(shift) {
+  return {
+    start: fmtClockHm(shift?.start_time || shift?.start || shift?.from_time),
+    end: fmtClockHm(shift?.end_time || shift?.end || shift?.to_time),
+  };
+}
+
+/**
+ * True when ymd is today and wall clock is inside this shift window
+ * (overnight: start > end → crosses midnight).
+ */
+function isShiftRunningNow(shift, ymd, now = new Date()) {
+  if (!shift || !ymd || ymd !== toDateKey(now)) return false;
+  const start = fmtClockHm(shift.start_time || shift.start || shift.from_time);
+  const end = fmtClockHm(shift.end_time || shift.end || shift.to_time);
+  if (!start || !end) return false;
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const nowHm = `${hh}:${mm}`;
+  if (start <= end) return nowHm >= start && nowHm <= end;
+  return nowHm >= start || nowHm <= end;
+}
 
 function isSundayYmd(ymd) {
   if (!ymd || ymd.length < 10) return false;
@@ -363,7 +406,7 @@ function machineMinJobcarddt(cards, machineKey) {
   for (const c of cards || []) {
     const mid = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
     if (mid !== String(machineKey)) continue;
-    const d = toDateKey(c.sys_start || c.mp_start || c.jobcarddt);
+    const d = toDateKey(c.sys_start || c.jobcarddt);
     if (!d) continue;
     if (!min || d < min) min = d;
   }
@@ -395,10 +438,18 @@ function fmtMachineLabel(code, name) {
 }
 
 /**
- * Setup hours per cell (`${mac}:${date}:${sh}#${jc}` → hours).
- * Only after JC Start (Running/Hold) — Planning manpower stays grey.
- * Setup band only on day+shift cells with setting_allow (never JC-level flag).
- * Else whole cell = run. Setup hours themselves still come from JC est_setup.
+ * Blue = setting_allow + this JC's current first paint cell.
+ * Delete start → JC shifts to next; if that next has allow → blue there.
+ * Allow OFF continue → grey (no blue).
+ */
+function cellIsBlue({ settingAllow, isStart }) {
+  return !!(settingAllow && isStart);
+}
+
+/**
+ * Setup on the JC's current first occupied cell when that cell has setting_allow.
+ * After delete, new first allow cell gets setup again (matches blue shift).
+ * Allow-OFF first cell → no setup hop onto a later allow day while continue leads.
  */
 function buildSetupHrsMap(occupiedMap, cards, shiftList) {
   const out = new Map();
@@ -407,36 +458,45 @@ function buildSetupHrsMap(occupiedMap, cards, shiftList) {
   for (const c of cards || []) {
     const no = String(c.job_card_no || "").trim();
     const st = String(c.status || "").toLowerCase();
-    /** Setup paints only after Start — not on Plan-only manpower. */
     if (st !== "running" && st !== "hold") continue;
     const h = Math.max(0, Number(c.est_setup_seconds) || 0) / 3600;
-    if (no && h > 0) setupNeed.set(no, h);
+    if (!no || !(h > 0)) continue;
+    setupNeed.set(no, h);
   }
   if (!setupNeed.size) return out;
-  /** Day+shift: setting_allow + active that calendar day. */
   const allowsSetup = (date, sh) => {
     const s = (shiftList || []).find((x) => Number(x.id) === Number(sh));
     return !!s?.setting_allow && isShiftActiveOnDate(s, date);
   };
   const groups = new Map();
   occupiedMap.forEach((v, key) => {
-    const [mac, date, sh] = String(key).split(":");
-    if (!mac || !date || !allowsSetup(date, sh)) return;
+    const [mac, date, shRaw] = String(key).split(":");
+    const sh = Number(shRaw);
+    if (!mac || !date || !Number.isFinite(sh)) return;
     const full = shiftFullHrs(shiftList, sh);
     for (const seg of occSegs(v)) {
       const jc = String(seg?.pjobcardno || "").trim();
       if (!jc || !setupNeed.has(jc)) continue;
       const gk = `${mac}:${jc}`;
       if (!groups.has(gk)) groups.set(gk, []);
-      groups.get(gk).push({ cellKey: key, date, shift: Number(sh), hrs: segFifoHours(seg, full) });
+      groups.get(gk).push({
+        cellKey: key,
+        date,
+        shift: sh,
+        hrs: segFifoHours(seg, full),
+        allow: allowsSetup(date, sh),
+      });
     }
   });
   for (const [gk, slots] of groups) {
     const jc = gk.slice(gk.indexOf(":") + 1);
-    let left = setupNeed.get(jc) || 0;
     slots.sort((a, b) => a.date.localeCompare(b.date) || a.shift - b.shift);
+    const first = slots[0];
+    if (!first?.allow) continue;
+    let left = setupNeed.get(jc) || 0;
     for (const s of slots) {
       if (left <= 0.05) break;
+      if (!s.allow) break;
       const take = Math.min(s.hrs, left);
       out.set(`${s.cellKey}#${jc}`, Math.round(take * 100) / 100);
       left -= take;
@@ -463,8 +523,8 @@ function buildJcUsedHoursMap(occupiedMap, shiftList = []) {
 }
 
 /**
- * First calendar **column** (date + shift) this JC paints on a machine.
- * Blue "JC start" = only that one cell — next shifts same day stay grey.
+ * First calendar column (date + shift) this JC paints on a machine.
+ * Blue "start" = that one cell only — next shift same day stays grey.
  * Key = `${mac}:${jc}` → `${date}:${shift}`
  */
 function buildJcFirstPaintCellMap(occupiedMap) {
@@ -548,7 +608,9 @@ function slotQty(card, runH, totalRunH) {
  * - Empty → + to plan manpower (always, if not past / before JC date)
  * - setting_allow ON → new JC / next JC / setup OK
  * - setting_allow OFF → only continue existing JC manpower (no new JC)
- * - Blue → setup · JC start · multi JC · Grey → normal manpower
+ * - Blue → setting_allow + this JC's first paint cell only (setup on that start).
+ *   Delete start → next continue stays grey; setup does NOT hop to a later allow day.
+ * - Grey → continue / setting_allow OFF / other JCs on same day without start
  */
 function ShiftCell({
   date,
@@ -566,6 +628,11 @@ function ShiftCell({
   jcFirstPaintCellMap = null,
   minJobcarddt,
   canAdd = false,
+  canEdit = false,
+  canDelete = false,
+  isSa = false,
+  /** Special permission: today (+ running shift) MP mutate. */
+  canMpToday = false,
   isToday,
   todayKey,
   onPlanSlot,
@@ -579,11 +646,13 @@ function ShiftCell({
   const id = slotCellId(date, shift, machineKey);
   const beforeJc = Boolean(minJobcarddt && date < minJobcarddt);
   const isPast = Boolean(todayKey && date < todayKey);
-  const locked = beforeJc || isPast;
-  const { setNodeRef, isOver } = useDroppable({ id, disabled: locked });
   const cellKey = occKey(machineKey, date, shift);
   const segs = occSegs(occupiedMap?.get?.(cellKey));
   const occupied = segs.length > 0;
+  /** Past=SA · today=special/SA · future=ok. Empty before-JC (today/future) locked. */
+  const canMutateDay = isSa || (!isPast && (isToday ? canMpToday : true));
+  const locked = !canMutateDay || (!occupied && beforeJc && !isPast);
+  const { setNodeRef, isOver } = useDroppable({ id, disabled: locked });
   const shiftHrs = Number(shiftMeta?.hours) > 0 ? Number(shiftMeta.hours) : SHIFT_HOURS;
   const shiftCode = shiftMeta?.code || shiftMeta?.short || `S${shift}`;
   /** Day+shift level (mst shifts.setting_allow) — never JC-level. Plan still OK when false. */
@@ -600,12 +669,15 @@ function ShiftCell({
     let row = displayRows.find((r) => r.jcKey === jcKey);
     if (!row) {
       const card = cardByJc?.get?.(jcKey) || null;
-      const need = jcNeedHours(card);
-      /** Done = prod_entry (shift-end cron + hold). Planned = FIFO future allocation. */
-      const done = Math.max(0, Number(card?.logged_hours) || 0);
-      const planned = Math.max(0, (Number(jcUsedMap?.get?.(jcKey)) || 0) - done);
-      const setupH = Math.max(0, Number(setupHrsMap?.get?.(`${cellKey}#${jcKey}`)) || 0);
-      const cardSetupH = Math.max(0, Number(card?.est_setup_seconds) || 0) / 3600;
+      const isComplete = String(card?.status || "").toLowerCase() === "complete";
+      /** Complete total = painted shift∩act hours (seg), never wall-clock nights. */
+      const segActTotal = Number(seg?.actTotalHrs);
+      const actHrs = segActTotal > 0 ? segActTotal : 0;
+      const need = isComplete && actHrs > 0 ? actHrs : jcNeedHours(card);
+      const done = doneHoursFromCard(card);
+      const planned = isComplete ? 0 : Math.max(0, (Number(jcUsedMap?.get?.(jcKey)) || 0) - done);
+      const setupH = isComplete ? 0 : Math.max(0, Number(setupHrsMap?.get?.(`${cellKey}#${jcKey}`)) || 0);
+      const cardSetupH = isComplete ? 0 : Math.max(0, Number(card?.est_setup_seconds) || 0) / 3600;
       row = {
         jcKey,
         jc: fmtJc(jcKey),
@@ -613,13 +685,16 @@ function ShiftCell({
         setupH,
         cardSetupH,
         need,
-        done,
+        actHrs,
+        isComplete,
+        done: isComplete ? actHrs : done,
         planned,
         item: card?.prime_item_code || card?.item_code || "",
         qty: Number(card?.qty) || 0,
         qtyTotal: Number(card?.qty_total) > 0 ? Number(card.qty_total) : Number(card?.qty) || 0,
         totalRunH: Math.max(0.05, need - cardSetupH),
-        /** JC start blue = first shift column only (not whole start day). */
+        actTotalHrs: actHrs,
+        /** Current first paint cell for this JC on this machine (moves after delete). */
         isUseDate: jcFirstPaintCellMap?.get?.(`${machineKey}:${jcKey}`) === `${date}:${Number(shift)}`,
         isSetup: setupH > 0,
         ops: opsFromSeg(seg),
@@ -627,6 +702,14 @@ function ShiftCell({
       displayRows.push(row);
     }
     row.hrs = Math.round((row.hrs + h) * 100) / 100;
+    if (Number(seg?.actTotalHrs) > 0) {
+      row.actTotalHrs = Number(seg.actTotalHrs);
+      row.actHrs = row.actTotalHrs;
+      if (row.isComplete) {
+        row.need = row.actTotalHrs;
+        row.done = row.actTotalHrs;
+      }
+    }
     const newOps = opsFromSeg(seg);
     for (const o of newOps) if (!row.ops.some((x) => (x.code || x.name) === (o.code || o.name))) row.ops.push(o);
   }
@@ -636,13 +719,24 @@ function ShiftCell({
   }
 
   /**
-   * Waste hours on this cell (display):
-   *   freeHrs = max(0, shiftHrs − sum(JC fifo hours on cell))
-   * Example: shift 10h, JC slices 5.4h → waste 4.6h ("4.6h WASTE + next" when setting_allow).
+   * Waste = leftover AFTER a JC painted on this cell (shift − JC hours).
+   * Manpower booked but JC never started/ran = miss (full shift plan), NOT waste.
    */
   const jcHrsTotal = Math.round(displayRows.reduce((a, r) => a + (Number(r.hrs) || 0), 0) * 100) / 100;
-  const freeHrs = occupied ? Math.max(0, Math.round((shiftHrs - jcHrsTotal) * 100) / 100) : 0;
   const manpowerOnly = occupied && displayRows.length === 0;
+  const freeHrs = occupied && !manpowerOnly ? Math.max(0, Math.round((shiftHrs - jcHrsTotal) * 100) / 100) : 0;
+  /** Past / waiting cells — booked operators (same as manpower plan), even with No JC yet. */
+  const manpowerOps = [];
+  if (manpowerOnly) {
+    for (const seg of segs) {
+      for (const o of opsFromSeg(seg)) {
+        const key = o.code || o.name;
+        if (!key || manpowerOps.some((x) => (x.code || x.name) === key)) continue;
+        manpowerOps.push(o);
+      }
+    }
+  }
+  const manpowerOpsLabel = manpowerOps.map((o) => o.name).filter(Boolean).join(", ");
   // Calendar shows JC only after manpower occupy — no auto “Use date” preview from jobcarddt.
   const runTone = CARD.run;
   const blueTone = CARD.setup;
@@ -659,12 +753,18 @@ function ShiftCell({
   const canContinueOnly =
     !!continuingJc &&
     jcHasPriorManpower(occupiedMap, machineKey, continuingJc.job_card_no, date, shift);
-  const canPlanEmpty = canAdd && !locked && (settingAllow || canContinueOnly);
+  const canPlanEmpty = canAdd && !locked && ((isPast && isSa) || (isToday && canMpToday) || settingAllow || canContinueOnly);
   /** Next JC on leftover — only when THIS day+shift has setting_allow. */
   const canAddNextJc = canAdd && !locked && settingAllow;
-  const clickable = (!locked && (occupied || canPlanEmpty)) || occupied;
+  /** Empty cell → add only. Occupied → open (update / delete / view by permission). */
+  const clickable = (!locked && canPlanEmpty) || occupied;
+  /** Live = header only; body stays same today green for all today’s shifts. */
+  const isLiveShift = isToday && isShiftRunningNow(shiftMeta, date);
   const idleBg = locked ? C.bg2 : isToday ? TODAY_COLUMN.bodyBg : rowBg;
-  const showDelete = Boolean(onRemoveSeg && !locked && occupied);
+  /** × — past=SA; today=special/SA; future=ok (not before JC). */
+  const showDelete = Boolean(
+    onRemoveSeg && canDelete && occupied && canMutateDay && (isPast ? isSa : !beforeJc)
+  );
   const [tipPos, setTipPos] = useState(null);
 
   const openPlan = (e, intent = "add", opts = {}) => {
@@ -672,6 +772,11 @@ function ShiftCell({
     if (locked && !occupied) return;
     if (!occupied && intent === "add" && !canPlanEmpty) return;
     if (opts.fromWasteNext && !canAddNextJc) return;
+    const nextIntent = occupied && intent !== "add" ? "edit" : intent;
+    /** Date gate (special/SA) + module add/edit. Delete-only still opens drawer. */
+    const viewOnly =
+      !canMutateDay ||
+      (nextIntent === "add" ? !canAdd : !canEdit && !canAdd && !canDelete);
     onPlanSlot?.({
       date,
       shift,
@@ -679,16 +784,18 @@ function ShiftCell({
       machineKey,
       machineId: machineKey === UNASSIGNED ? null : machineKey,
       machineLabel,
-      viewOnly: locked,
+      viewOnly,
       shiftLocked: true,
-      intent: occupied && intent !== "add" ? "edit" : intent,
+      intent: nextIntent,
       fromWasteNext: !!opts.fromWasteNext,
     });
   };
 
   const jcHrsTotalRounded = jcHrsTotal;
   const summaryTip = occupied
-    ? `Used ${fmtH(jcHrsTotalRounded)} / ${fmtH(shiftHrs)}${freeHrs > 0.05 ? ` · waste ${fmtH(freeHrs)}` : ""}`
+    ? manpowerOnly
+      ? `Manpower ${fmtH(shiftHrs)} · Miss`
+      : `Used ${fmtH(jcHrsTotalRounded)} / ${fmtH(shiftHrs)}${freeHrs > 0.05 ? ` · waste ${fmtH(freeHrs)}` : ""}`
     : "";
 
   return (
@@ -732,11 +839,18 @@ function ShiftCell({
                   color: runTone.text,
                   border: `1px solid ${runTone.border}`,
                 }}
-                title="Operator booked on this machine — no JC on this shift (stage not started yet, or clear with ×)"
+                title={
+                  manpowerOpsLabel
+                    ? `Miss — manpower booked (${manpowerOpsLabel}), job card not running`
+                    : "Miss — manpower booked, job card not running"
+                }
               >
                 <p className="truncate text-[8px] font-black uppercase tracking-wide text-slate-500">{shiftCode}</p>
                 <p className="truncate text-[11px] font-black">Manpower</p>
-                <p className="truncate text-[8px] font-semibold text-slate-500">No JC yet</p>
+                <p className="truncate text-[8px] font-semibold text-slate-500">Miss</p>
+                {manpowerOpsLabel ? (
+                  <p className="truncate text-[8px] font-medium capitalize text-slate-600">{manpowerOpsLabel}</p>
+                ) : null}
                 <p className="truncate text-[9px] font-bold tabular-nums text-slate-600">{fmtH(shiftHrs)}</p>
                 {showDelete ? (
                   <button
@@ -754,23 +868,28 @@ function ShiftCell({
               </div>
             ) : null}
             {displayRows.map((row, ri) => {
-              const isSetup = row.isSetup && settingAllow;
+              const rowCard = cardByJc?.get?.(row.jcKey);
+              const isComplete = row.isComplete || String(rowCard?.status || "").toLowerCase() === "complete";
               const isStart = row.isUseDate;
-              /** Blue: setup · JC start · multi JC — colour only; no "JC start" label. */
-              const isBlue = isSetup || isStart || isMultiJc;
+              const isSetup = !isComplete && row.isSetup && settingAllow && isStart;
+              const isBlue = cellIsBlue({ settingAllow, isStart });
               const t = isBlue ? blueTone : runTone;
-              const qtyLabel = fmtQty(row);
+              /** Complete: no fake qty from planned rate — duration is actual. */
+              const qtyLabel = isComplete ? "" : fmtQty(row);
               const opsLabel = row.ops.map((o) => o.name).filter(Boolean).join(", ");
-              const slotDetail = fmtSlotDetail(row.hrs, row.need);
-              const allProgress = fmtProgress(row.done, row.planned, row.need);
-              /** Multi-JC: always show item / hours / ops / qty on every slice (even 2.2h). */
+              const actTotal = Number(row.actTotalHrs) > 0.05 ? Number(row.actTotalHrs) : Number(row.actHrs) || 0;
+              const slotDetail = fmtSlotDetail(row.hrs, isComplete ? actTotal : row.need);
+              const allProgress = isComplete
+                ? actTotal > 0.05
+                  ? `Actual ${fmtH(actTotal)}`
+                  : ""
+                : fmtProgress(row.done, row.planned, row.need);
               const dimCls = isBlue ? "opacity-90" : "text-slate-600";
               const dimClsSoft = isBlue ? "opacity-80" : "text-slate-500";
-              /** Face: always Setup + Run together when this cell has setup (colour = start). */
               const setupShowH =
                 isSetup && row.setupH > 0.05
                   ? row.setupH
-                  : isStart && row.cardSetupH > 0.05
+                  : !isComplete && isBlue && row.cardSetupH > 0.05
                     ? Math.min(row.cardSetupH, row.hrs || row.cardSetupH)
                     : 0;
               const runShowH =
@@ -781,29 +900,35 @@ function ShiftCell({
                 setupShowH > 0.05
                   ? `Setup ${fmtH(setupShowH)} · Run ${fmtH(Math.max(0, runShowH))}`
                   : "";
+              const actFace =
+                isComplete && actTotal > 0.05
+                  ? `Actual ${fmtH(row.hrs)} / ${fmtH(actTotal)}`
+                  : "";
               return (
                 <div
                   key={row.jcKey || ri}
-                  role={!locked ? "button" : undefined}
-                  tabIndex={!locked ? 0 : undefined}
-                  title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${setupFace ? ` · ${setupFace}` : ""}${allProgress ? `\nAll days ${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
-                  className={`relative flex min-h-[3.25rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 ${
+                  role="button"
+                  tabIndex={0}
+                  title={`${row.jc}${row.item ? ` · ${row.item}` : ""} · ${shiftCode} · this shift ${fmtH(row.hrs)}${actFace ? `\n${actFace}` : ""}${setupFace ? ` · ${setupFace}` : ""}${allProgress ? `\n${allProgress}` : ""}${opsLabel ? `\n${opsLabel}` : ""}${qtyLabel ? `\nQty ${qtyLabel}` : ""}`}
+                  className={`relative flex min-h-[2.5rem] min-w-0 flex-col justify-center overflow-hidden rounded-md px-1.5 py-1 cursor-pointer hover:ring-2 hover:ring-indigo-400/80 ${
                     showDelete ? "pr-5" : ""
-                  } ${!locked ? "cursor-pointer hover:ring-2 hover:ring-indigo-400/80" : ""}`}
+                  }`}
                   style={{
-                    /** Equal share so every multi-JC card has room for full details. */
+                    /**
+                     * Multi-JC same shift: equal half-half height (readable).
+                     * Hours stay on label (0.1h / 7.9h) — layout not proportional to hrs.
+                     */
                     flex: "1 1 0",
+                    minHeight: isMultiJc ? 52 : undefined,
                     backgroundColor: t.bg,
                     color: t.text,
                     border: `1px solid ${t.border}`,
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (locked) return;
                     openPlan(e, "edit");
                   }}
                   onKeyDown={(e) => {
-                    if (locked) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.stopPropagation();
                       openPlan(e, "edit");
@@ -820,7 +945,11 @@ function ShiftCell({
                   {setupFace ? (
                     <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">{setupFace}</p>
                   ) : null}
-                  {slotDetail ? (
+                  {isComplete && actTotal > 0.05 ? (
+                    <p className="truncate text-[8px] font-black uppercase tracking-wider opacity-90">
+                      Actual {fmtH(row.hrs)} / {fmtH(actTotal)}
+                    </p>
+                  ) : slotDetail ? (
                     <p className={`truncate text-[9px] font-bold tabular-nums ${dimCls}`}>{slotDetail}</p>
                   ) : null}
                   {opsLabel ? <p className={`truncate text-[8px] font-medium capitalize ${dimClsSoft}`}>{opsLabel}</p> : null}
@@ -849,7 +978,7 @@ function ShiftCell({
                 </div>
               );
             })}
-            {freeHrs > 0.05 ? (
+            {!manpowerOnly && freeHrs > 0.05 ? (
               <div
                 role={canAddNextJc ? "button" : undefined}
                 tabIndex={canAddNextJc ? 0 : -1}
@@ -874,7 +1003,7 @@ function ShiftCell({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (!canAddNextJc) return;
-                  /** Enable next JC on leftover hours first → both cards show (blue multi). */
+                  /** Enable next JC on leftover hours first → both cards show; blue only if setting_allow start/setup. */
                   onFillWasteNext?.({ machineKey, date, shift: Number(shift) });
                   openPlan(e, "add", { fromWasteNext: true });
                 }}
@@ -909,22 +1038,43 @@ function ShiftCell({
                     {displayRows.length > 1 ? ` · ${displayRows.length} JC` : ""}
                   </p>
                   <p className="mb-1.5 truncate text-[11px] font-semibold text-slate-700">{machineLabel}</p>
-                  <p className="mb-2 text-[10px] tabular-nums text-slate-500">
-                    Used {fmtH(jcHrsTotalRounded)} / {fmtH(shiftHrs)}
-                    {freeHrs > 0.05 ? ` · waste ${fmtH(freeHrs)}` : jcHrsTotalRounded >= shiftHrs - 0.05 ? " · full" : ""}
-                  </p>
                   {manpowerOnly ? (
-                    <p className="text-[11px] font-semibold text-slate-600">Manpower booked · {fmtH(shiftHrs)}</p>
-                  ) : null}
+                    <div className="mb-2 space-y-0.5">
+                      <p className="text-[10px] tabular-nums text-slate-500">
+                        Shift {fmtH(shiftHrs)} · Miss — job card not running
+                      </p>
+                      <p className="text-[11px] font-semibold text-slate-600">
+                        Manpower booked · {fmtH(shiftHrs)}
+                      </p>
+                      {manpowerOpsLabel ? (
+                        <p className="truncate text-[11px] font-medium capitalize text-slate-700">
+                          {manpowerOpsLabel}
+                        </p>
+                      ) : (
+                        <p className="text-[10px] text-slate-500">Miss — no operator name on record</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mb-2 text-[10px] tabular-nums text-slate-500">
+                      Used {fmtH(jcHrsTotalRounded)} / {fmtH(shiftHrs)}
+                      {freeHrs > 0.05
+                        ? ` · waste ${fmtH(freeHrs)}`
+                        : jcHrsTotalRounded >= shiftHrs - 0.05
+                          ? " · full"
+                          : ""}
+                    </p>
+                  )}
                   {displayRows.map((row, ri) => {
-                    const isSetup = row.isSetup && settingAllow;
+                    const tipCard = cardByJc?.get?.(row.jcKey);
+                    const isComplete = String(tipCard?.status || "").toLowerCase() === "complete";
                     const isStart = row.isUseDate;
-                    const isBlue = isSetup || isStart || isMultiJc;
+                    const isSetup = !isComplete && row.isSetup && settingAllow && isStart;
+                    const isBlue = cellIsBlue({ settingAllow, isStart });
                     const qtyLabel = fmtQty(row);
                     const setupShowH =
                       isSetup && row.setupH > 0.05
                         ? row.setupH
-                        : isStart && row.cardSetupH > 0.05
+                        : isBlue && row.cardSetupH > 0.05
                           ? Math.min(row.cardSetupH, row.hrs || row.cardSetupH)
                           : 0;
                     const runShowH =
@@ -971,7 +1121,7 @@ function ShiftCell({
                       </div>
                     );
                   })}
-                  {freeHrs > 0.05 ? (
+                  {!manpowerOnly && freeHrs > 0.05 ? (
                     <div className="mt-1.5 border-t border-slate-100 pt-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[11px] font-bold uppercase text-slate-500">
@@ -1071,8 +1221,11 @@ export default function JobCardReportCalendar({
   processIds = [],
   machineIds = [],
   processOptions = [],
+  /** Same as Board Load Wise — heaviest machine load first within each process. */
+  loadWise = false,
   canAdd = false,
   canEdit = false,
+  canDelete = false,
   onPlanSlot,
   onRemoveSeg,
   /** User clicked waste (+) — allow next FIFO JC on that cell’s leftover. */
@@ -1088,6 +1241,10 @@ export default function JobCardReportCalendar({
   /** If true, pin scroll at range start; else open on today (past dates still scrollable left). */
   keepStartVisible = false,
 }) {
+  const user = useSelector(selectUser);
+  const role = useSelector(selectRole);
+  const isSa = isProductionSuperAdmin(user, role);
+  const canMpToday = canEditCalendarMpToday(user, role);
   const today = toDateKey(new Date());
   const scrollRef = useRef(null);
   const labelScrollRef = useRef(null);
@@ -1117,11 +1274,16 @@ export default function JobCardReportCalendar({
     return { holidaySet: set, holidayNameByYmd: names };
   }, [holidayDates]);
   const isRedDay = (ymd) => isSundayYmd(ymd) || holidaySet.has(ymd);
-  /** Day width = only that day's active shifts (no empty phantom columns). */
+  /** Empty = Sunday/holiday off — one quiet strip (Task holiday style). */
+  const dayShiftsOf = useCallback((ymd) => shiftsForDate(shiftList, ymd), [shiftList]);
   const dateWidthOf = useCallback(
-    (ymd) => shiftW * Math.max(1, shiftsForDate(shiftList, ymd).length),
-    [shiftList, shiftW]
+    (ymd) => shiftW * Math.max(1, dayShiftsOf(ymd).length),
+    [dayShiftsOf, shiftW]
   );
+  const dayTitle = (ymd) => {
+    const name = holidayNameByYmd.get(ymd);
+    return `${weekdayLong(ymd)}${name ? ` · Holiday: ${name}` : isSundayYmd(ymd) ? " · Sunday" : ""}`;
+  };
   const dateOffsets = useMemo(() => {
     const offs = [];
     let x = 0;
@@ -1183,17 +1345,36 @@ export default function JobCardReportCalendar({
     [labelW]
   );
 
-  const groups = useMemo(
-    () => buildProcessMachineRows(cards, machines, { processIds, machineIds, processOptions }),
-    [cards, machines, processIds, machineIds, processOptions]
-  );
-  const leftSticky = SNO_W + labelW;
-
   const hoursPerShift = useMemo(() => {
     if (!shiftList.length) return SHIFT_HOURS;
     const sum = shiftList.reduce((a, s) => a + (Number(s.hours) > 0 ? Number(s.hours) : SHIFT_HOURS), 0);
     return Math.round((sum / shiftList.length) * 10) / 10;
   }, [shiftList]);
+
+  const groups = useMemo(() => {
+    const raw = buildProcessMachineRows(cards, machines, { processIds, machineIds, processOptions });
+    if (!loadWise) return raw;
+    const loadOf = (machineKey) => machinePlanStats(machineKey, cards, hoursPerShift);
+    const sorted = raw.map((g) => ({
+      ...g,
+      machines: [...g.machines].sort((a, b) => {
+        const ta = loadOf(a.machineKey);
+        const tb = loadOf(b.machineKey);
+        if (tb.hours !== ta.hours) return tb.hours - ta.hours;
+        if (tb.jc !== ta.jc) return tb.jc - ta.jc;
+        if (tb.shifts !== ta.shifts) return tb.shifts - ta.shifts;
+        return String(a.code || a.name).localeCompare(String(b.code || b.name), undefined, { numeric: true });
+      }),
+    }));
+    sorted.sort((a, b) => {
+      const ha = a.machines.reduce((s, m) => s + loadOf(m.machineKey).hours, 0);
+      const hb = b.machines.reduce((s, m) => s + loadOf(m.machineKey).hours, 0);
+      if (hb !== ha) return hb - ha;
+      return String(a.processName).localeCompare(String(b.processName));
+    });
+    return sorted.map((g, i) => ({ ...g, sno: i + 1 }));
+  }, [cards, machines, processIds, machineIds, processOptions, loadWise, hoursPerShift]);
+  const leftSticky = SNO_W + labelW;
 
   const machineStatsMap = useMemo(() => {
     const m = new Map();
@@ -1271,9 +1452,12 @@ export default function JobCardReportCalendar({
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [filterKey]);
 
+  /** After first pin for this range/filter, ignore occupancy reloads (delete was jumping to start). */
+  const hScrollPinKeyRef = useRef("");
   useEffect(() => {
-    /** Open on anchor day (occupied / today); past dates still via scroll left. */
     if (keepStartVisible) return undefined;
+    const rangeKey = `${filterKey}|${datesWidth}|${shiftList.length}`;
+    if (hScrollPinKeyRef.current === rangeKey) return undefined;
     let cancelled = false;
     const go = () => {
       if (cancelled) return;
@@ -1288,10 +1472,14 @@ export default function JobCardReportCalendar({
     go();
     const raf = requestAnimationFrame(() => requestAnimationFrame(go));
     const times = [60, 180, 400, 800].map((ms) => setTimeout(go, ms));
+    const lock = setTimeout(() => {
+      if (!cancelled) hScrollPinKeyRef.current = rangeKey;
+    }, 850);
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
       times.forEach(clearTimeout);
+      clearTimeout(lock);
     };
   }, [anchorIdx, dateOffsets, keepStartVisible, shiftList.length, datesWidth, filterKey, occupiedMap]);
 
@@ -1443,35 +1631,56 @@ export default function JobCardReportCalendar({
           const redDay = isRedDay(ymd);
           const isToday = ymd === today;
           const count = dayCardCount.get(ymd) || 0;
-          const dayShifts = shiftsForDate(shiftList, ymd);
+          const dayShifts = dayShiftsOf(ymd);
+          const headBg = isToday ? C.today : redDay ? C.week : C.soft2;
           return (
             <div
               key={`sh-${ymd}`}
               className="flex shrink-0 border-r"
               style={{ width: dateWidthOf(ymd), borderColor: C.softLine }}
             >
-              {dayShifts.map((s) => (
-                <div
-                  key={s.id}
-                  title={`${weekdayLong(ymd)} · ${s.code || s.label} · ${s.hours}h · ${count} cards`}
-                  className="flex shrink-0 flex-col items-center justify-center border-r last:border-r-0 px-0.5"
-                  style={{
-                    width: shiftW,
-                    borderColor: C.softLine,
-                    backgroundColor: isToday ? C.today : redDay ? C.week : C.soft2,
-                  }}
-                >
-                  <span
-                    className="text-[8px] font-black tabular-nums leading-none"
-                    style={{ color: count > 0 ? C.softFg : C.softMuted }}
-                  >
-                    {s.short || s.code || `S${s.id}`}
-                  </span>
-                  <span className="text-[7px] font-semibold tabular-nums leading-none" style={{ color: C.softMuted }}>
-                    {s.hours}h
-                  </span>
-                </div>
-              ))}
+              {!dayShifts.length ? (
+                <div title={dayTitle(ymd)} className="h-full w-full" style={{ backgroundColor: headBg }} />
+              ) : (
+                dayShifts.map((s) => {
+                  const live = isShiftRunningNow(s, ymd);
+                  const { start: startHm, end: endHm } = shiftClocks(s);
+                  const timeTip = startHm && endHm ? `${startHm}—${endHm}` : startHm || endHm || "";
+                  /** Today = one soft green; running = slight mint + thin underline only. */
+                  const bg = live ? LIVE_SHIFT.headerBg : headBg;
+                  const codeColor = live ? LIVE_SHIFT.headerText : count > 0 ? C.softFg : C.softMuted;
+                  const subColor = live ? LIVE_SHIFT.headerText : C.softMuted;
+                  return (
+                    <div
+                      key={s.id}
+                      title={`${weekdayLong(ymd)} · ${s.code || s.label} · ${s.hours}h${timeTip ? ` · ${timeTip}` : ""}${live ? " · Running" : ""} · ${count} cards`}
+                      className="flex shrink-0 items-center border-r last:border-r-0 px-1.5"
+                      style={{
+                        width: shiftW,
+                        borderColor: C.softLine,
+                        backgroundColor: bg,
+                        boxShadow: live ? `inset 0 -2px 0 ${LIVE_SHIFT.ring}` : undefined,
+                      }}
+                    >
+                      <div className="flex w-full min-w-0 items-center justify-between gap-1">
+                        <div className="flex shrink-0 flex-col items-center pl-0.5">
+                          <span className="text-[8px] font-black tabular-nums leading-none" style={{ color: codeColor }}>
+                            {s.short || s.code || `S${s.id}`}
+                          </span>
+                          <span className="text-[7px] font-semibold tabular-nums leading-none" style={{ color: subColor }}>
+                            {s.hours}h
+                          </span>
+                        </div>
+                        {timeTip ? (
+                          <span className="min-w-0 truncate text-right text-[7px] font-bold tabular-nums leading-none" style={{ color: codeColor }}>
+                            {timeTip}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           );
         })}
@@ -1533,9 +1742,6 @@ export default function JobCardReportCalendar({
                     (minJcDt && dateKeys.includes(minJcDt) ? minJcDt : null) ||
                     dateKeys.find((d) => !minJcDt || d >= minJcDt) ||
                     dateKeys[0];
-                  const focusLocked = Boolean(
-                    focusDate && ((minJcDt && focusDate < minJcDt) || focusDate < today)
-                  );
                   const macLabel = fmtMachineLabel(mac.code, mac.name);
                   return (
                     <div
@@ -1551,27 +1757,35 @@ export default function JobCardReportCalendar({
                       <div className="border-r" style={{ width: SNO_W, borderColor: C.line }} />
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-1.5 py-1 pl-2 text-left"
+                        className={`flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-1.5 py-1 pl-2 text-left ${canAdd ? "" : "cursor-default opacity-80"}`}
                         style={{ color: C.fg }}
-                        title={`${macLabel} · ${stats.jc} JC · plan ${stats.hours}h · left ${stats.remain}h`}
+                        title={
+                          canAdd
+                            ? `${macLabel} · ${stats.jc} JC · plan ${stats.hours}h · left ${stats.remain}h`
+                            : `${macLabel} · no add permission to plan`
+                        }
                         onMouseEnter={(e) => {
+                          if (!canAdd) return;
                           e.currentTarget.style.backgroundColor = C.bg2;
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.backgroundColor = "transparent";
                         }}
                         onClick={() => {
-                          if (!focusDate || focusLocked) return;
-                          const s0 = shiftList[0];
+                          /** Machine heading → plan range (add permission required). */
+                          if (!canAdd) return;
+                          const seedDate =
+                            focusDate ||
+                            dateKeys.find((d) => d >= today) ||
+                            dateKeys[0];
+                          if (!seedDate) return;
                           onPlanSlot?.({
-                            date: focusDate,
-                            shift: s0?.id || 1,
-                            shiftCode: s0?.code || s0?.short || "S1",
+                            date: seedDate,
                             machineKey: mac.machineKey,
                             machineId: mac.machineKey === UNASSIGNED ? null : mac.machineKey,
                             machineLabel: macLabel,
                             viewOnly: false,
-                            shiftLocked: false,
+                            fromMachineHeader: true,
                             intent: "add",
                           });
                         }}
@@ -1660,44 +1874,64 @@ export default function JobCardReportCalendar({
                           boxShadow: `inset 0 -2px 0 ${C.rowLine}`,
                         }}
                       >
-                        {dateKeys.map((ymd) => (
-                          <div
-                            key={`cells-${mac.machineKey}-${ymd}`}
-                            data-cal-col={ymd === today ? today : undefined}
-                            className="flex shrink-0"
-                            style={{ width: dateWidthOf(ymd) }}
-                          >
-                            {shiftsForDate(shiftList, ymd).map((s, si) => (
-                              <ShiftCell
-                                key={s.id}
-                                date={ymd}
-                                shift={s.id}
-                                shiftMeta={s}
-                                machineKey={mac.machineKey}
-                                machineLabel={fmtMachineLabel(mac.code, mac.name)}
-                                occupiedMap={occupiedMap}
-                                cards={cards}
-                                dateKeys={dateKeys}
-                                shiftList={shiftList}
-                                cardByJc={cardByJc}
-                                jcUsedMap={jcUsedMap}
-                                setupHrsMap={setupHrsMap}
-                                jcFirstPaintCellMap={jcFirstPaintCellMap}
-                                minJobcarddt={minJcDt}
-                                canAdd={canAdd}
-                                isToday={ymd === today}
-                                todayKey={today}
-                                onPlanSlot={onPlanSlot}
-                                onRemoveSeg={onRemoveSeg}
-                                onFillWasteNext={onFillWasteNext}
-                                onRevokeWasteNext={onRevokeWasteNext}
-                                shiftW={shiftW}
-                                rowH={rowH}
-                                rowBg={rowBg}
-                              />
-                            ))}
-                          </div>
-                        ))}
+                        {dateKeys.map((ymd) => {
+                          const dayShifts = dayShiftsOf(ymd);
+                          const redDay = isRedDay(ymd);
+                          return (
+                            <div
+                              key={`cells-${mac.machineKey}-${ymd}`}
+                              data-cal-col={ymd === today ? today : undefined}
+                              className="flex shrink-0 border-r"
+                              style={{ width: dateWidthOf(ymd), borderColor: C.line }}
+                            >
+                              {!dayShifts.length ? (
+                                <div
+                                  title={dayTitle(ymd)}
+                                  className="h-full w-full"
+                                  style={{
+                                    height: rowH,
+                                    backgroundColor:
+                                      ymd === today ? TODAY_COLUMN.bodyBg : redDay ? C.bg2 : rowBg,
+                                  }}
+                                />
+                              ) : (
+                                dayShifts.map((s) => (
+                                  <ShiftCell
+                                    key={s.id}
+                                    date={ymd}
+                                    shift={s.id}
+                                    shiftMeta={s}
+                                    machineKey={mac.machineKey}
+                                    machineLabel={fmtMachineLabel(mac.code, mac.name)}
+                                    occupiedMap={occupiedMap}
+                                    cards={cards}
+                                    dateKeys={dateKeys}
+                                    shiftList={shiftList}
+                                    cardByJc={cardByJc}
+                                    jcUsedMap={jcUsedMap}
+                                    setupHrsMap={setupHrsMap}
+                                    jcFirstPaintCellMap={jcFirstPaintCellMap}
+                                    minJobcarddt={minJcDt}
+                                    canAdd={canAdd}
+                                    canEdit={canEdit}
+                                    canDelete={canDelete}
+                                    isSa={isSa}
+                                    canMpToday={canMpToday}
+                                    isToday={ymd === today}
+                                    todayKey={today}
+                                    onPlanSlot={onPlanSlot}
+                                    onRemoveSeg={onRemoveSeg}
+                                    onFillWasteNext={onFillWasteNext}
+                                    onRevokeWasteNext={onRevokeWasteNext}
+                                    shiftW={shiftW}
+                                    rowH={rowH}
+                                    rowBg={rowBg}
+                                  />
+                                ))
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     );
                   })}

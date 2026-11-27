@@ -1,17 +1,10 @@
 "use client";
 
 import { Check, Loader2, Shield, AlertCircle } from "lucide-react";
-import {
-  IMS_DRAWER_FOOTER_WRAP,
-  IMS_DRAWER_BTN_CANCEL,
-  IMS_DRAWER_BTN_PRIMARY,
-  IMS_DRAWER_BTN_APPROVE,
-  IMS_DRAWER_BTN_KEEP_PENDING,
-} from "@/apps/ims/lib/helpers/masterListUi";
-import { validateStages, buildProcessPayload } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
+import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE, IMS_DRAWER_BTN_KEEP_PENDING } from "@/apps/ims/lib/helpers/masterListUi";
+import { validateStages, buildProcessPayload, normalizeRmItems } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
 
-const TOGGLE =
-  "w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600";
+const TOGGLE = "w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600";
 
 const HINT = "p-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 flex items-center gap-2 text-[10px] text-slate-500 italic";
 
@@ -144,14 +137,15 @@ export async function persistItemProcessPlan({
   service, editData, isEdit, isApprove, itemDcode, stages, connectingProcessId,
   trailingRequiredLabel = "Connecting Stage",
   allowEmptyStages = false,
-  /** Item RM Master wires — stamped onto empty RM-wire processes on save. */
   defaultRm = [],
-  /** Add/clone picked an item that already has a plan — must call /update (needs edit). */
+  requireRm = false,
   existingPlanId = null,
   statusOverride, draftApproved, wasAuthorized, canApprove,
 }) {
+  const rmList = normalizeRmItems(defaultRm);
   const invalid = validateStages(stages, { allowEmpty: allowEmptyStages })
-    || (connectingProcessId !== undefined && !Number(connectingProcessId) ? `Select a ${String(trailingRequiredLabel).toLowerCase()}.` : null);
+    || (connectingProcessId !== undefined && !Number(connectingProcessId) ? `Select a ${String(trailingRequiredLabel).toLowerCase()}.` : null)
+    || (requireRm && !rmList.length ? "Select at least one RM item." : null);
   if (invalid) {
     const err = new Error(invalid);
     err.isValidation = true;
@@ -161,9 +155,10 @@ export async function persistItemProcessPlan({
   if (statusOverride !== null) finalApproved = statusOverride;
   else if ((isEdit || existingPlanId) && wasAuthorized) finalApproved = false;
 
-  const process = buildProcessPayload(stages, itemDcode, defaultRm);
+  const process = buildProcessPayload(stages, itemDcode);
   if (connectingProcessId !== undefined) process.connecting_process_id = connectingProcessId || null;
-  const body = { item_dcode: itemDcode, process };
+  const rm_items = rmList.map(({ rm_item_dcode, rm_item_code, rm_item_desc }) => ({ rm_item_dcode, rm_item_code, rm_item_desc }));
+  const body = { item_dcode: itemDcode, process, ...(requireRm || rm_items.length ? { rm_items } : {}) };
   const updateId = Number(isEdit || isApprove ? editData?.id : existingPlanId) || 0;
   const isUpdate = updateId > 0;
   const res = isUpdate ? await service.update(updateId, body) : await service.create(body);

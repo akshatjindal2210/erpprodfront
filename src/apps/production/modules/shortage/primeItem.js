@@ -504,13 +504,13 @@ export const BTN = "h-8 px-3 text-[11px] font-bold uppercase border border-slate
 /** Bordered drawer section with a colored bar + title (IMS drawer look). */
 export function DrawerSection({ title, bar = "bg-indigo-500", badge = null, children }) {
   return (
-    <div className="overflow-hidden rounded-sm border border-slate-200 bg-white shadow-sm">
+    <div className="min-w-0 max-w-full overflow-x-auto rounded-sm border border-slate-200 bg-white shadow-sm">
       <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
         <div className={`h-3.5 w-1 shrink-0 rounded-full ${bar}`} />
         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-700">{title}</span>
-        {badge ? <span className="ml-auto">{badge}</span> : null}
+        {badge ? <span className="ml-auto min-w-0">{badge}</span> : null}
       </div>
-      {children}
+      <div className="min-w-0 max-w-full">{children}</div>
     </div>
   );
 }

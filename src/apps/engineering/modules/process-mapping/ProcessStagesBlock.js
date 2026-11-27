@@ -47,32 +47,23 @@ export const mapOptions = (ids, rows, existing, idKey, labelKey, fallbackLabelFn
   });
 };
 
-/** Normalize RM wire for process JSON + SearchableSelect (`id` / `item_code` / `itemdesc`). */
+/** RM for UI + save — code = short Item_Code, desc = ItemDesc (Item RM Master shape). */
 export function normalizeRmItems(rmItems) {
   return asList(rmItems)
     .map((r) => {
-      const dcode = r.rm_item_dcode ?? r.id ?? r.itemdcode;
-      const code = r.rm_item_code || r.item_code || (dcode != null ? `RM ${dcode}` : "");
-      const desc = r.rm_item_desc ?? r.itemdesc ?? r.item_desc ?? null;
-      return {
-        id: dcode,
-        rm_item_dcode: dcode,
-        rm_item_code: code,
-        rm_item_desc: desc,
-        item_code: code,
-        itemdesc: desc,
-      };
+      const dcode = typeof r === "object" ? r.rm_item_dcode ?? r.id ?? r.itemdcode : r;
+      if (dcode == null || String(dcode).trim() === "") return null;
+      const code = String((typeof r === "object" && (r.rm_item_code || r.item_code)) || "").trim() || `RM ${dcode}`;
+      const desc = String((typeof r === "object" && (r.rm_item_desc ?? r.itemdesc ?? r.item_desc)) || "").trim() || null;
+      return { id: dcode, rm_item_dcode: dcode, rm_item_code: code, rm_item_desc: desc, item_code: code, itemdesc: desc || code };
     })
-    .filter((r) => r.rm_item_dcode != null && String(r.rm_item_dcode).trim() !== "");
+    .filter(Boolean);
 }
 
-/**
- * Stamp Item RM Master wires onto each process (1 → one chip, many → many chips).
- * `force` replaces process RM; otherwise only fills empty process RM.
- */
+/** Stamp plan RM onto RM-wire processes (`force` replaces / clears). */
 export function stampItemRmOnStages(stages, itemRm, { force = false } = {}) {
   const rm = normalizeRmItems(itemRm);
-  if (!rm.length) return stages;
+  if (!rm.length && !force) return stages;
   return asList(stages).map((stage) => ({
     ...stage,
     processes: asList(stage.processes).map((p) => ({
@@ -120,7 +111,6 @@ export function stagesFromJson(processJson, itemRm = null) {
       processes,
     };
   });
-  // Fill empty process RM from Item RM Master wires (1 or multiple as stored)
   return itemRm ? stampItemRmOnStages(mapped, itemRm) : mapped;
 }
 
@@ -162,25 +152,20 @@ export function validateStages(stages, { allowEmpty = false } = {}) {
   return null;
 }
 
-export function buildProcessPayload(stages, itemDcode, defaultRm = []) {
-  const fallbackRm = normalizeRmItems(defaultRm);
+/** Process JSON payload (machines only; RM = column via body.rm_items). */
+export function buildProcessPayload(stages, itemDcode) {
   return {
     item_dcode: itemDcode,
     stages: stages.map((stage, sIdx) => ({
       stage_no: sIdx + 1,
       processes: stage.processes.map((p, pIdx) => {
         const allMc = needsMachines(p) && (p.all_mc === true || isAllMcPick(p.machines));
-        const savedRm = asList(p.rm_items);
         return {
           process_id: p.process_id,
           process_name: p.process_name,
           process_order: pIdx + 1,
           all_mc: allMc,
-          // All → no machine ids; Machine OFF → empty
           machines: !needsMachines(p) || allMc ? [] : asList(p.machines),
-          // RM wire ON + empty process RM → persist Item RM Master defaults (UI already shows them locked).
-          // If user cleared selectable RM, savedRm stays [] and we do not re-inject when fallback also empty.
-          rm_items: p.rm_wire === false ? [] : savedRm.length ? savedRm : fallbackRm,
         };
       }),
     })),
@@ -397,7 +382,7 @@ export default function ProcessStagesBlock({
                 <div className="hidden gap-1.5 px-1 text-[9px] font-bold uppercase tracking-wide text-slate-400 md:grid md:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_minmax(0,1fr)]">
                   <span>Process</span>
                   <span>Machines</span>
-                  <span>RM Items</span>
+                  <span>RM</span>
                 </div>
                 {stage.processes.map((proc, pIdx) => (
                   <ProcessRow
@@ -453,40 +438,7 @@ export default function ProcessStagesBlock({
                         })
                       );
                     }}
-                    onUpdateRm={(ids, rows) => {
-                      const rowsMap = new Map(asList(rows).map((r) => [String(r?.id), r]));
-                      const existingMap = new Map(
-                        asList(proc.rm_items).map((r) => [String(r.rm_item_dcode ?? r.id), r])
-                      );
-                      updateProcessData(
-                        sIdx,
-                        pIdx,
-                        "rm_items",
-                        normalizeRmItems(
-                          asList(ids).map((id) => {
-                            const row = rowsMap.get(String(id));
-                            const prev = existingMap.get(String(id));
-                            return {
-                              rm_item_dcode: id,
-                              rm_item_code: row?.item_code || prev?.rm_item_code || prev?.item_code,
-                              rm_item_desc:
-                                row?.itemdesc ??
-                                row?.item_desc ??
-                                prev?.rm_item_desc ??
-                                prev?.itemdesc ??
-                                null,
-                              item_code: row?.item_code || prev?.item_code || prev?.rm_item_code,
-                              itemdesc:
-                                row?.itemdesc ??
-                                row?.item_desc ??
-                                prev?.itemdesc ??
-                                prev?.rm_item_desc ??
-                                null,
-                            };
-                          })
-                        )
-                      );
-                    }}
+                    onUpdateRm={(ids, rows) => updateProcessData(sIdx, pIdx, "rm_items", normalizeRmItems(asList(rows).length ? rows : ids))}
                   />
                 ))}
               </div>
@@ -573,10 +525,10 @@ function ProcessRow({
   onUpdateRm,
 }) {
   // Controlled from process state only — never fall back to defaultRm in the select,
-  // or unselect/clear would snap selection back to Item RM Master defaults.
+  // or unselect/clear would snap selection back to plan-level RM.
   const rmValue = asList(proc.rm_items).map((r) => r.rm_item_dcode);
-  // App config `prime_item_rm_wire_selectable`: true → RM dropdown; false/null → read-only Item RM.
-  // Exception: RM wire ON but Item RM Master empty → always show all-RM dropdown so user can pick.
+  // App config `prime_item_rm_wire_selectable`: true → RM dropdown; false/null → read-only plan RM.
+  // Exception: RM wire ON but plan RM empty → always show all-RM dropdown so user can pick.
   const rmOff = proc.rm_wire === false; // Process Master "RM wire" is OFF
   const machineOff = proc.inhouse === false; // Process Master "Machine" is OFF → FG / Prime only
   const hasItemRm = asList(defaultRm).length > 0;
@@ -663,38 +615,18 @@ function ProcessRow({
             placeholder={hasItemRm ? "RM…" : "All RM…"}
             onChange={onUpdateRm}
             fetchService={(params) => rmHelpers.getRmItemsViews({ ...params, ...perms })}
-            getByIdService={async (id) => {
-              const res = await rmHelpers.getRmItemViewById(id, perms);
-              const row = res?.data ?? res ?? null;
-              if (row) return row;
-              const local = rmDisplay.find((r) => String(r.rm_item_dcode) === String(id));
-              return local
-                ? {
-                    id,
-                    item_code: local.rm_item_code,
-                    itemdesc: local.rm_item_desc,
-                  }
-                : null;
-            }}
+            getByIdService={(id) => rmHelpers.getRmItemViewById(id, perms)}
             dataKey="id"
             labelKey="item_code"
             subLabelKey="itemdesc"
             showDuplicateSubLabel
-            labelOnlyDisplay
           />
         ) : (
-          <div
-            className="flex min-h-8 flex-wrap items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1"
-            title="RM locked — enable Engineering app config to change"
-          >
+          <div className="flex min-h-8 flex-wrap items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1">
             {rmDisplay.length ? (
               rmDisplay.map((r) => (
-                <span
-                  key={r.rm_item_dcode}
-                  className="max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
-                  title={r.rm_item_desc || r.rm_item_code}
-                >
-                  {r.rm_item_code}
+                <span key={r.rm_item_dcode} className="max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700" title={r.rm_item_code}>
+                  {r.rm_item_desc || r.rm_item_code}
                 </span>
               ))
             ) : (

@@ -16,7 +16,7 @@ import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { partitionModulesForUserForm, resolveAppAccessEnabled, moduleIdsForAppType, sanitizePermissionsPayload, PORTAL_APP_KEYS, clearModulePermissions, buildInitialPerms, toggleModulePerm, setModulePermDays, applyGlobalModuleDays, toggleAllModulePermField, setAllModulePermissions, emptyPermRow } from "@/config/moduleAppRegistry";
 import UserPermissionsPanel from "./UserPermissionsPanel";
 import SpecialPermCheckboxes from "./SpecialPermCheckboxes";
-import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS } from "./specialPermissions.ui";
+import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS, PRODUCTION_SPECIAL_PERMS } from "./specialPermissions.ui";
 import { departmentService } from "@/apps/settings/lib/services/departmentService";
 import { designationService } from "@/apps/settings/lib/services/designationService";
 import { attributeService } from "@/apps/settings/lib/services/attributeService";
@@ -105,6 +105,7 @@ async function loadAttrPerms(attrs = []) {
 const imsPermDefaults = () => Object.fromEntries(IMS_SPECIAL_PERMS.map((p) => [p.key, false]));
 const rmstorePermDefaults = () => Object.fromEntries(RMSTORE_SPECIAL_PERMS.map((p) => [p.key, false]));
 const hrmsPermDefaults = () => Object.fromEntries(HRMS_SPECIAL_PERMS.map((p) => [p.key, false]));
+const productionPermDefaults = () => Object.fromEntries(PRODUCTION_SPECIAL_PERMS.map((p) => [p.key, false]));
 
 const FIELD_ORDER = ["name", "email", "phone", "username", "auth_source", "usercode", "password", "type", "status", "department_id", "designation_id"];
 
@@ -175,6 +176,7 @@ const EMPTY_FORM = {
     },
     rmstore: rmstorePermDefaults(),
     hrms: hrmsPermDefaults(),
+    production: productionPermDefaults(),
   },
 };
 
@@ -243,6 +245,10 @@ function normalizedUserPayload(user) {
         hrms: {
           ...hrmsPermDefaults(),
           ...(raw.hrms || {}),
+        },
+        production: {
+          ...productionPermDefaults(),
+          ...(raw.production || {}),
         },
       };
     })(),
@@ -1073,6 +1079,10 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
           ...hrmsPermDefaults(),
           ...(payload.special_permissions?.hrms || {}),
         },
+        production: {
+          ...productionPermDefaults(),
+          ...(payload.special_permissions?.production || {}),
+        },
       };
 
       if (isDbUpdate) {
@@ -1637,6 +1647,26 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
                         special_permissions: {
                           ...prev.special_permissions,
                           hrms: { ...prev.special_permissions?.hrms, [key]: checked },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              }
+              productionSpecialPermissionsSection={
+                <div className="space-y-3">
+                  <h3 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                    Production Special Permissions
+                  </h3>
+                  <SpecialPermCheckboxes
+                    items={PRODUCTION_SPECIAL_PERMS}
+                    checkedOf={(key) => form.special_permissions?.production?.[key]}
+                    onToggle={(key, checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        special_permissions: {
+                          ...prev.special_permissions,
+                          production: { ...prev.special_permissions?.production, [key]: checked },
                         },
                       }))
                     }

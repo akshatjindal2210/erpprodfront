@@ -1,5 +1,75 @@
 export const formatDate = (d) => d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", }) : "—";
 
+/** Normalize API/DB date values for `<input type="date" />` (YYYY-MM-DD, IST calendar day). */
+export function toDateInputValue(val) {
+  if (val == null || val === "") return "";
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return "";
+    return val.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  }
+  const s = String(val).trim();
+  if (/T18:30:00/i.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    }
+  }
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : "";
+}
+
+function ymdToUtcMs(ymd) {
+  const [y, mo, d] = ymd.split("-").map(Number);
+  return Date.UTC(y, mo - 1, d);
+}
+
+function addDaysYmd(ymd, delta) {
+  const dt = new Date(ymdToUtcMs(ymd) + delta * 864e5);
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(dt.getUTCDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
+}
+
+const TASK_DATE_YEAR_MIN = 1990;
+const TASK_DATE_YEAR_MAX = 2100;
+
+export function isValidTaskDateYmd(ymd) {
+  const v = toDateInputValue(ymd);
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split("-").map(Number);
+  if (y < TASK_DATE_YEAR_MIN || y > TASK_DATE_YEAR_MAX) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/** Returns error message or null. */
+export function validateTaskDateYmd(ymd, { minYmd, required = false, label = "Date" } = {}) {
+  const v = toDateInputValue(ymd);
+  if (!v) return required ? `${label} is required` : null;
+  if (!isValidTaskDateYmd(v)) {
+    return `Enter a valid ${label.toLowerCase()} (year ${TASK_DATE_YEAR_MIN}–${TASK_DATE_YEAR_MAX})`;
+  }
+  if (minYmd && v < minYmd) {
+    return `${label} cannot be before today`;
+  }
+  return null;
+}
+
+/** Default reminder from due date (day before due, or today when due is today/tomorrow). */
+export function calcAutoReminder(due) {
+  const dueYmd = toDateInputValue(due);
+  if (!dueYmd || !/^\d{4}-\d{2}-\d{2}$/.test(dueYmd)) return "";
+  const today = new Date().toISOString().slice(0, 10);
+  const diff = Math.round((ymdToUtcMs(dueYmd) - ymdToUtcMs(today)) / 864e5);
+  if (diff <= 1) return today;
+  return addDaysYmd(dueYmd, -1);
+}
+
 /** CL task scheduled_date / next_occurrence — date-only, IST calendar day (no −1 day shift) */
 export function formatScheduledDate(val) {
   if (val == null || val === "") return "—";

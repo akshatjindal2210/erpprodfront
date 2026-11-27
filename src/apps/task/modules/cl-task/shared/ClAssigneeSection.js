@@ -1,6 +1,6 @@
 "use client";
 
-import { Users, Building2 } from "lucide-react";
+import { Users, Building2, Tags } from "lucide-react";
 import SearchableSelect from "../../../lib/ui/common/SearchableSelect";
 import { ClFormLabel, ClFormHint } from "./clTaskFormUi";
 import {
@@ -11,7 +11,7 @@ import {
 
 /**
  * Mutually exclusive assignee UI for CL Task wizard Assign step.
- * Add / Clone / Edit all use multi Person(s) when Assign by = Person.
+ * Modes: Department/Designation | Person(s) | Attribute(s) — Dashboard-style audience.
  */
 export default function ClAssigneeSection({
   form,
@@ -19,6 +19,7 @@ export default function ClAssigneeSection({
   departments = [],
   designations = [],
   users = [],
+  attributes = [],
   isEdit = false,
   isClone = false,
   onAssignmentTypeChange,
@@ -26,6 +27,8 @@ export default function ClAssigneeSection({
 }) {
   const mode = form.assignment_type || ASSIGNMENT_TYPE.PERSON;
   const isDeptMode = mode === ASSIGNMENT_TYPE.DEPT_DESIG;
+  const isPersonMode = mode === ASSIGNMENT_TYPE.PERSON;
+  const isAttrMode = mode === ASSIGNMENT_TYPE.ATTRIBUTE;
 
   const activeUsers = users.filter(isActiveTaskUser);
 
@@ -48,6 +51,7 @@ export default function ClAssigneeSection({
         departmentId: form.department_id,
         designationIds: form.designation_ids,
         assignedUserIds: form.assigned_user_ids,
+        assignedAttributeIds: form.assigned_attribute_ids,
         users,
       })
     : null;
@@ -71,7 +75,7 @@ export default function ClAssigneeSection({
       <div className="space-y-1.5">
         <ClFormLabel required>Assign by</ClFormLabel>
         <div
-          className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-xl border border-slate-200 bg-slate-50/70"
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl border border-slate-200 bg-slate-50/70"
           role="radiogroup"
           aria-label="Assignment mode"
         >
@@ -83,11 +87,18 @@ export default function ClAssigneeSection({
             onClick={() => onAssignmentTypeChange(ASSIGNMENT_TYPE.DEPT_DESIG)}
           />
           <ModeButton
-            active={!isDeptMode}
+            active={isPersonMode}
             icon={Users}
             label="Person"
             description="Pick one or more people"
             onClick={() => onAssignmentTypeChange(ASSIGNMENT_TYPE.PERSON)}
+          />
+          <ModeButton
+            active={isAttrMode}
+            icon={Tags}
+            label="Attribute"
+            description="Users with selected attributes"
+            onClick={() => onAssignmentTypeChange(ASSIGNMENT_TYPE.ATTRIBUTE)}
           />
         </div>
       </div>
@@ -140,7 +151,7 @@ export default function ClAssigneeSection({
         </div>
       )}
 
-      {!isDeptMode && (
+      {isPersonMode && (
         <div className="space-y-1.5">
           <SearchableSelect
             label="Person(s)"
@@ -177,6 +188,38 @@ export default function ClAssigneeSection({
             <p className="text-xs font-medium text-indigo-600 ml-1">
               1 CL Task · {(form.assigned_user_ids || []).length} assignee
               {(form.assigned_user_ids || []).length === 1 ? "" : "s"}.
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      {isAttrMode && (
+        <div className="space-y-1.5">
+          <SearchableSelect
+            label="Attribute(s)"
+            required
+            options={attributes}
+            value={(form.assigned_attribute_ids || []).map(String)}
+            onChange={(val) => {
+              const ids = Array.isArray(val)
+                ? val.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+                : [];
+              onChange({ assigned_attribute_ids: ids });
+            }}
+            placeholder={isClone ? "Select attribute(s)" : "Search and select attribute(s)"}
+            isMulti
+            compactMulti
+            clearable
+            error={errors.assigned_attribute_ids || errors.assignee_attribute_ids}
+          />
+          <ClFormHint>
+            Same as Dashboard Builder — every active user with any selected attribute gets this task.
+          </ClFormHint>
+          {(form.assigned_attribute_ids || []).length > 0 ? (
+            <p className={`text-xs font-medium ml-1 ${matchCount ? "text-indigo-600" : "text-amber-600"}`}>
+              {matchCount
+                ? `1 CL Task · ${matchCount} assignee${matchCount === 1 ? "" : "s"} match these attributes.`
+                : matchPreview?.error || "No matching active users."}
             </p>
           ) : null}
         </div>

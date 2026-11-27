@@ -17,8 +17,8 @@ import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, 
 import { PROCESS_STAGES, DEFAULT_STAGE, toStage } from "./processStages";
 
 const FIELD_ORDER = ["procname", "parent_id", "stage", "deptname"];
-const FIELD_INPUT_CLASS =
-  "min-h-9 h-9 sm:h-[38px] text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 placeholder:opacity-100";
+const FIELD_INPUT = "min-h-9 h-9 sm:h-[38px] text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 placeholder:opacity-100";
+const VIEW_INPUT = "bg-slate-50 cursor-default";
 
 const IMS_APPROVAL_TOGGLE =
   "w-10 h-5.5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-emerald-400";
@@ -61,20 +61,42 @@ function levelLabel(depth) {
   return `Sub level ${d}`;
 }
 
+function formFromRow(row, { clone = false, keepApproved = false } = {}) {
+  return {
+    procname: clone ? `${row.procname || ""}`.trim() : row.procname || "",
+    parent_id: row.parent_id || null,
+    stage: toStage(row.stage),
+    multi_jc: !!row.multi_jc,
+    default_mc: !!row.default_mc,
+    rm_wire: !!row.rm_wire,
+    tooling: !!row.tooling,
+    fg: !!row.fg,
+    prime: !!row.prime,
+    rework: !!row.rework,
+    inhouse: !!row.inhouse,
+    jobwork: !!row.jobwork,
+    bd_map: !!row.bd_map,
+    is_active: row.is_active !== false,
+    deptname: row.deptname || row.pattern || "",
+    approved: keepApproved ? !!row.approved : false,
+  };
+}
+
 function ImsRoundToggle({ checked, onChange, disabled = false, ariaLabel }) {
   return (
     <label className={`relative inline-flex items-center shrink-0 ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
-      <input
-        type="checkbox"
-        checked={!!checked}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        onChange={(e) => onChange(e.target.checked)}
-        className="sr-only peer"
-      />
+      <input type="checkbox" checked={!!checked} disabled={disabled} aria-label={ariaLabel} onChange={(e) => onChange(e.target.checked)} className="sr-only peer" />
       <div className={IMS_APPROVAL_TOGGLE} />
     </label>
   );
+}
+
+function drawerTitle(mode, isClone) {
+  if (mode === "view") return "View Process";
+  if (mode === "approve") return "Approve Process";
+  if (mode === "edit") return "Edit Process";
+  if (isClone) return "Clone Process";
+  return "New Process";
 }
 
 export default function ProcessModal({ open, onClose, onSuccess, editData, mode = "add" }) {
@@ -83,10 +105,10 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
   const canApprove = canAccess(MODULE, "authorize").allowed;
 
   const isEdit = mode === "edit";
+  const isView = mode === "view";
   const isApprove = mode === "approve";
   const isClone = mode === "add" && editData?.proccode != null;
-  const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : "add";
-  // New and Clone both create a record → same Approval Status toggle
+  const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : isView ? "view" : "add";
   const showApproval = canApprove && mode === "add";
 
   const [loading, setLoading] = useState(false);
@@ -99,29 +121,13 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
 
   const editId = editData?.proccode ?? null;
   const helperBody = useMemo(() => helperPerms(MODULE, sopPermissionType), [MODULE, sopPermissionType]);
+  const inputCls = (err) => `${err ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT} w-full ${isView ? VIEW_INPUT : ""}`;
 
   useEffect(() => {
     let timeoutId;
     if (open) {
-      if (editData && (isEdit || isApprove || isClone)) {
-        setForm({
-          procname: isClone ? `${editData.procname || ""}`.trim() : editData.procname || "",
-          parent_id: editData.parent_id || null,
-          stage: toStage(editData.stage),
-          multi_jc: !!editData.multi_jc,
-          default_mc: !!editData.default_mc,
-          rm_wire: !!editData.rm_wire,
-          tooling: !!editData.tooling,
-          fg: !!editData.fg,
-          prime: !!editData.prime,
-          rework: !!editData.rework,
-          inhouse: !!editData.inhouse,
-          jobwork: !!editData.jobwork,
-          bd_map: !!editData.bd_map,
-          is_active: editData.is_active !== false,
-          deptname: editData.deptname || editData.pattern || "",
-          approved: isApprove ? (editData.approved ?? false) : false,
-        });
+      if (editData && (isEdit || isView || isApprove || isClone)) {
+        setForm(formFromRow(editData, { clone: isClone, keepApproved: isView || isApprove }));
         setLevelHint(levelLabel(editData.depth));
       } else {
         setForm(INITIAL_FORM);
@@ -136,7 +142,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
       }, 300);
     }
     return () => clearTimeout(timeoutId);
-  }, [open, editId, isApprove, isEdit, isClone, editData]);
+  }, [open, editId, isApprove, isEdit, isView, isClone, editData]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,30 +157,24 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
         const row = res?.data;
         if (cancelled || !row) return;
         const parentDepth = Number(row.depth);
-        const d = Number.isFinite(parentDepth) ? parentDepth + 1 : 1;
-        setLevelHint(levelLabel(d));
+        setLevelHint(levelLabel(Number.isFinite(parentDepth) ? parentDepth + 1 : 1));
       } catch {
         if (!cancelled) setLevelHint("Sub");
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [open, form.parent_id, helperBody]);
 
   const handleChange = (k, value) => {
+    if (isView) return;
     setForm((prev) => ({ ...prev, [k]: value }));
     if (errors[k]) setErrors((prev) => ({ ...prev, [k]: "" }));
   };
 
-  const validate = () => {
+  const handleSave = async (statusOverride = null, actionKey = "save") => {
+    if (isView) return;
     const e = {};
     if (!form.procname?.trim()) e.procname = "Name is required";
-    return e;
-  };
-
-  const handleSave = async (statusOverride = null, actionKey = "save") => {
-    const e = validate();
     if (Object.keys(e).length) {
       setErrors(e);
       toast.error("Please fix the highlighted fields before saving.");
@@ -184,11 +184,10 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
     if (!sopAckRef.current?.assertAcknowledged()) return;
     setActiveSubmit(actionKey);
     setLoading(true);
-
     try {
-      let finalApproved = form.approved;
-      if (statusOverride !== null) finalApproved = statusOverride;
-      else if (isEdit && editData?.approved) finalApproved = false;
+      let approved = form.approved;
+      if (statusOverride !== null) approved = statusOverride;
+      else if (isEdit && editData?.approved) approved = false;
 
       const payload = {
         procname: form.procname.trim(),
@@ -206,11 +205,10 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
         bd_map: !!form.bd_map,
         is_active: form.is_active !== false,
         deptname: form.deptname?.trim() || null,
-        approved: finalApproved,
+        approved,
       };
 
-      const isUpdate = isEdit || isApprove;
-      const response = isUpdate
+      const response = isEdit || isApprove
         ? await processMasterService.update(editData.proccode, payload)
         : await processMasterService.create(payload);
 
@@ -225,21 +223,15 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
     }
   };
 
-  const drawerFooter = (
+  const footer = (
     <div className={IMS_DRAWER_FOOTER_WRAP}>
       <button type="button" onClick={onClose} disabled={loading} className={IMS_DRAWER_BTN_CANCEL}>
-        Cancel
+        {isView ? "Close" : "Cancel"}
       </button>
-      {isApprove ? (
+      {isView ? null : isApprove ? (
         <>
           <button type="button" onClick={() => handleSave(false, "keep_pending")} disabled={loading} className={IMS_DRAWER_BTN_KEEP_PENDING}>
-            {loading && activeSubmit === "keep_pending" ? (
-              <span className="inline-flex items-center gap-2">
-                <Loader2 size={16} className="animate-spin" /> Saving...
-              </span>
-            ) : (
-              "Keep Pending"
-            )}
+            {loading && activeSubmit === "keep_pending" ? <span className="inline-flex items-center gap-2"><Loader2 size={16} className="animate-spin" /> Saving...</span> : "Keep Pending"}
           </button>
           <button type="button" onClick={() => handleSave(true, "approve")} disabled={loading} className={IMS_DRAWER_BTN_APPROVE}>
             {loading && activeSubmit === "approve" ? <Loader2 size={18} className="animate-spin" /> : <Shield size={18} />} Approve
@@ -253,15 +245,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
             </button>
           )}
           <button type="button" onClick={() => handleSave(null, "save")} disabled={loading} className={IMS_DRAWER_BTN_PRIMARY}>
-            {loading && activeSubmit === "save" ? (
-              <>
-                <Loader2 size={18} className="animate-spin" /> Saving...
-              </>
-            ) : (
-              <>
-                <Check size={18} /> Save
-              </>
-            )}
+            {loading && activeSubmit === "save" ? <><Loader2 size={18} className="animate-spin" /> Saving...</> : <><Check size={18} /> Save</>}
           </button>
         </>
       )}
@@ -272,10 +256,10 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
     <Drawer
       isOpen={open}
       onClose={onClose}
-      onSubmit={() => handleSave(isApprove ? true : null, isApprove ? "approve" : "save")}
-      title={isApprove ? "Approve Process" : isEdit ? "Edit Process" : isClone ? "Clone Process" : "New Process"}
+      onSubmit={isView ? undefined : () => handleSave(isApprove ? true : null, isApprove ? "approve" : "save")}
+      title={drawerTitle(mode, isClone)}
       description="Process master"
-      footer={drawerFooter}
+      footer={footer}
       maxWidth="max-w-2xl"
     >
       <div ref={formRef} className="space-y-4 pb-4">
@@ -291,19 +275,9 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1 md:col-span-2" data-field="procname">
-            <FormLabel required>Name</FormLabel>
-            <input
-              value={form.procname}
-              onChange={(e) => handleChange("procname", e.target.value)}
-              className={`${errors.procname ? ERR_INPUT : OK_INPUT} ${FIELD_INPUT_CLASS} w-full`}
-              placeholder="e.g. Turning, Assembly"
-            />
-            {errors.procname && (
-              <p className="text-[9px] text-rose-500 mt-1 flex items-center gap-1 font-bold">
-                <AlertCircle size={10} />
-                {errors.procname}
-              </p>
-            )}
+            <FormLabel required={!isView}>Name</FormLabel>
+            <input value={form.procname} onChange={(e) => handleChange("procname", e.target.value)} disabled={isView} className={inputCls(errors.procname)} placeholder="e.g. Turning, Assembly" />
+            {errors.procname && <p className="text-[9px] text-rose-500 mt-1 flex items-center gap-1 font-bold"><AlertCircle size={10} />{errors.procname}</p>}
           </div>
 
           <div className="space-y-1 md:col-span-2" data-field="parent_id">
@@ -312,26 +286,20 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
               placeholder="Leave empty for master · pick parent for sub-process"
               value={form.parent_id}
               onChange={(id) => handleChange("parent_id", id || null)}
+              disabled={isView}
               preserveApiOrder
               fetchService={(params) =>
                 processMasterService.getViews({
                   ...params,
                   ...helperBody,
-                  exclude_id: isEdit || isApprove ? editData?.proccode : undefined,
+                  exclude_id: isEdit || isApprove || isView ? editData?.proccode : undefined,
                   filters: { approved: true },
                 })
               }
               getByIdService={async (id) => {
                 const res = await processMasterService.getViewById(id, helperBody);
                 const row = res?.data;
-                return row
-                  ? {
-                      proccode: row.proccode,
-                      procname: row.procname,
-                      label: row.procname,
-                      path_label: row.path_label || row.procname,
-                    }
-                  : null;
+                return row ? { proccode: row.proccode, procname: row.procname, label: row.procname, path_label: row.path_label || row.procname } : null;
               }}
               dataKey="proccode"
               labelKey="procname"
@@ -340,18 +308,13 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
               usePortal={false}
             />
             <p className="text-[9px] text-slate-500">
-              Level after save: <span className="font-bold text-slate-700">{levelHint}</span>
+              Level{isView ? "" : " after save"}: <span className="font-bold text-slate-700">{levelHint}</span>
             </p>
           </div>
 
           <div className="space-y-1">
             <FormLabel>Stage</FormLabel>
-            <select
-              data-field="stage"
-              value={form.stage}
-              onChange={(e) => handleChange("stage", toStage(e.target.value))}
-              className={`${OK_INPUT} ${FIELD_INPUT_CLASS} w-full`}
-            >
+            <select data-field="stage" value={form.stage} onChange={(e) => handleChange("stage", toStage(e.target.value))} disabled={isView} className={inputCls(false)}>
               {PROCESS_STAGES.map(({ value, label }) => (
                 <option key={value} value={value}>{label}</option>
               ))}
@@ -364,6 +327,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
               placeholder="Pick employee department from HRMS"
               value={form.deptname || null}
               onChange={(id) => handleChange("deptname", id || "")}
+              disabled={isView}
               preserveApiOrder
               fetchService={(params) => processMasterService.getDepartments(params)}
               getByIdService={(id) => processMasterService.getDepartmentByName(id)}
@@ -381,7 +345,7 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
             {FLAG_FIELDS.map(({ key, label }) => (
               <li key={key} className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-100 last:border-0 sm:border-0">
                 <span className="text-[11px] font-medium text-slate-800">{label}</span>
-                <ImsRoundToggle checked={!!form[key]} ariaLabel={label} onChange={(v) => handleChange(key, v)} />
+                <ImsRoundToggle checked={!!form[key]} ariaLabel={label} disabled={isView} onChange={(v) => handleChange(key, v)} />
               </li>
             ))}
           </ul>
@@ -391,66 +355,61 @@ export default function ProcessModal({ open, onClose, onSuccess, editData, mode 
 
         <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
           <span className="text-[11px] font-semibold text-slate-800">Active</span>
-          <ImsRoundToggle checked={form.is_active !== false} ariaLabel="Active" onChange={(v) => handleChange("is_active", v)} />
+          <ImsRoundToggle checked={form.is_active !== false} ariaLabel="Active" disabled={isView} onChange={(v) => handleChange("is_active", v)} />
         </div>
 
         <div className="h-px bg-slate-100" />
 
-        {showApproval ? (
-          <div
-            className={`p-3 rounded-xl border transition-all flex items-center justify-between ${
-              form.approved ? "bg-emerald-600 border-emerald-700 shadow-sm" : "bg-slate-50 border-slate-200"
-            }`}
-          >
+        {isView ? (
+          <div className={`p-3 rounded-xl border flex items-center gap-3 ${form.approved ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`}>
+            <div className={`p-2 rounded-lg ${form.approved ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>
+              <Shield size={16} />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-slate-700">Approval Status</p>
+              <p className="text-[9px] uppercase font-bold tracking-tight text-slate-500">{form.approved ? "Authorized" : "Pending"}</p>
+            </div>
+          </div>
+        ) : showApproval ? (
+          <div className={`p-3 rounded-xl border transition-all flex items-center justify-between ${form.approved ? "bg-emerald-600 border-emerald-700 shadow-sm" : "bg-slate-50 border-slate-200"}`}>
             <div className="flex items-center gap-3">
               <div className={`p-2 rounded-lg ${form.approved ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
                 <Shield size={16} />
               </div>
               <div>
                 <p className={`text-xs font-bold ${form.approved ? "text-white" : "text-slate-700"}`}>Approval Status</p>
-                <p
-                  className={`text-[9px] uppercase font-bold tracking-tight ${
-                    form.approved ? "text-emerald-100" : "text-slate-400"
-                  }`}
-                >
+                <p className={`text-[9px] uppercase font-bold tracking-tight ${form.approved ? "text-emerald-100" : "text-slate-400"}`}>
                   {form.approved ? "Final & Locked" : "Draft Mode"}
                 </p>
               </div>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={!!form.approved}
-                onChange={(e) => handleChange("approved", e.target.checked)}
-                className="sr-only peer"
-              />
+              <input type="checkbox" checked={!!form.approved} onChange={(e) => handleChange("approved", e.target.checked)} className="sr-only peer" />
               <div className={IMS_APPROVAL_TOGGLE} />
             </label>
           </div>
-        ) : isApprove ? (
-          <div className="p-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 flex items-center gap-2">
-            <AlertCircle size={16} className="text-slate-400 shrink-0" />
-            <p className="text-[10px] text-slate-500 italic">Use Keep Pending to save as draft, or Approve to authorize.</p>
-          </div>
-        ) : isEdit && canApprove ? (
-          <div className="p-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 flex items-center gap-2">
-            <AlertCircle size={16} className="text-slate-400 shrink-0" />
-            <p className="text-[10px] text-slate-500 italic">Use Save to keep as draft, or Save &amp; Approve to authorize.</p>
-          </div>
         ) : (
           <div className="p-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 flex items-center gap-2">
-            <AlertCircle size={16} className="text-slate-400" />
-            <p className="text-[10px] text-slate-500 italic">This entry will require authorization before becoming active.</p>
+            <AlertCircle size={16} className="text-slate-400 shrink-0" />
+            <p className="text-[10px] text-slate-500 italic">
+              {isApprove
+                ? "Use Keep Pending to save as draft, or Approve to authorize."
+                : isEdit && canApprove
+                  ? "Use Save to keep as draft, or Save & Approve to authorize."
+                  : "This entry will require authorization before becoming active."}
+            </p>
           </div>
         )}
 
-        <ModuleSopAcknowledgment
-          ref={sopAckRef}
-          key={`${open}-${sopPermissionType}`}
-          moduleSlug={MODULE}
-          permissionType={sopPermissionType}
-          isOpen={open}
-        />
+        {!isView && (
+          <ModuleSopAcknowledgment
+            ref={sopAckRef}
+            key={`${open}-${sopPermissionType}`}
+            moduleSlug={MODULE}
+            permissionType={sopPermissionType}
+            isOpen={open}
+          />
+        )}
       </div>
     </Drawer>
   );
