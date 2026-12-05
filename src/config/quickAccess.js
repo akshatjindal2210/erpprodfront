@@ -87,7 +87,7 @@ const PRODUCTION = [
   { id: "planning-table", label: "Table", icon: <Table2 size={13} />, path: PRODUCTION_ROUTES.PRODUCTION_PLANNING_TABLE, module: "production_table" },
   { id: "production-entry", label: "Production Entry", icon: <ClipboardPen size={13} />, path: PRODUCTION_ROUTES.PRODUCTION_ENTRY, module: "production_entry" },
   { id: "logs", label: "Activity Logs", icon: <History size={13} />, path: PRODUCTION_ROUTES.PRODUCTION_ACTIVITY_LOGS, module: "production_activity_logs" },
-  { id: "production-log", label: "Production Log", icon: <History size={13} />, path: PRODUCTION_ROUTES.PRODUCTION_ENTRY_LOGS, module: "production_entry" },
+  { id: "bin-transaction-log", label: "Bin Transaction Log", icon: <Package size={13} />, path: PRODUCTION_ROUTES.PRODUCTION_BIN_LOGS, module: "production_bin_manage" },
 ];
 
 const ENGINEERING = [

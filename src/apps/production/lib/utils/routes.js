@@ -13,5 +13,5 @@ export const ROUTES = {
   PRODUCTION_ENTRY: `${PRODUCTION}/production-entry`,
   PRODUCTION_BIN_MANAGE: `${PRODUCTION}/bin-management`,
   PRODUCTION_ACTIVITY_LOGS: `${PRODUCTION}/logs`,
-  PRODUCTION_ENTRY_LOGS: `${PRODUCTION}/logs/entry`,
+  PRODUCTION_BIN_LOGS: `${PRODUCTION}/logs/bin`,
 };

@@ -20,5 +20,4 @@ export const entryService = {
   getBins: (docno) => api(ENDPOINTS.ENTRY.BINS, { method: "POST", body: { docno } }),
   getI4Qty: ({ mac, name, start, end } = {}) => api(ENDPOINTS.ENTRY.I4QTY, { method: "POST", body: { mac: mac || name, start, end } }),
   approve: (docno) => api(ENDPOINTS.ENTRY.APPROVE, { method: "POST", body: { docno } }),
-  getLog: (params = {}) => api(ENDPOINTS.ENTRY.LOG, { method: "POST", body: params }),
 };

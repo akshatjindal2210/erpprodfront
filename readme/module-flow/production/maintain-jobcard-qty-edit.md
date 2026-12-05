@@ -10,7 +10,7 @@ Total Qty is **editable as soon as the drawer opens**.
 
 | Decision | Edited Total Qty | What is saved |
 |----------|------------------|---------------|
-| **Accept** | Used | New stub `planqty` = edited value |
+| **Accept** | Used | New draft JC `planqty` = edited value |
 | **Merge** | Used as **adding** qty | Existing JC `planqty` = before + edited |
 | **Reject** | Ignored | Original shortage qty only; remark **required** |
 
@@ -19,7 +19,7 @@ Decision buttons: **selected** = solid fill + ring; **idle** = white / muted.
 ### Example
 
 - Shortage total `1000`, user types `1200`
-- **Accept** → stub plan qty `1200`
+- **Accept** → draft JC plan qty `1200`
 - **Merge** into JC that already has `5000` → JC plan qty `6200`
 - **Reject** (even if field shows `1200`) → schedule / reject uses original `1000`
 
@@ -36,13 +36,13 @@ Decision buttons: **selected** = solid fill + ring; **idle** = white / muted.
 ### Case 2 — Accept, no JC number yet
 
 1. Shortage → **Accept**  
-2. **Pending stub** only (`docno`, no `JC-…` number yet)
+2. **Pending draft JC** only (`docno`, no `JC-…` number yet)
 
 ### Case 3 — Again shortage, still no JC number
 
-1. Same prime, stub still **Pending** (no plan / Stage 1 open)  
+1. Same prime, draft JC still **Pending** (no plan / Stage 1 open)  
 2. UI offers **Merge** (not a 2nd plain Accept for normal users)  
-3. Confirm → **qty adds on the same stub**  
+3. Confirm → **qty adds on the same draft JC**  
 4. RM / duration sync later when JC number + plan are saved
 
 ### Merge rules (`MERGE_RULES`)
@@ -67,9 +67,9 @@ planqty change
 
 | Situation | Plan qty | RM + duration |
 |-----------|----------|----------------|
-| Accept → new stub | Edited qty | After JC no + plan save |
+| Accept → new draft JC | Edited qty | After JC no + plan save |
 | Merge → numbered JC | before + edited add | Sync on merge |
-| Merge → Pending stub | before + edited add | Later on plan save |
+| Merge → Pending draft JC | before + edited add | Later on plan save |
 | Reject | No JC qty change | — |
 
 `ims_shortage.qty` never changes on these decisions.
@@ -97,7 +97,7 @@ Decision filter **Cancelled** → select row(s) → toolbar **Delete** → confi
 | Shortage | UNAPPROVE | Shortage moved back to pending |
 | Job card | CREATE / UPDATE / DELETE | Job card created / updated / deleted |
 
-First JC update after Accept stub often has no CREATE row — UI shows values **without** empty `→` arrows. Real old → new only when a previous snapshot exists.
+First JC update after Accept often has no CREATE row — UI shows values **without** empty `→` arrows. Real old → new only when a previous snapshot exists.
 
 ---
 
@@ -121,7 +121,7 @@ First JC update after Accept stub often has no CREATE row — UI shows values **
 | Qty field | `frontend/.../shortage/primeItem.js` |
 | Merge preview / apply | `backend/.../jc/services/shortageMerge.service.js` |
 | Accept / reject / reset | `backend/.../shortage/controllers/primeItem.controller.js` |
-| Stub / link JC | `backend/.../jc/models/jobCard.model.js` |
+| Draft JC / link | `backend/.../jc/models/jobCard.model.js` |
 | Plan RM / minutes sync | `backend/.../plan/models/plan.model.js` — `saveJobCardPlan` |
 | Activity titles | `backend/.../jc/services/jobCardActivity.service.js` |
 | Move-to-Pending modal tone | `frontend/.../ui/common/modals/DeleteModal.js` — `tone: "pending"` |
@@ -134,12 +134,12 @@ First JC update after Accept stub often has no CREATE row — UI shows values **
 
 - [ ] Total Qty editable on open; Accept uses edited qty  
 - [ ] Reject ignores edited qty; remark required  
-- [ ] Stub `planqty` matches Accept qty; `ims_shortage.qty` unchanged  
+- [ ] Draft JC `planqty` matches Accept qty; `ims_shortage.qty` unchanged  
 
 ### Merge
 
 - [ ] Running + Stage 1 open → Merge offered  
-- [ ] Pending stub + 2nd shortage → Merge; qty adds on same stub  
+- [ ] Pending draft JC + 2nd shortage → Merge; qty adds on same draft JC  
 - [ ] Edited add qty reflected in before → after and saved `planqty`  
 - [ ] Numbered JC: `rmqty` / setup / run minutes refreshed  
 - [ ] Confirm cancel does not save  

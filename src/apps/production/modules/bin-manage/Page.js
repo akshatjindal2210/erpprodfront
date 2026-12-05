@@ -405,7 +405,7 @@ export default function BinManagePage() {
 
   const registerHeaders = useMemo(
     () => [
-      // prod_bin_transaction columns only (inbin/outbin shown as bin code)
+      // prod_bin_tx columns only (inbin/outbin shown as bin code)
       [
         "Doc No",
         "id",

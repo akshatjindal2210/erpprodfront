@@ -11,20 +11,13 @@ import { fetchAllListPages } from "@/platform/utils/list/listSearch";
 import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_TEXT, LIST_PAGE_TABLE_AREA_CLASS } from "@/ui/common/list/listPageShellClasses";
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
-import { DICTIONARY_APP_TABS, SPECIAL_PERM_DICTIONARY, mergeDictionaryWithLive, getNavModuleSlugs } from "@/apps/settings/identity/users/moduleCrudMeaning";
+import { DEFAULT_CRUD_FLAGS, DICTIONARY_APP_TABS, SPECIAL_PERM_DICTIONARY, mergeDictionaryWithLive, getNavModuleSlugs } from "@/apps/settings/identity/users/moduleCrudMeaning";
 
 const APP_TABS = DICTIONARY_APP_TABS.map((t) => ({ id: t.id, label: t.label }));
 
 function flagOf(entry, key) {
   if (entry.remapped) return entry.flags?.[key] || "";
-  const def = {
-    view: "Open list",
-    add: "Create new",
-    edit: "Change existing",
-    delete: "Delete",
-    authorize: "Approve",
-  };
-  return def[key] || "";
+  return DEFAULT_CRUD_FLAGS[key] || "";
 }
 
 function isOff(text) {
@@ -34,46 +27,16 @@ function isOff(text) {
 
 function statusOf(entry) {
   if (entry.usage === "inactive") {
-    return {
-      label: "Off",
-      cls: "bg-slate-200 text-slate-600",
-      why: "Inactive in database — screen stays closed even if granted on the user",
-    };
+    return { label: "Off", cls: "bg-slate-200 text-slate-600" };
   }
-  if (entry.usage === "not_in_nav") {
-    return {
-      label: "Unused",
-      cls: "bg-amber-100 text-amber-800",
-      why: "Active in database · not in the sidebar menu",
-    };
+  if (
+    entry.usage === "not_in_nav" ||
+    entry.usage === "orphan_unused" ||
+    entry.usage === "missing_db"
+  ) {
+    return { label: "Unused", cls: "bg-amber-100 text-amber-800" };
   }
-  if (entry.usage === "orphan_unused") {
-    return {
-      label: "Unused",
-      cls: "bg-amber-100 text-amber-800",
-      why: "Database only · not in portal seed or navigation",
-    };
-  }
-  if (entry.usage === "missing_db") {
-    return {
-      label: "Unused",
-      cls: "bg-amber-100 text-amber-800",
-      why: "In portal catalogue · missing from database",
-    };
-  }
-  // orphan_portal = in nav → still On (seed gap note only)
-  if (entry.usage === "orphan_portal") {
-    return {
-      label: "On",
-      cls: "bg-emerald-100 text-emerald-800",
-      why: "In sidebar · portal seed gap",
-    };
-  }
-  return {
-    label: "On",
-    cls: "bg-emerald-100 text-emerald-800",
-    why: "Active in database and sidebar",
-  };
+  return { label: "On", cls: "bg-emerald-100 text-emerald-800" };
 }
 
 /** True when a remapped module leaves a CRUD flag unused on that screen. */
@@ -113,7 +76,6 @@ export default function PermissionDictionaryPage() {
       .replace(/\s+/g, "_") === "super_admin";
 
   const [tab, setTab] = useState("ims");
-  const [onlyCustom, setOnlyCustom] = useState(false);
   const [onlyOff, setOnlyOff] = useState(false);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
@@ -165,7 +127,6 @@ export default function PermissionDictionaryPage() {
     return allModules.filter((e) => {
       if (tab === "special") return false;
       if (tab !== "all" && e.app !== tab) return false;
-      if (onlyCustom && !e.remapped) return false;
       if (onlyOff) {
         const s = statusOf(e).label;
         if (s !== "Off" && s !== "Unused" && !hasFlagUnused(e)) return false;
@@ -176,7 +137,7 @@ export default function PermissionDictionaryPage() {
         .toLowerCase()
         .includes(query);
     });
-  }, [allModules, tab, onlyCustom, onlyOff, query]);
+  }, [allModules, tab, onlyOff, query]);
 
   const specialFiltered = useMemo(() => {
     if (onlyOff) return [];
@@ -242,15 +203,6 @@ export default function PermissionDictionaryPage() {
           <label className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase text-slate-500 select-none">
             <input
               type="checkbox"
-              checked={onlyCustom}
-              onChange={(e) => setOnlyCustom(e.target.checked)}
-              className="h-3 w-3 rounded border-slate-300 text-indigo-600"
-            />
-            Custom only
-          </label>
-          <label className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase text-slate-500 select-none">
-            <input
-              type="checkbox"
               checked={onlyOff}
               onChange={(e) => setOnlyOff(e.target.checked)}
               className="h-3 w-3 rounded border-slate-300 text-indigo-600"
@@ -303,16 +255,11 @@ export default function PermissionDictionaryPage() {
                             return (
                               <tr
                                 key={`${e.app}-${e.module}`}
-                                className={e.remapped ? "bg-indigo-50/50" : "hover:bg-slate-50"}
+                                className="hover:bg-slate-50"
                               >
                                 <td className="px-2.5 py-2 sticky left-0 bg-inherit align-top border-r border-slate-100">
                                   <p className="text-[12px] font-bold text-slate-800 leading-tight">
                                     {e.label}
-                                    {e.remapped ? (
-                                      <span className="ml-1 text-[8px] font-bold uppercase px-1 py-0.5 rounded bg-indigo-100 text-indigo-700">
-                                        custom
-                                      </span>
-                                    ) : null}
                                   </p>
                                   <p className="text-[9px] text-slate-400 mt-0.5">{e.screen}</p>
                                   {e.note && e.remapped ? (
@@ -323,9 +270,6 @@ export default function PermissionDictionaryPage() {
                                   <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${st.cls}`}>
                                     {st.label}
                                   </span>
-                                  {st.why ? (
-                                    <p className="text-[8px] text-slate-400 mt-0.5 leading-snug max-w-[100px]">{st.why}</p>
-                                  ) : null}
                                 </td>
                                 <td className="px-2 py-2 align-top">
                                   <FlagCell text={flagOf(e, "add")} />

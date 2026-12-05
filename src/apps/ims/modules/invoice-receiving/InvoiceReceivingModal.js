@@ -74,9 +74,9 @@ export default function InvoiceReceivingModal({ open, onClose, bill: billProp, m
   const isApprove = mode === "approve";
   const isAdd = mode === "add";
   const readOnly = mode === "view";
-  /** Add / Edit / Approve stay separate — no cross-flag upload. */
-  const canUpload = isAdd ? canAdd : isEdit ? canEdit : isApprove ? canApprove : false;
   const erpApproved = isIrApproved(bill);
+  /** Add / Edit / Approve — New Save stays Pending draft unless Approve is used. */
+  const canUpload = isAdd ? canAdd : isEdit ? canEdit : isApprove ? canApprove : false;
   const showApprovalToggle = canApprove && isAdd;
 
   const [storedPaths, setStoredPaths] = useState([]);

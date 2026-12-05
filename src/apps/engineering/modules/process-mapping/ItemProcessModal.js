@@ -158,7 +158,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             ];
           }
         } catch {
-          /* keep absorbed stub */
+          /* keep absorbed row */
         }
       }
       if (!still()) return;

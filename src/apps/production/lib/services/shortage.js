@@ -34,8 +34,8 @@ shortageService.getPrimeMergeTarget = (prime_key) =>
 
 /**
  * `mergeDocno` → Merge into that JC.
- * Else Accept as a new stub. Optional `planqty` = JC qty override (shortage qty unchanged).
- * `forceNew` (SA / JC Force New) → Accept a separate stub even when a merge target exists.
+ * Else Accept as a new draft JC. Optional `planqty` = JC qty override (shortage qty unchanged).
+ * `forceNew` (SA / JC Force New) → Accept a separate draft JC even when a merge target exists.
  */
 shortageService.approvePrimeItems = (primeItems, remark = "", mergeDocno = null, planqty = null, forceNew = false) =>
   api(ENDPOINTS.SHORTAGE.PRIME_APPROVE, {

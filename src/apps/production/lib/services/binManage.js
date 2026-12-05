@@ -6,6 +6,8 @@ const EP = ENDPOINTS.BIN_MANAGE;
 
 export const binManageService = {
   getAll: (params) => api(EP.LIST, { method: "POST", body: params }),
+  /** Append-only bin history (PE + Bin Manage). */
+  getTxLog: (params) => api(EP.TX_LOG, { method: "POST", body: params }),
   getPending: (params) => api(EP.PENDING, { method: "POST", body: params || {} }),
   reportSummary: () => api(EP.REPORT_SUMMARY, { method: "POST", body: {} }),
   reportBins: (params) => api(EP.REPORT_BINS, { method: "POST", body: params || {} }),

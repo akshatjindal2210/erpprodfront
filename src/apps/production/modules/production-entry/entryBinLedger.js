@@ -1,6 +1,6 @@
 /**
  * Production Entry bins — split OK qty, validate, save id:qty on entry, build live bin_flow.
- * Backend apply/reverse also appends PE ledger rows on prod_bin_transaction (bindocno = entry).
+ * Backend apply/reverse appends PE rows to prod_bin_tx_log (source=production_entry, sourceref=PE).
  */
 
 function normBins(bins) {

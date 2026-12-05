@@ -4,7 +4,7 @@ import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 
 /**
- * Bin scan from process stage → prod_bin_transaction columns:
+ * Bin scan from process stage → live tray / bin_flow (log → prod_bin_tx_log):
  * - START → Output bin(s)  → end_bin (+OK assign)
  * - MID   → Input + Output → start_bin + end_bin (transfer)
  * - END   → Input bin(s)   → start_bin (−OK relieve)

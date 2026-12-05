@@ -92,7 +92,6 @@ export const ENDPOINTS = {
     BIN_OPTIONS: "/production/entry/bin-options",
     BINS: "/production/entry/bins",
     I4QTY: "/production/entry/i4qty",
-    LOG: "/production/entry/log",
     CREATE: "/production/entry/create",
     UPDATE: "/production/entry/update",
     APPROVE: "/production/entry/approve",
@@ -100,6 +99,7 @@ export const ENDPOINTS = {
   },
   BIN_MANAGE: {
     LIST: "/production/bin-manage/list",
+    TX_LOG: "/production/bin-manage/tx-log",
     PENDING: "/production/bin-manage/pending",
     REPORT_SUMMARY: "/production/bin-manage/report/summary",
     REPORT_BINS: "/production/bin-manage/report/bins",

@@ -77,7 +77,7 @@ export default function ToolingPage() {
                     module="production_tooling"
                     action="authorize"
                     variant="outline"
-                    label="Accept"
+                    label="Mark Available"
                     icon={Wrench}
                     disabled={!toolingSelection}
                     onClick={() => toolingTabRef.current?.openAction()}

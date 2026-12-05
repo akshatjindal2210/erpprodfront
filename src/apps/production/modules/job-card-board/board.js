@@ -662,7 +662,7 @@ export function sumMachineLoad(cards = [], hoursPerShift = SHIFT_HOURS) {
  * Display source of truth = BE `/plan/shift-op/get` (attribute:true).
  * This FE copy is fallback + interactive add helpers only.
  *
- * Per occupied cell (prod_plan_manpower date+shift already exists):
+ * Per occupied cell (prod_plan_mp date+shift already exists):
  *   shiftHrs = Settings shift.hours
  *   remain   = plan need − logged  (carried across cells on this machine)
  *   paint    = min(cellLeft, remain, sliceLeft)   // never exceed cellLeft

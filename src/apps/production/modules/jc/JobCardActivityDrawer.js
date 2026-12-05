@@ -87,7 +87,7 @@ export default function JobCardActivityDrawer({ card, onClose }) {
         <p className="py-8 text-center text-xs text-slate-500 font-semibold px-4">
           {titleNo
             ? "No activity recorded for this job card yet."
-            : "No activity yet for this stub. New Accepts log here; older stubs may be empty until you save the job card."}
+            : "No activity yet for this job card. New Accepts log here; it may stay empty until you save the job card."}
         </p>
       ) : (
         <>

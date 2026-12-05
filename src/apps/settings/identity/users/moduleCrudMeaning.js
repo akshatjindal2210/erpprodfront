@@ -12,11 +12,11 @@ import { PORTAL_APP_GROUPS } from "@/config/portalNavRegistry";
 
 /** Standard meaning when a module is not remapped. */
 export const DEFAULT_CRUD_FLAGS = {
-  view: "Open / list the screen",
-  add: "Create new record",
-  edit: "Change existing record",
-  delete: "Delete / remove record",
-  authorize: "Approve / authorize",
+  view: "View",
+  add: "Add",
+  edit: "Edit",
+  delete: "Delete",
+  authorize: "Approve",
 };
 
 /** @typedef {{ view?: string, add?: string, edit?: string, delete?: string, authorize?: string }} CrudFlags */
@@ -37,35 +37,13 @@ export const DEFAULT_CRUD_FLAGS = {
 /** @type {ModulePermEntry[]} */
 export const MODULE_PERM_DICTIONARY = [
   {
-    module: "invoice_receiving",
-    app: "ims",
-    label: "Invoice Receiving",
-    screen: "IMS → Invoice Receiving (Pending / Register)",
-    route: "/ims/dashboard/invoice-receiving",
-    connected: ["Gate Entry (OUT)", "documents / receiving attachments"],
-    flags: {
-      view: "Open Pending / Register list",
-      add: "New — first receive (Pending)",
-      edit: "Edit file / remarks (after receive)",
-      delete: "Clear receiving → return to Pending",
-      authorize: "Approve received bill",
-    },
-    note: "Add and Edit are separate. Add alone must not show the Edit action.",
-  },
-  {
     module: "production_sequence",
     app: "production",
     label: "Production Sequence",
     screen: "Production → Planning → Sequence (Board)",
     route: "/production/dashboard/production-planning/board",
     connected: ["prod_plan", "prod_plan_log", "Maintain Job Card", "Manpower"],
-    flags: {
-      view: "Open Board",
-      add: "Start · Complete",
-      edit: "Hold · Extend · move / reorder",
-      delete: "Register Delete = step back one stage",
-      authorize: "Accept / Reject Hold·Extend (+ Approve on save)",
-    },
+    flags: { ...DEFAULT_CRUD_FLAGS },
     note: "FIFO required; prior stage must be Complete. Only Super Admin may skip the PE quantity gate.",
   },
   {
@@ -75,13 +53,7 @@ export const MODULE_PERM_DICTIONARY = [
     screen: "Production → Planning → Manpower",
     route: "/production/dashboard/production-planning/calendar",
     connected: ["prod_plan_mp", "Sequence", "special: calendar_mp_today"],
-    flags: {
-      view: "Open calendar",
-      add: "New manpower slot",
-      edit: "Change manpower",
-      delete: "Remove segment",
-      authorize: "— not used",
-    },
+    flags: { ...DEFAULT_CRUD_FLAGS, authorize: "— not used" },
     note: "Today / running shift requires special Calendar MP Today (or Super Admin).",
     specialKeys: ["production.calendar_mp_today"],
   },
@@ -92,13 +64,7 @@ export const MODULE_PERM_DICTIONARY = [
     screen: "Production → Planning → Table",
     route: "/production/dashboard/production-planning/table",
     connected: ["prod_plan", "Maintain Job Card", "Sequence"],
-    flags: {
-      view: "View plan lines",
-      add: "— not used (create JC on Maintain Job Card)",
-      edit: "Edit plan line",
-      delete: "Delete plan line",
-      authorize: "— not used",
-    },
+    flags: { ...DEFAULT_CRUD_FLAGS, add: "— not used", authorize: "— not used" },
     note: "New JC and Approve are handled on Maintain Job Card and Sequence.",
   },
   {
@@ -108,13 +74,7 @@ export const MODULE_PERM_DICTIONARY = [
     screen: "Production → Maintain Job Card",
     route: "/production/dashboard/job-card",
     connected: ["prod_jc", "prod_plan", "ims_shortage", "Sequence", "special: jc_create_duplicate"],
-    flags: {
-      view: "Open list / drawer",
-      add: "New JC / Accept stub",
-      edit: "Change numbered JC",
-      delete: "Delete / Cancelled → Pending",
-      authorize: "Approve JC (appears on Board)",
-    },
+    flags: { ...DEFAULT_CRUD_FLAGS },
     note: "Duplicate / Force New requires special JC Duplicate (or Super Admin).",
     specialKeys: ["production.jc_create_duplicate"],
   },
@@ -125,13 +85,7 @@ export const MODULE_PERM_DICTIONARY = [
     screen: "Production → Production Entry",
     route: "/production/dashboard/production-entry",
     connected: ["prod_entry", "bins", "special: pe_completed_jc"],
-    flags: {
-      view: "Open PE list",
-      add: "New PE",
-      edit: "Edit PE (approval included here)",
-      delete: "Delete PE",
-      authorize: "— not used (approve via Edit)",
-    },
+    flags: { ...DEFAULT_CRUD_FLAGS, authorize: "— not used" },
     note: "Authorize may be granted on the user, but PE has no separate Approve button.",
     specialKeys: ["production.pe_completed_jc"],
   },

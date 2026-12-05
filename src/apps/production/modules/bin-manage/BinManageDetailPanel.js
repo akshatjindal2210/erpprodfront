@@ -30,7 +30,7 @@ function Field({ label, value, mono = false, tone = "text-slate-800" }) {
 const CARD = "rounded-xl border border-slate-200 bg-white px-4 py-3";
 
 /**
- * Register (prod_bin_transaction) / live bin detail — used by View drawer and Edit drawer.
+ * Register (prod_bin_tx) / live bin detail — used by View drawer and Edit drawer.
  * hideRemark: Edit renders its own remark textarea below.
  */
 export default function BinManageDetailPanel({ row, kind = "register", hideRemark = false }) {
@@ -76,7 +76,7 @@ export default function BinManageDetailPanel({ row, kind = "register", hideRemar
     );
   }
 
-  /* ---------- Register row (prod_bin_transaction) — IMS Manage Tray "Linked" list style ---------- */
+  /* ---------- Register row (prod_bin_tx) — IMS Manage Tray "Linked" list style ---------- */
   const type = String(d?.type || "").toLowerCase();
   const inCode = data.start_code || d.inbin || null;
   const outCode = data.end_code || d.outbin || null;

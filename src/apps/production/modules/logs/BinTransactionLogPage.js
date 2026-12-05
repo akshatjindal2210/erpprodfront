@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { History, RefreshCcw } from "lucide-react";
 import { toast } from "react-toastify";
+import AppListFooter, { FOOTER_TEXT_CLASS, buildTransactionLogFooterLabel } from "@/ui/common/list/listPageFooter";
 import DataTable from "@/ui/primitives/DataTable";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
@@ -15,38 +16,24 @@ import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_DATE, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
-import ActivityLogModuleEntityCell from "@/ui/common/list/ActivityLogModuleEntityCell";
-import ActivityLogDetailPills, { entryLogPills, entryLogTitle } from "@/ui/common/list/ActivityLogDetailPills";
-import { entryService } from "@/apps/production/lib/services/entry";
+import { binManageService } from "@/apps/production/lib/services/binManage";
+import {
+  BIN_TX_SOURCES,
+  BIN_TX_TYPES,
+  binTxBinText,
+  binTxDetailText,
+  binTxJcText,
+  binTxQtyDisplay,
+  binTxSourceLabel,
+  getBinTxTypeBadgeClass,
+  resolveBinTxTypeLabel,
+} from "@/apps/production/lib/utils/prodBinTransactionVisuals";
 
-const MOD = "production_entry";
-const LIST_PAGE_SIZE = 1000;
+const MOD = "production_bin_manage";
+const LIST_PAGE_SIZE = 500;
 const DISPLAY_CHUNK = 100;
 
-const TYPE_LABEL = {
-  create: "Create",
-  update: "Update",
-  delete: "Delete",
-  bin: "Bin",
-};
-
-const TYPE_BADGE = {
-  create: "bg-violet-50 text-violet-700 border-violet-200",
-  update: "bg-sky-50 text-sky-700 border-sky-200",
-  delete: "bg-rose-50 text-rose-700 border-rose-200",
-  bin: "bg-indigo-50 text-indigo-700 border-indigo-200",
-};
-
-function typeLabel(t) {
-  const key = String(t || "").toLowerCase();
-  return TYPE_LABEL[key] || key || "—";
-}
-
-function typeBadgeClass(t) {
-  return TYPE_BADGE[String(t || "").toLowerCase()] || "bg-slate-50 text-slate-600 border-slate-200";
-}
-
-export default function ProductionEntryLogPage() {
+export default function BinTransactionLogPage() {
   const canAccess = useCanAccess();
   const viewAccess = useMemo(() => canAccess(MOD, "view"), [canAccess]);
   const [viewMode, handleViewMode] = useViewMode();
@@ -56,15 +43,17 @@ export default function ProductionEntryLogPage() {
   const [params, setParams] = useState({
     fromDate: dateDefaults.from,
     toDate: dateDefaults.to,
-    sortKey: "datec",
+    sortKey: "created_at",
     sortDir: "desc",
   });
   const [tempSearch, setTempSearch] = useState("");
+  const [journeyInput, setJourneyInput] = useState("");
+  const [appliedJourney, setAppliedJourney] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [allRows, setAllRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [displayLimit, setDisplayLimit] = useState(DISPLAY_CHUNK);
-  const [expandedId, setExpandedId] = useState(null);
 
   useEffect(() => {
     if (!dateDefaults.from && !dateDefaults.to) return;
@@ -75,8 +64,12 @@ export default function ProductionEntryLogPage() {
     }));
   }, [dateDefaults.from, dateDefaults.to]);
 
+  const journeyTyping = Boolean(String(journeyInput ?? "").trim());
+  const isJourneyMode = Boolean(String(appliedJourney ?? "").trim());
+
   const fetchRows = useCallback(async () => {
-    if (!params.fromDate && !params.toDate) {
+    const journey = String(appliedJourney ?? "").trim();
+    if (!journey && !params.fromDate && !params.toDate) {
       setAllRows([]);
       setLoading(false);
       return;
@@ -85,28 +78,35 @@ export default function ProductionEntryLogPage() {
     setLoading(true);
     try {
       const { data } = await fetchAllListPages(async (page, limit) => {
-        const body = await entryService.getLog({
+        const body = await binManageService.getTxLog({
           page,
           limit,
-          filters: {
-            ...(params.fromDate && { fromDate: params.fromDate }),
-            ...(params.toDate && { toDate: params.toDate }),
-          },
+          filters: journey
+            ? {
+                journey,
+                type: typeFilter || null,
+                source: sourceFilter || null,
+              }
+            : {
+                type: typeFilter || null,
+                source: sourceFilter || null,
+                from_date: params.fromDate || null,
+                to_date: params.toDate || null,
+              },
         });
         return { data: body?.data ?? [], total: body?.total ?? 0 };
       }, LIST_PAGE_SIZE);
       if (gen !== loadGen.current) return;
       setAllRows(data);
       setDisplayLimit(DISPLAY_CHUNK);
-      setExpandedId(null);
     } catch (err) {
       if (gen !== loadGen.current) return;
-      toast.error(err?.message || "Unable to load production log.");
+      toast.error(err?.message || "Unable to load Bin Transaction Log.");
       setAllRows([]);
     } finally {
       if (gen === loadGen.current) setLoading(false);
     }
-  }, [params.fromDate, params.toDate]);
+  }, [params.fromDate, params.toDate, typeFilter, sourceFilter, appliedJourney]);
 
   useEffect(() => {
     void fetchRows();
@@ -114,19 +114,30 @@ export default function ProductionEntryLogPage() {
 
   useEffect(() => {
     setDisplayLimit(DISPLAY_CHUNK);
-    setExpandedId(null);
-  }, [tempSearch, typeFilter]);
+  }, [tempSearch]);
 
   const filteredItems = useMemo(() => {
-    const typed = typeFilter
-      ? allRows.filter((r) => String(r.type || "").toLowerCase() === typeFilter)
-      : allRows;
-    const searched = applyClientSearch(typed, tempSearch);
+    const searched = applyClientSearch(allRows, tempSearch, {
+      getParts: (row) => [
+        row.docno,
+        row.type,
+        row.pjobcardno,
+        row.startcode,
+        row.endcode,
+        row.qty,
+        row.note,
+        row.userc,
+        binTxSourceLabel(row),
+        binTxDetailText(row),
+        binTxQtyDisplay(row).text,
+      ],
+    });
     return sortRowsByKey(searched, params.sortKey, params.sortDir);
-  }, [allRows, tempSearch, typeFilter, params.sortKey, params.sortDir]);
+  }, [allRows, tempSearch, params.sortKey, params.sortDir]);
 
   const rows = useMemo(() => filteredItems.slice(0, displayLimit), [filteredItems, displayLimit]);
   const totalItems = filteredItems.length;
+  const hasActiveSearch = Boolean(String(tempSearch ?? "").trim());
 
   const handleLoadMore = useCallback(() => {
     if (!loading && rows.length < totalItems) {
@@ -137,44 +148,68 @@ export default function ProductionEntryLogPage() {
   const extraFilters = useMemo(
     () => [
       {
-        label: "Action",
+        type: "text",
+        label: "Journey",
+        placeholder: "JC, bin code, or PE #",
+        value: journeyInput,
+        onChange: setJourneyInput,
+      },
+      {
+        label: "Type",
         key: "type",
         value: typeFilter,
-        variant: "quick",
         options: [
-          { label: "All Actions", value: "" },
-          { label: "Create", value: "create" },
-          { label: "Update", value: "update" },
-          { label: "Delete", value: "delete" },
+          { label: "All types", value: "" },
+          { label: "Assign", value: BIN_TX_TYPES.ASSIGN },
+          { label: "Transfer", value: BIN_TX_TYPES.TRANSFER },
+          { label: "Relieve", value: BIN_TX_TYPES.RELIEVE },
+          { label: "Location", value: BIN_TX_TYPES.LOCATION },
+          { label: "Delete", value: BIN_TX_TYPES.DELETE },
+        ],
+      },
+      {
+        label: "Source",
+        key: "source",
+        value: sourceFilter,
+        options: [
+          { label: "All sources", value: "" },
+          { label: "Production Entry", value: BIN_TX_SOURCES.PRODUCTION_ENTRY },
+          { label: "Bin Manage", value: BIN_TX_SOURCES.BIN_MANAGE },
         ],
       },
     ],
-    [typeFilter]
+    [journeyInput, typeFilter, sourceFilter]
   );
 
   const handleFilterApply = (data) => {
+    const journey = String(journeyInput ?? "").trim();
     if (data?.type !== undefined) setTypeFilter(String(data.type || ""));
-    const nextFrom = data?.fromDate ?? params.fromDate;
-    const nextTo = data?.toDate ?? params.toDate;
-    const datesChanged = nextFrom !== params.fromDate || nextTo !== params.toDate;
+    if (data?.source !== undefined) setSourceFilter(String(data.source || ""));
     setDisplayLimit(DISPLAY_CHUNK);
-    if (!datesChanged && data?.type !== undefined) return;
+    if (journey) {
+      setAppliedJourney(journey);
+      return;
+    }
+    setAppliedJourney("");
     setParams((prev) => ({
       ...prev,
-      fromDate: nextFrom,
-      toDate: nextTo,
+      fromDate: data?.fromDate ?? prev.fromDate,
+      toDate: data?.toDate ?? prev.toDate,
     }));
   };
 
   const handleReset = () => {
     setTempSearch("");
+    setJourneyInput("");
+    setAppliedJourney("");
     setTypeFilter("");
+    setSourceFilter("");
     setDisplayLimit(DISPLAY_CHUNK);
     setParams((prev) => ({
       ...prev,
       fromDate: dateDefaults.from,
       toDate: dateDefaults.to,
-      sortKey: "datec",
+      sortKey: "created_at",
       sortDir: "desc",
     }));
   };
@@ -194,71 +229,93 @@ export default function ProductionEntryLogPage() {
         },
       ],
       [
-        "Action",
+        "Type",
         "type",
         (v) => (
-          <span className={`px-2 py-0.5 border text-[9px] font-black uppercase tracking-widest ${typeBadgeClass(v)}`}>
-            {typeLabel(v)}
+          <span className={`px-2 py-0.5 border text-[9px] font-bold uppercase tracking-widest ${getBinTxTypeBadgeClass(v)}`}>
+            {resolveBinTxTypeLabel(v)}
           </span>
         ),
-        { width: "100px", align: "center", copyValue: (row) => typeLabel(row.type) },
+        { width: "100px", align: "center", copyValue: (row) => resolveBinTxTypeLabel(row.type) },
       ],
       [
-        "Module / Entity",
-        "entrydoc",
+        "JC",
+        "pjobcardno",
         (_v, row) => (
-          <ActivityLogModuleEntityCell
-            row={row}
-            appType="production"
-            moduleKey="production_entry"
-            moduleLabel="Entry"
-            refValue={row.entrydoc != null ? String(row.entrydoc) : null}
-          />
+          <span className="font-mono text-[10px] font-bold text-slate-800">{binTxJcText(row)}</span>
         ),
-        {
-          width: "160px",
-          copyValue: (row) => (row.entrydoc != null ? `Entry REF: ${row.entrydoc}` : "Entry"),
-        },
+        { width: "120px", copyValue: (row) => binTxJcText(row) },
       ],
       [
-        "Details",
-        "summary",
+        "Bin",
+        "endcode",
+        (_v, row) => (
+          <span className={`${IMS_TABLE_CELL_TEXT} font-mono leading-snug`}>{binTxBinText(row)}</span>
+        ),
+        { width: "160px", wrap: true, sortable: false, copyValue: (row) => binTxBinText(row) },
+      ],
+      [
+        "Qty",
+        "qty",
         (_v, row) => {
-          const isOpen = expandedId === row.docno;
-          const pills = entryLogPills(row);
-          return (
-            <ActivityLogDetailPills
-              title={entryLogTitle(row)}
-              pills={pills}
-              open={isOpen}
-              onToggle={() => setExpandedId(isOpen ? null : row.docno)}
-            />
-          );
+          const q = binTxQtyDisplay(row);
+          return <span className={q.className}>{q.text}</span>;
         },
         {
-          width: "360px",
-          wrap: true,
-          copyValue: (row) => row.summary || entryLogTitle(row),
+          width: "88px",
+          align: "right",
+          copyValue: (row) => binTxQtyDisplay(row).text,
         },
       ],
       [
-        "Created By",
+        "Source",
+        "source",
+        (_v, row) => <span className={IMS_TABLE_CELL_TEXT}>{binTxSourceLabel(row)}</span>,
+        { width: "150px", sortable: false, copyValue: (row) => binTxSourceLabel(row) },
+      ],
+      [
+        "By",
         "userc",
         (v) => <span className={IMS_TABLE_CELL_TEXT}>{v || "—"}</span>,
         { width: "120px" },
       ],
       [
-        "Created At",
-        "datec",
-        (v) => <span className={IMS_TABLE_CELL_DATE}>{v ? formatDateTime(v) : "—"}</span>,
-        { width: "150px" },
+        "At",
+        "created_at",
+        (v, row) => (
+          <span className={IMS_TABLE_CELL_DATE}>{formatDateTime(v || row?.datec)}</span>
+        ),
+        {
+          width: "150px",
+          copyValue: (row) => {
+            const t = formatDateTime(row.created_at || row.datec);
+            return t === "—" ? "" : t;
+          },
+        },
       ],
     ],
-    [expandedId]
+    []
+  );
+
+  const footerCountLabel = useMemo(
+    () =>
+      buildTransactionLogFooterLabel({
+        isUniqueView: false,
+        hasActiveSearch,
+        isUniquePerLog: false,
+        shown: rows.length,
+        total: totalItems,
+        loadedCount: allRows.length,
+        uniqueSourceLogCount: 0,
+        isJourneyMode,
+        entitySingular: "bin",
+        entityPlural: "bins",
+      }),
+    [hasActiveSearch, rows.length, totalItems, allRows.length, isJourneyMode]
   );
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
-    moduleName: "Production Log",
+    moduleName: "Bin Transaction Log",
     rows,
     headers: HEADERS,
     onExport: async () => filteredItems,
@@ -274,7 +331,7 @@ export default function ProductionEntryLogPage() {
                 type="button"
                 onClick={() => void fetchRows()}
                 disabled={loading}
-                className="h-9 shrink-0 px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60 touch-manipulation"
+                className="h-8 px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
                 aria-label="Refresh"
               >
                 <RefreshCcw size={14} className={`shrink-0 ${loading ? "animate-spin text-indigo-600" : ""}`} aria-hidden />
@@ -287,6 +344,7 @@ export default function ProductionEntryLogPage() {
                 exporting={exporting}
                 disabled={loading || exportDisabled}
                 onExport={handleExport}
+                viewToggleClassName="h-8"
               />
             }
           />
@@ -294,18 +352,18 @@ export default function ProductionEntryLogPage() {
 
         <ListPageFilterStrip>
           <DateRangeFilter
-            key={`${params.fromDate}-${params.toDate}-${typeFilter}`}
+            key={`${params.fromDate}-${params.toDate}-${typeFilter}-${sourceFilter}-${appliedJourney}`}
             fromDate={params.fromDate}
             toDate={params.toDate}
+            dateDisabled={journeyTyping}
             extraFilters={extraFilters}
             onApply={handleFilterApply}
             onReset={handleReset}
             searchValue={tempSearch}
             onSearchChange={setTempSearch}
-            searchPlaceholder="Search by user, entry, action, or change"
-            searchLabel="Quick Search"
-            searchVariant="quick"
-            applyOnSearchEnter
+            searchPlaceholder="Search JC, bin, PE, type…"
+            searchLabel="Search"
+            applyOnSearchEnter={false}
             applyExtrasOnChange={false}
             minDate={dateDefaults.minDate}
             maxDate={dateDefaults.maxDate}
@@ -329,27 +387,23 @@ export default function ProductionEntryLogPage() {
             sortKey={params.sortKey}
             sortDir={params.sortDir}
             showSelection={false}
-            getRowId={(r) => r.docno}
+            idKey="docno"
             emptyIcon={History}
-            emptyMessage="No production log records found"
+            emptyMessage="No bin transactions found"
             onLoadMore={handleLoadMore}
             hasMore={rows.length < totalItems}
             totalItems={totalItems}
             cardConfig={{
               titleKey: "userc",
               badgeIndices: [1],
-              detailIndices: [2, 3],
-              footerKey: "datec",
+              detailIndices: [2, 3, 4, 5],
+              footerKey: "created_at",
               className: "rounded-none border border-slate-200 shadow-none",
             }}
           />
         </div>
 
-        <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Showing {rows.length} of {totalItems} Production Logs
-          </span>
-        </div>
+        <AppListFooter leftContent={<span className={FOOTER_TEXT_CLASS}>{footerCountLabel}</span>} />
       </div>
     </div>
   );

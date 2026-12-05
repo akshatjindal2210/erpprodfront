@@ -38,7 +38,7 @@ export const PRODUCTION_NAV_REGISTRY = [
     module: null,
     subItems: [
       { id: "production-activity-logs", name: "Activity Logs", icon: <History size={14} />, href: ROUTES.PRODUCTION_ACTIVITY_LOGS, module: "production_activity_logs" },
-      { id: "production-entry-logs", name: "Production Log", icon: <History size={14} />, href: ROUTES.PRODUCTION_ENTRY_LOGS, module: "production_entry" },
+      { id: "production-bin-logs", name: "Bin Transaction Log", icon: <Package size={14} />, href: ROUTES.PRODUCTION_BIN_LOGS, module: "production_bin_manage" },
     ],
   },
 ];

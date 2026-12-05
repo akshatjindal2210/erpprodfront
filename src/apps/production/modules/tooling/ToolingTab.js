@@ -29,7 +29,7 @@ const ROW_TONE = {
 };
 const rowTone = (row) => ROW_TONE[row.tooling] || ROW_TONE.status[row.status] || "";
 
-/** Production → Tooling — Pending: Accept only (no Reject / No on this tab). */
+/** Production → Tooling — Pending: Mark Available only (no Reject / No on this tab). Multi-select OK. */
 const ToolingTab = forwardRef(function ToolingTab(
   { surface = "pending", refreshKey = 0, active = true, viewMode = "table", onDataChange, onSelectionChange },
   ref
@@ -52,15 +52,26 @@ const ToolingTab = forwardRef(function ToolingTab(
     showRemark: false,
     showTooling: true,
     toolingModule: true,
+    multiSelect: !isRegister,
     onDataChange,
   });
-  const { selectedRow } = list;
+  const { selectedRow, selectedRows } = list;
+  const actionRows = useMemo(() => {
+    if (isRegister) return selectedRow ? [selectedRow] : [];
+    return (selectedRows || []).filter(Boolean);
+  }, [isRegister, selectedRow, selectedRows]);
 
   useEffect(() => {
-    onSelectionChange?.(selectedRow);
-  }, [selectedRow, onSelectionChange]);
+    if (isRegister) {
+      onSelectionChange?.(selectedRow);
+      return;
+    }
+    const rows = actionRows;
+    onSelectionChange?.(rows.length ? (rows.length === 1 ? rows[0] : { _multi: true, count: rows.length, rows }) : null);
+  }, [isRegister, selectedRow, actionRows, onSelectionChange]);
 
-  const openAction = () => (selectedRow ? setDrawerOpen(true) : toast.info("Select a prime item first."));
+  const openAction = () =>
+    actionRows.length ? setDrawerOpen(true) : toast.info("Select a prime item first.");
   const openDelete = () => (selectedRow ? setDeleteItem(selectedRow) : toast.info("Select a register row to delete."));
   useImperativeHandle(ref, () => ({ openAction, openDelete }));
 
@@ -70,7 +81,7 @@ const ToolingTab = forwardRef(function ToolingTab(
     selectedId: list.selected,
     getSelectedRow: () => selectedRow,
     openApprove: !isRegister ? openAction : null,
-    canApproveSelection: () => Boolean(!isRegister && selectedRow),
+    canApproveSelection: () => Boolean(!isRegister && actionRows.length),
     approveBlockedMessage: "Select a prime item first.",
     openDelete: isRegister ? (row) => setDeleteItem(row) : null,
     canDeleteSelection: () => Boolean(isRegister && selectedRow),
@@ -138,7 +149,7 @@ const ToolingTab = forwardRef(function ToolingTab(
 
       {drawerOpen ? (
         <ToolingActionDrawer
-          item={selectedRow}
+          items={actionRows}
           onClose={() => setDrawerOpen(false)}
           onSaved={() => {
             setDrawerOpen(false);
@@ -172,20 +183,52 @@ const ToolingTab = forwardRef(function ToolingTab(
 
 export default ToolingTab;
 
-function ToolingActionDrawer({ item, onClose, onSaved }) {
+function ToolingActionDrawer({ items, onClose, onSaved }) {
+  const list = useMemo(() => {
+    const seen = new Set();
+    return (Array.isArray(items) ? items : []).filter((r) => {
+      const key = String(r?.prime_key || "");
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [items]);
   const [remark, setRemark] = useState("");
   const [saving, setSaving] = useState(false);
-  if (!item) return null;
+  if (!list.length) return null;
 
+  const single = list.length === 1 ? list[0] : null;
   const close = () => !saving && onClose();
 
   const submit = async () => {
     if (saving) return;
     setSaving(true);
     try {
-      const res = await toolingService.save(item.prime_key, true, remark.trim() || undefined);
-      if (res?.success === false) throw new Error(res?.message);
-      toast.success(res?.message || "Done.");
+      const note = remark.trim() || undefined;
+      let ok = 0;
+      const failed = [];
+      for (const row of list) {
+        try {
+          const res = await toolingService.save(row.prime_key, true, note);
+          if (res?.success === false) throw new Error(res?.message);
+          ok += 1;
+        } catch (err) {
+          failed.push({ code: row.prime_item_code || row.prime_key, message: err?.message });
+        }
+      }
+      if (!ok && failed.length) {
+        throw new Error(failed[0]?.message || "Action failed.");
+      }
+      if (failed.length) {
+        const codes = failed
+          .map((f) => f.code)
+          .slice(0, 8)
+          .join(", ");
+        const more = failed.length > 8 ? ` +${failed.length - 8}` : "";
+        toast.warning(`Marked available ${ok} of ${list.length}. Failed: ${codes}${more}.`);
+      } else {
+        toast.success(list.length === 1 ? "Marked available." : `Marked available ${ok}.`);
+      }
       onSaved();
     } catch (err) {
       toast.error(err?.message || "Action failed.");
@@ -199,8 +242,12 @@ function ToolingActionDrawer({ item, onClose, onSaved }) {
       isOpen
       onClose={close}
       onSubmit={() => void submit()}
-      title="Accept Tooling"
-      description={item.prime_item_code ? `Prime item ${item.prime_item_code}` : undefined}
+      title="Mark Available"
+      description={
+        single?.prime_item_code
+          ? `Prime item ${single.prime_item_code}`
+          : `${list.length} selected`
+      }
       maxWidth="max-w-2xl"
       footer={
         <div className={IMS_DRAWER_FOOTER_WRAP}>
@@ -215,20 +262,43 @@ function ToolingActionDrawer({ item, onClose, onSaved }) {
             className={IMS_DRAWER_BTN_APPROVE}
           >
             {saving ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle size={18} />}
-            Accept
+            {list.length > 1 ? `Mark Available ${list.length}` : "Mark Available"}
           </button>
         </div>
       }
     >
       <div className="space-y-3 pb-2">
-        <DrawerSection title="Prime Item Details" bar="bg-indigo-500">
-          <PrimeItemSummary item={item} compact />
-        </DrawerSection>
+        {single ? (
+          <DrawerSection title="Prime Item Details" bar="bg-indigo-500">
+            <PrimeItemSummary item={single} compact />
+          </DrawerSection>
+        ) : (
+          <DrawerSection title="Selected Prime Items" bar="bg-indigo-500">
+            <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+              {list.map((row) => (
+                <div key={row.id || row.prime_key} className="flex items-start justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12px] font-bold uppercase text-slate-800 truncate">
+                      {row.prime_item_code || "—"}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{row.prime_item_desc || "—"}</div>
+                  </div>
+                  <div className="shrink-0 text-[11px] font-bold tabular-nums text-slate-700">
+                    {Number(row.total_qty ?? row.qty ?? 0).toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </DrawerSection>
+        )}
 
         <div className="pt-1 space-y-4">
           <div className="flex items-center gap-2 rounded-sm border border-emerald-200 bg-emerald-50/80 px-3 py-2">
             <CheckCircle size={16} className="text-emerald-600 shrink-0" />
-            <p className="text-[11px] font-semibold text-emerald-800">Pending — save as tooling <span className="uppercase">Yes</span> (Reject is not available on this tab).</p>
+            <p className="text-[11px] font-semibold text-emerald-800">
+              Pending — save as tooling <span className="uppercase">Yes</span>
+              {list.length > 1 ? ` for ${list.length} items` : ""} (Reject is not available on this tab).
+            </p>
           </div>
 
           <FormTextarea

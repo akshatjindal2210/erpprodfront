@@ -24,7 +24,7 @@ import DataTable from "@/ui/primitives/DataTable";
 import ActionButton from "@/ui/primitives/ActionButton";
 import InvoiceReceivingModal from "./InvoiceReceivingModal";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
-import { canIrApproveRow, canIrClearReceivingRow, canIrEditOnPendingTab, canIrEditOnRegisterTab, formatImsErpScalar, formatIrDateTime, getIrPendingRowClassName, hasIrReceivingFile, irRemarksDisplay, isImsErpNullLiteral, isIrApproved, isIrAwaitingReceive, filterIrRegisterRows, isIrReceivedNotApproved, mergeIrPendingRows, parseImsIrDateTime } from "./invoiceReceivingUtils";
+import { canIrApproveRow, canIrClearReceivingRow, canIrEditOnRegisterTab, formatImsErpScalar, formatIrDateTime, getIrPendingRowClassName, hasIrReceivingFile, irRemarksDisplay, isImsErpNullLiteral, isIrApproved, filterIrRegisterRows, mergeIrPendingRows, parseImsIrDateTime } from "./invoiceReceivingUtils";
 /* Re-enable with Attachments column:
 import FilePreviewLink from "@/ui/common/system/FilePreviewLink";
 import { irReceivingFilePaths, publicUploadHref, receivingFileLabel } from "./invoiceReceivingUtils";
@@ -229,7 +229,7 @@ export default function InvoiceReceivingPage() {
   const editAccess = useMemo(() => canAccess(MODULE, "edit"), [canAccess]);
   const authorizeAccess = useMemo(() => canAccess(MODULE, "authorize"), [canAccess]);
   const deleteAccess = useMemo(() => canAccess(MODULE, "delete"), [canAccess]);
-  /** Add = first receive (New). Edit / Approve stay separate — Add alone must not show Edit. */
+  /** Add = New + Pending update until approved. Edit = approved Register. */
   const canReceiveNew = useMemo(() => Boolean(addAccess?.allowed), [addAccess]);
   const canEditUpload = useMemo(() => Boolean(editAccess?.allowed), [editAccess]);
   const newToolbarAction = "add";
@@ -328,9 +328,15 @@ export default function InvoiceReceivingPage() {
     [filteredRows, selected, getRowId]
   );
 
+  /** New: any Pending (not approved) bill. */
+  const canNewSelection = useCallback(() => {
+    if (!isPending || !canReceiveNew || !selectedRecord) return false;
+    return !isIrApproved(selectedRecord);
+  }, [isPending, canReceiveNew, selectedRecord]);
+
+  /** Edit: approved Register only. */
   const canEditSelection = useCallback(() => {
-    if (!canEditUpload || !selectedRecord) return false;
-    if (isPending) return canIrEditOnPendingTab(selectedRecord);
+    if (!canEditUpload || !selectedRecord || isPending) return false;
     return canIrEditOnRegisterTab(selectedRecord);
   }, [canEditUpload, selectedRecord, isPending]);
 
@@ -343,15 +349,15 @@ export default function InvoiceReceivingPage() {
       }
       if (mode === "add") {
         if (!isPending) {
-          toast.info("First receive is only from Pending (New). After that use Edit; Approve stays on Pending.");
+          toast.info("New is only on Pending.");
           return;
         }
         if (!canReceiveNew) {
           toast.info("No permission to receive.");
           return;
         }
-        if (isIrReceivedNotApproved(target) || isIrApproved(target)) {
-          toast.info("This bill is already received. Use Edit or Approve on Pending.");
+        if (isIrApproved(target)) {
+          toast.info("Already approved. Use Edit on Register.");
           return;
         }
       }
@@ -365,7 +371,7 @@ export default function InvoiceReceivingPage() {
           return;
         }
         if (!hasIrReceivingFile(target)) {
-          toast.info("Upload attachment first (New / Edit), then approve.");
+          toast.info("Upload attachment first (New), then approve.");
           return;
         }
         if (isIrApproved(target)) {
@@ -378,12 +384,8 @@ export default function InvoiceReceivingPage() {
           toast.info("No permission to edit.");
           return;
         }
-        if (isPending && !canIrEditOnPendingTab(target)) {
-          toast.info("Use New to receive this bill first.");
-          return;
-        }
-        if (!isPending && !canIrEditOnRegisterTab(target)) {
-          toast.info("Only authorized (approved) bills can be edited on Register.");
+        if (isPending || !canIrEditOnRegisterTab(target)) {
+          toast.info("Edit is for approved bills on Register.");
           return;
         }
       }
@@ -447,13 +449,13 @@ export default function InvoiceReceivingPage() {
       else if (selectedRecord && !hasIrReceivingFile(selectedRecord)) toast.info("Receive attachments first (New / Edit).");
       else toast.info("Select a received bill pending approval.");
     },
-    canOpenNew: () => isPending && canReceiveNew && (!selectedRecord || isIrAwaitingReceive(selectedRecord)),
-    onNewBlocked: () => toast.info(isPending ? "Select a bill not yet received, or use Edit if already received." : "Switch to Pending to receive."),
+    canOpenNew: canNewSelection,
+    onNewBlocked: () => toast.info(isPending ? "Select a Pending bill for New." : "Switch to Pending for New."),
     canEditSelection,
     onEditBlocked: () => {
       if (!canEditUpload) toast.info("No permission to edit.");
-      else if (isPending) toast.info("Select a received bill on Pending, or use New for first receive.");
-      else toast.info("Select an authorized bill on Register.");
+      else if (isPending) toast.info("Edit is on Register after approve.");
+      else toast.info("Select an approved bill on Register.");
     },
     openDelete: openDeleteModal,
     canDeleteSelection,
@@ -615,7 +617,7 @@ export default function InvoiceReceivingPage() {
                     action={newToolbarAction}
                     label="New"
                     icon={Plus}
-                    disabled={!isPending || !selectedRecord || !isIrAwaitingReceive(selectedRecord)}
+                    disabled={!canNewSelection()}
                     onClick={openNewModal}
                     className={`${btn} px-4 shadow-none`}
                   />
@@ -748,9 +750,9 @@ export default function InvoiceReceivingPage() {
             onSelect={setSelected}
             onRowDoubleClick={(row, id) => {
               setSelected(id);
-              if (isPending && canReceiveNew && isIrAwaitingReceive(row)) openModal("add", row);
-              else if (isPending && authorizeAccess?.allowed && canIrApproveRow(row)) openModal("approve", row);
-              else if (canEditUpload && (canIrEditOnPendingTab(row) || canIrEditOnRegisterTab(row))) openModal("edit", row);
+              if (isPending && authorizeAccess?.allowed && canIrApproveRow(row)) openModal("approve", row);
+              else if (isPending && canReceiveNew && !isIrApproved(row)) openModal("add", row);
+              else if (!isPending && canEditUpload && canIrEditOnRegisterTab(row)) openModal("edit", row);
               else openModal("view", row);
             }}
             getRowId={getRowId}

@@ -183,7 +183,7 @@ const registerHeaders = (isSa) => REGISTER_HEADERS.filter((h) => isSa || !h[3]?.
 
 const registerRowClassName = (row) => (row.status === "Pending" ? "[&_td]:bg-amber-50/70" : "");
 
-/** Numbered JC (pjobcardno) — Running / Register Edit. Open stub has docno only. */
+/** Numbered JC (pjobcardno) — Running / Register Edit. Open draft has docno only. */
 function hasJobCardNo(row) {
   return Boolean(String(row?.job_card_no || "").trim());
 }
@@ -192,7 +192,7 @@ function shortageRowHasSavedJobCard(row) {
   return hasJobCardNo(row);
 }
 
-/** Pending Job Work: open stub (docno) or numbered JC — Edit / View / Delete / Activity. */
+/** Pending Job Work: open draft (docno) or numbered JC — Edit / View / Delete / Activity. */
 function cardFromShortageRow(row) {
   if (!row?.docno) return null;
   return {
@@ -253,7 +253,7 @@ export default function JobCardPage() {
   const openCreate = useCallback((row) => {
     if (!row) return toast.info("Select an accepted prime item first.");
     if (row.status !== "accepted") return toast.info(NOT_APPROVED_TIP);
-    // Existing stub / JC → open it (Pending Job Work Delete/Edit use the same card).
+    // Existing draft / JC → open it (Pending Job Work Delete/Edit use the same card).
     if (row.docno) {
       const card = cardFromShortageRow(row);
       if (!card) return toast.error("Job card link not found. Please refresh the list.");
@@ -421,7 +421,7 @@ export default function JobCardPage() {
                         disabled={!pendingCard}
                         onClick={() => {
                           if (!pendingCard) {
-                            return toast.info("Select an accepted row that already has a job card (stub or numbered).");
+                            return toast.info("Select an accepted row that already has a job card.");
                           }
                           setDeleteCard(pendingCard);
                         }}
@@ -886,7 +886,7 @@ function ShortageTab({
       : (row) => {
           const c = cardFromShortageRow(row);
           if (c) onDeleteJobCard?.(c);
-          else toast.info("Select a row that already has a job card (stub or numbered).");
+          else toast.info("Select a row that already has a job card.");
         },
     canDeleteSelection: () =>
       isNew ? Boolean(rejectedSelected.length && canAuth()) : Boolean(cardFromShortageRow(selectedRow)),

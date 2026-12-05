@@ -1,8 +1,8 @@
 # Production Entry — ADD / EDIT / DELETE test checklist
 
 **Tables**
-- Production Entry → `prod_entry` + `prod_entry_log` + live tray **`ims_tray_master`**
-- Bin Management → **`prod_bin_transaction`** (register) + tray actions on that page
+- Production Entry → `prod_entry` + live tray **`ims_tray_master`** + append-only **`prod_bin_tx_log`** + activity_logs
+- Bin Management → editable **`prod_bin_transaction`** (register) + same **`prod_bin_tx_log`** history
 
 Stock here means tray live qty (`ims_tray_master`: `aqty − mqty`).
 
@@ -20,30 +20,33 @@ Stock here means tray live qty (`ims_tray_master`: `aqty − mqty`).
 
 - [ ] Create entry with OK qty **100** and required bins.
 - [ ] `prod_entry` has `inbin`/`outbin`; live tray moves.
-- [ ] `prod_bin_transaction` **unchanged** by this create.
-- [ ] Entry log **create**; `datec` / `userc` set.
+- [ ] `prod_bin_tx_log` gets PE row(s) (`source=production_entry`, `PE#…|action=apply`).
+- [ ] Editable register `prod_bin_transaction` **unchanged**.
+- [ ] Activity Logs show **create**; `datec` / `userc` set.
 
 ### b) Edit qty 100 → 80 → tray net −20
 
 - [ ] Edit OK to **80**; live stock −20 vs post-add.
-- [ ] `prod_bin_transaction` unchanged.
-- [ ] Entry log **update**; `datee` / `usere` set.
+- [ ] `prod_bin_tx_log` gets PE delta (`action=reverse` for the −20).
+- [ ] Activity Logs show **update**; `datee` / `usere` set.
 
 ### c) Edit qty 100 → 150 → tray +50
 
 - [ ] Live stock +50 vs post-add.
-- [ ] No `prod_bin_transaction` rows from PE.
+- [ ] `prod_bin_tx_log` gets PE delta (`action=apply` for the +50).
 
 ### d) Edit only date/time
 
 - [ ] Tray unchanged; times reload correctly.
+- [ ] No new `prod_bin_tx_log` rows when bins/qty unchanged.
 
 ### e) Delete (hard) → tray back
 
 - [ ] Reverse tray to pre-entry; row hard-deleted from `prod_entry`.
-- [ ] Log **delete** kept; `prod_bin_transaction` unchanged.
+- [ ] Activity Logs show **delete**; `prod_bin_tx_log` gets reverse PE row(s).
 - [ ] If tray cannot reverse (qty moved away), delete blocked.
 
 ### f) Bin Management (separate)
 
-- [ ] Assign / transfer / relieve on Bin Management writes `prod_bin_transaction`.
+- [ ] Assign / transfer / relieve writes editable register **and** `prod_bin_tx_log`.
+- [ ] Register delete removes register row but keeps history (+ delete log row).

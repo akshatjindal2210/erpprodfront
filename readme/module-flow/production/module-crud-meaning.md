@@ -24,7 +24,7 @@ Module flags are always View · Add · Edit · Delete · Approve, but some scree
 | Sequence | Start · Complete | Hold · Extend · move | Accept/Reject Hold·Extend | Register step back |
 | Manpower | New slot | Change | — | Remove segment |
 | Table | — | Edit plan line | — | Delete plan line |
-| Maintain Job Card | New / Accept stub | Numbered JC | Approve JC | Delete / → Pending |
+| Maintain Job Card | New JC / Accept shortage | Numbered JC | Approve JC | Delete / → Pending |
 | Production Entry | New PE | Edit (+ approve on screen) | — | Delete PE |
 
 Full screen path + connected tables: open the dictionary page.
