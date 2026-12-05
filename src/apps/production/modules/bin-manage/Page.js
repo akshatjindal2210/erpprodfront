@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "react-toastify";
 import { binManageService } from "@/apps/production/lib/services/binManage";
-import { binManageBinsDisplay, binManageEndDisplay, binManageLocationDisplay, binManageQtyDisplay, binManageStartDisplay, binManageTransferModeLabel, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
+import { binLiveEntryTypeLabel, binManageBinsDisplay, binManageLocationDisplay, binManageQtyDisplay, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
 import BinManageStartModal from "@/apps/production/modules/bin-manage/BinManageStartModal";
 import BinManageViewDrawer from "@/apps/production/modules/bin-manage/BinManageViewDrawer";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
@@ -43,11 +43,6 @@ const mono = (v) => (
   <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight truncate block">{v || "—"}</span>
 );
 const num = (v) => Number(v) || 0;
-const numCell = (v) => (
-  <span className="text-[10px] font-bold tabular-nums text-slate-800">
-    {v != null && v !== "" ? num(v) : "—"}
-  </span>
-);
 
 export default function BinManagePage() {
   const canAccess = useCanAccess();
@@ -92,6 +87,15 @@ export default function BinManagePage() {
       { id: "total", status: "Total", count: num(s.total_count), pool: "all" },
       { id: "vacant", status: "Vacant", count: num(s.vacant_count), pool: "vacant" },
       { id: "occupied", status: "Occupied", count: num(s.occupied_count), pool: "occupied" },
+      // JC level — occupied bins per job card (IMS Tray summary per-customer style)
+      ...(Array.isArray(s.by_jc) ? s.by_jc : []).map((r) => ({
+        id: `jc-${r.pjobcardno || "__none__"}`,
+        status: "Occupied",
+        jc: r.pjobcardno || "No JC",
+        count: num(r.count),
+        pool: "occupied",
+        pjobcardno: r.pjobcardno || "__none__",
+      })),
     ];
   }, [reportSummary]);
 
@@ -115,6 +119,7 @@ export default function BinManagePage() {
             page: 1,
             limit: 2000,
             pool: reportFilter?.pool || "all",
+            pjobcardno: reportFilter?.pjobcardno || null,
             search: null,
           });
           nextRows = Array.isArray(ledgerRes?.data) ? ledgerRes.data : [];
@@ -172,13 +177,19 @@ export default function BinManagePage() {
     const searched = applyClientSearch(tableSource, tempSearch, {
       getParts: (r) =>
         reportSummaryView
-          ? [r.status, r.count, r.pool]
+          ? [r.status, r.jc, r.count, r.pool]
           : reportBinsView || pending
             ? [
                 r.id,
                 r.code,
                 r.pjobcardno,
+                r.item_code,
+                r.itemdcode,
+                r.entrytype,
+                binLiveEntryTypeLabel(r.entrytype),
+                r.ref,
                 r.qty,
+                r.kg,
                 r.location_no,
                 binManageLocationDisplay(r),
                 r.occupied ? "occupied" : "vacant",
@@ -192,6 +203,8 @@ export default function BinManagePage() {
                 r.end_bin,
                 binManageBinsDisplay(r),
                 binManageQtyDisplay(r),
+                r.id != null ? `#${r.id}` : null,
+                r.maccode,
                 binManageLocationDisplay(r),
                 r.mode,
                 r.pjobcardno,
@@ -226,7 +239,8 @@ export default function BinManagePage() {
       !pendingTab &&
       !isReport &&
       canAccess(MOD, "delete").allowed &&
-      Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted),
+      Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted) &&
+      !(Number(selectedRow?.bindocno) > 0), // Production Entry ledger rows — change from PE
     [selectedRow, pendingTab, isReport, canAccess]
   );
   const canEditSelection = useMemo(
@@ -234,13 +248,14 @@ export default function BinManagePage() {
       !pendingTab &&
       !isReport &&
       canAccess(MOD, "edit").allowed &&
-      Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted),
+      Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted) &&
+      !(Number(selectedRow?.bindocno) > 0), // Production Entry ledger rows — change from PE
     [selectedRow, pendingTab, isReport, canAccess]
   );
 
   const selectionLabel = useCallback(
     (r) => {
-      if (reportSummaryView) return `Selected: ${r?.status || "—"} · ${num(r?.count)}`;
+      if (reportSummaryView) return `Selected: ${r?.status || "—"}${r?.jc ? ` · ${r.jc}` : ""} · ${num(r?.count)}`;
       if (reportBinsView || pending) {
         return `Selected: ${r?.code || "—"} · ${r?.pjobcardno || "—"}${pending ? " · awaiting qty" : r?.occupied ? " · Occupied" : " · Vacant"}`;
       }
@@ -300,7 +315,11 @@ export default function BinManagePage() {
 
   const openBinsForRow = useCallback((row) => {
     if (!row) return;
-    setReportFilter({ pool: row.pool || "all", label: row.status });
+    setReportFilter({
+      pool: row.pool || "all",
+      pjobcardno: row.pjobcardno || null,
+      label: row.jc ? `${row.status} · ${row.jc}` : row.status,
+    });
     setReportView(REPORT_VIEWS.BINS);
     setSelected(null);
     setTempSearch("");
@@ -386,6 +405,17 @@ export default function BinManagePage() {
 
   const registerHeaders = useMemo(
     () => [
+      // prod_bin_transaction columns only (inbin/outbin shown as bin code)
+      [
+        "Doc No",
+        "id",
+        (v) => (
+          <span className="font-mono font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 border border-indigo-100 text-[10px] tabular-nums">
+            {v != null ? `#${v}` : "—"}
+          </span>
+        ),
+        { width: "80px", fixed: true, copyValue: (r) => (r?.id != null ? String(r.id) : "") },
+      ],
       [
         "Type",
         "type",
@@ -394,47 +424,44 @@ export default function BinManagePage() {
             {binManageTypeLabel(v)}
           </span>
         ),
-        { width: "88px", fixed: true },
+        { width: "88px", fixed: true, copyValue: (r) => binManageTypeLabel(r?.type) },
       ],
       [
-        "Bin",
-        "bins",
-        (_v, row) => mono(binManageBinsDisplay(row)),
-        { width: "220px", copyValue: (r) => binManageBinsDisplay(r) || "" },
+        "In Bin",
+        "start_bin",
+        (_v, row) => mono(row?.data?.start_code || row?.inbin),
+        { width: "120px", copyValue: (r) => String(r?.data?.start_code || r?.inbin || "") },
       ],
       [
-        "Job Card",
-        "pjobcardno",
-        (v) => <span className="font-mono font-bold text-slate-800 text-[10px]">{v || "—"}</span>,
-        { width: "110px" },
+        "Out Bin",
+        "end_bin",
+        (_v, row) => mono(row?.data?.end_code || row?.outbin),
+        { width: "120px", copyValue: (r) => String(r?.data?.end_code || r?.outbin || "") },
       ],
+      ["Job Card", "pjobcardno", (v) => mono(v), { width: "110px" }],
+      ["Machine", "maccode", (v) => cell(v != null ? String(v) : null), { width: "80px" }],
       [
         "Qty",
         "qty",
-        (_v, row) => {
-          const text = binManageQtyDisplay(row);
-          if (!text) return cell(null);
-          if (text === "Setup") return cell("Setup");
-          if (String(text).includes("(") || String(text).includes(",")) {
-            return <span className="text-[10px] font-bold tabular-nums text-slate-800 break-words">{text}</span>;
-          }
-          return numCell(text);
-        },
-        { width: "160px", copyValue: (r) => binManageQtyDisplay(r) || "" },
+        (v) => (
+          <span className="text-[10px] font-bold tabular-nums text-slate-800">
+            {v != null && v !== "" ? num(v).toLocaleString() : "—"}
+          </span>
+        ),
+        { width: "80px", copyValue: (r) => (r?.qty != null ? String(num(r.qty)) : "") },
       ],
       [
-        "Location",
-        "location_no",
-        (_v, row) => cell(binManageLocationDisplay(row)),
-        { width: "180px", copyValue: (r) => binManageLocationDisplay(r) || "" },
+        "Qty (kg)",
+        "kg",
+        (v) =>
+          Number(v) > 0 ? (
+            <span className="text-[10px] font-semibold tabular-nums text-indigo-600">{Number(v)} kg</span>
+          ) : (
+            cell(null)
+          ),
+        { width: "90px", copyValue: (r) => (Number(r?.kg) > 0 ? String(Number(r.kg)) : "") },
       ],
-      [
-        "Mode",
-        "mode",
-        (v, row) => cell(row.type === "transfer" ? binManageTransferModeLabel(v) : null),
-        { width: "72px" },
-      ],
-      ["Remark", "remark", cell, { width: "220px" }],
+      ["Remark", "remark", cell, { width: "200px" }],
       ...auditPair("Created", "created_by", "created_at"),
       ...auditPair("Updated", "updated_by", "updated_at", { hideUnlessNameKey: "updated_by" }),
     ],
@@ -443,7 +470,35 @@ export default function BinManagePage() {
 
   const summaryHeaders = useMemo(
     () => [
-      ["Status", "status", (v) => <span className="text-[10px] font-bold text-slate-800">{v || "—"}</span>, { width: "140px" }],
+      [
+        "Status",
+        "status",
+        (v) => (
+          <span
+            className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
+              v === "Vacant"
+                ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                : v === "Occupied"
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : "bg-slate-50 text-slate-700 border-slate-200"
+            }`}
+          >
+            {v || "—"}
+          </span>
+        ),
+        { width: "120px" },
+      ],
+      [
+        "Job Card",
+        "jc",
+        (v) =>
+          v ? (
+            <span className={`font-mono font-bold text-[10px] ${v === "No JC" ? "text-slate-400" : "text-slate-800"}`}>{v}</span>
+          ) : (
+            <span className="text-[10px] font-bold uppercase text-slate-400">All</span>
+          ),
+        { width: "160px", copyValue: (r) => r?.jc || "All" },
+      ],
       [
         "Bins",
         "count",
@@ -483,7 +538,66 @@ export default function BinManagePage() {
         (v) => <span className="font-mono font-bold text-slate-800 text-[10px]">{v || "—"}</span>,
         { width: "120px" },
       ],
-      ["Qty", "qty", numCell, { width: "70px" }],
+      ["Item Code", "item_code", (v) => mono(v), { width: "120px", copyValue: (r) => r.item_code || "" }],
+      // later: Entry Type + Ref
+      [
+        "Qty",
+        "qty",
+        (_v, row) =>
+          Number(row?.qty) > 0 ? (
+            <span className="text-[10px] font-bold tabular-nums text-slate-800 cursor-help" title={row.qty_tip || undefined}>
+              {num(row.qty).toLocaleString()}
+            </span>
+          ) : (
+            cell(null)
+          ),
+        { width: "90px", copyValue: (r) => (Number(r?.qty) > 0 ? String(Number(r.qty)) : "") },
+      ],
+      [
+        "Qty (kg)",
+        "kg",
+        (_v, row) =>
+          Number(row?.kg) > 0 ? (
+            <span className="text-[10px] font-semibold tabular-nums text-indigo-600 cursor-help" title={row.kg_tip || undefined}>
+              {Number(row.kg)} kg
+            </span>
+          ) : (
+            cell(null)
+          ),
+        { width: "100px", copyValue: (r) => (Number(r?.kg) > 0 ? `${Number(r.kg)} kg` : "") },
+      ],
+      [
+        "Run Process",
+        "run_proc_name",
+        (_v, row) => {
+          const et = String(row?.entrytype || "").toLowerCase();
+          if (et !== "production" || !row?.pjobcardno) return cell(null);
+          return cell(row.run_proc_name || (row.run_proc != null ? String(row.run_proc) : null));
+        },
+        {
+          width: "130px",
+          copyValue: (r) =>
+            String(r?.entrytype || "").toLowerCase() === "production" && r?.pjobcardno
+              ? r.run_proc_name || (r.run_proc != null ? String(r.run_proc) : "")
+              : "",
+        },
+      ],
+      [
+        "Next Process",
+        "next_proc_name",
+        (_v, row) => {
+          const et = String(row?.entrytype || "").toLowerCase();
+          if (et !== "production" || !row?.pjobcardno) return cell(null);
+          return cell(row.next_proc_name || (row.next_proc != null ? String(row.next_proc) : null));
+        },
+        {
+          width: "130px",
+          copyValue: (r) =>
+            String(r?.entrytype || "").toLowerCase() === "production" && r?.pjobcardno
+              ? r.next_proc_name || (r.next_proc != null ? String(r.next_proc) : "")
+              : "",
+        },
+      ],
       [
         "Location",
         "location_no",
@@ -694,7 +808,7 @@ export default function BinManagePage() {
             }}
             searchPlaceholder={
               reportSummaryView
-                ? "Search status"
+                ? "Status, JC…"
                 : reportBinsView || pending
                   ? "Bin code, JC…"
                   : "Bin, JC, type, remark…"

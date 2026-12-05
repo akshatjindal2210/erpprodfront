@@ -110,6 +110,7 @@ export const ENDPOINTS = {
   SHORTAGE: {
     LIST: "/shortage/list",
     MASTER_LIST: "/shortage/master-list",
+    REJECT: "/shortage/reject",
     GET: "/shortage/get",
     CREATE: "/shortage/create",
     UPDATE: "/shortage/update",

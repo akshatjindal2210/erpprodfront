@@ -11,9 +11,10 @@ import DataTable from "@/ui/primitives/DataTable";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { auditPair } from "@/platform/utils/list/auditListUi";
+import { normalizeIdList } from "@/platform/utils/list/dataTableSelection";
 import { formatShortageMonthDate, typeBadgeClass, weightKgTitle } from "@/apps/production/modules/shortage/shortageColumns";
 import { shortageService } from "@/apps/production/lib/services/shortage";
-import { FormLabel, FORM_LABEL_CLASS } from "@/ui/common/Constants";
+import { FormLabel, FORM_LABEL_CLASS, OK_INPUT, ERR_INPUT } from "@/ui/common/Constants";
 import { JOB_CARD_PRIME_DETAIL_GRID } from "@/apps/production/modules/jc/jobCardUi.config";
 import { IMS_TABLE_CELL_NUMBER, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
 
@@ -22,7 +23,7 @@ const PAGE_CHUNK = 100; // IMS style: show 100 rows, load 100 more on scroll
 export const PRIME_STATUS_OPTIONS = [
   { value: "pending", label: "Pending" },
   { value: "accepted", label: "Accepted" },
-  { value: "rejected", label: "Rejected" },
+  { value: "rejected", label: "Cancelled" },
 ];
 
 /** Tooling → Register filter (Pending tab is its own surface). */
@@ -35,7 +36,7 @@ export const TOOLING_FILTER_OPTIONS = [
 const BADGE = {
   pending: { label: "Pending", cls: "bg-amber-50 text-amber-600 border-amber-100" },
   accepted: { label: "Accepted", cls: "bg-emerald-50 text-emerald-600 border-emerald-100" },
-  rejected: { label: "Rejected", cls: "bg-rose-50 text-rose-600 border-rose-100" },
+  rejected: { label: "Cancelled", cls: "bg-rose-50 text-rose-600 border-rose-100" },
 };
 /** Tooling queue — not shortage Accept/Reject labels. */
 export const TOOLING_BADGE = {
@@ -63,6 +64,49 @@ function weightText(kg, missing = false) {
   if (!Number.isFinite(n) || (n === 0 && missing)) return "—";
   return `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${missing ? "*" : ""}`;
 }
+
+/** Display BE `rm_*_kg` rounded to whole KG (no client calc of the value). */
+function rmKgText(kg) {
+  const n = Number(kg);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n).toLocaleString();
+}
+
+function RmKgView({ value, short = false, title }) {
+  const text = rmKgText(value);
+  if (text == null) return <span className="text-slate-400 text-[10px]">—</span>;
+  return (
+    <span className={`font-semibold text-[11px] tabular-nums ${short ? "text-rose-600" : "text-slate-800"}`} title={title || undefined}>
+      {text}
+    </span>
+  );
+}
+
+/** Shared list columns — values come from API (`attachRmRequiredAvailable`). */
+export const RM_REQUIRED_COL = [
+  "RM Required",
+  "rm_required_kg",
+  (v) => <RmKgView value={v} title="From server: (gweight × qty) + 10%" />,
+  { width: "120px", align: "right", copyValue: (row) => rmKgText(row.rm_required_kg) ?? "—" },
+];
+
+export const RM_AVAILABLE_COL = [
+  "RM Available",
+  "rm_available_kg",
+  (v, row) => {
+    const req = Number(row.rm_required_kg);
+    const avail = Number(v);
+    const short = Number.isFinite(avail) && Number.isFinite(req) && req > 0 && avail < req;
+    return (
+      <RmKgView
+        value={v}
+        short={short}
+        title={short ? `Available ${rmKgText(avail)} KG is less than RM Required` : "Issuable store KG"}
+      />
+    );
+  },
+  { width: "120px", align: "right", copyValue: (row) => rmKgText(row.rm_available_kg) ?? "—" },
+];
 
 /** Plain text cell with tooltip, e.g. text("text-slate-500 italic"). */
 function text(cls) {
@@ -97,6 +141,8 @@ function shortageEntryTags(item) {
     code: it.item_code,
     qty: Number(it.qty) || 0,
     weight: it.item_weight,
+    before: it.before,
+    after: it.after,
   }));
 }
 
@@ -106,9 +152,13 @@ const shortageEntryQtyText = (item) =>
     .join(", ") || "—";
 
 const rmWireLines = (row) =>
-  (row?.rm_wire_items || []).map((r) =>
-    typeof r === "string" ? { code: r, desc: null } : { code: r.rm_item_code, desc: r.rm_item_desc || null }
-  );
+  (row?.rm_wire_items || [])
+    .map((r) =>
+      typeof r === "string"
+        ? { code: r, desc: null }
+        : { code: r?.rm_item_code || null, desc: r?.rm_item_desc || null }
+    )
+    .filter((l) => l.code);
 
 /** Skip description when it repeats the item code (common in RM master). */
 function rmWireExtraDesc(code, desc) {
@@ -122,7 +172,8 @@ const rmWireText = (row) => {
   if (row?.rm == null) return "—";
   if (!row.rm) return "No";
   const lines = rmWireLines(row);
-  if (!lines.length) return "No";
+  // `wire_list:false` lists set `rm` without codes — still Yes.
+  if (!lines.length) return "Yes";
   return lines
     .map(({ code, desc }) => {
       const extra = rmWireExtraDesc(code, desc);
@@ -147,7 +198,7 @@ function RmWireView({ row }) {
   if (row?.rm == null) return <span className="text-slate-400 text-[10px]">—</span>;
   if (!row.rm) return <span className="text-[10px] text-slate-500">No</span>;
   const lines = rmWireLines(row);
-  if (!lines.length) return <span className="text-[10px] text-slate-500">No</span>;
+  if (!lines.length) return <span className="text-[10px] font-bold text-emerald-700">Yes</span>;
   return (
     <div className="flex flex-col gap-1 py-0.5">
       {lines.map(({ code, desc }, i) => (
@@ -162,15 +213,29 @@ function ShortageItemChips({ item }) {
   if (!tags.length) return "—";
   return (
     <span className="flex flex-wrap gap-1">
-      {tags.map((e) => (
-        <span
-          key={e.key}
-          title={weightKgTitle(e.weight, e.qty)}
-          className="text-[10px] font-bold uppercase px-1.5 py-0.5 bg-slate-50 text-slate-700 border border-slate-200 whitespace-nowrap"
-        >
-          {e.code} <span className="text-indigo-600 tabular-nums">({e.qty.toLocaleString()})</span>
-        </span>
-      ))}
+      {tags.map((e) => {
+        const before = e.before != null ? Number(e.before) : null;
+        const after = e.after != null ? Number(e.after) : null;
+        const showChange = before != null && after != null && before !== after;
+        return (
+          <span
+            key={e.key}
+            title={weightKgTitle(e.weight, e.qty)}
+            className="text-[10px] font-bold uppercase px-1.5 py-0.5 bg-slate-50 text-slate-700 border border-slate-200 whitespace-nowrap"
+          >
+            {e.code}{" "}
+            {showChange ? (
+              <span className="tabular-nums">
+                (<span className="text-rose-600">{before.toLocaleString()}</span>
+                {" → "}
+                <span className="text-emerald-700">{after.toLocaleString()}</span>)
+              </span>
+            ) : (
+              <span className="text-indigo-600 tabular-nums">({e.qty.toLocaleString()})</span>
+            )}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -180,7 +245,9 @@ export const toolingAsYesNo = (v) => (v === "yes" ? true : v === "no" ? false : 
 
 /**
  * One row per prime item. `pendingTip` set → pending rows show "Pending" with that tooltip.
- * `jobCard` → order Prime Item, Total Qty, Items (Qty), RM, Tooling, … (Maintain Job Card).
+ * `jobCard` → Job Card No · Prime Item · Total Qty · [RM wire] · [Tooling] · RM Required ·
+ * RM Available · Description · Items (Qty) · Status last.
+ * New Shortage: showRm/showTooling false → no RM wire / Tooling cols.
  */
 function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = true, showRm = false, pendingTip, jobCard, toolingModule = false }) {
   const badgeOf = (row) =>
@@ -275,12 +342,18 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     return headers;
   }
 
-  const headers = jobCard
-    ? [jobCardNo, prime, desc, items, qty, weight, rmJobCard, toolingJobCard, status]
-    : showRm
+  let headers;
+  if (jobCard) {
+    headers = [jobCardNo, prime, qty];
+    if (showRm) headers.push(rmJobCard);
+    if (showTooling) headers.push(toolingJobCard);
+    headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, desc, items, status);
+  } else {
+    headers = showRm
       ? [expand, prime, desc, rm, qty, weight, status]
       : [expand, prime, desc, qty, weight, status];
-  if (!jobCard && showTooling) headers.push(toolingShortage);
+    if (showTooling) headers.push(toolingShortage);
+  }
   if (showRemark) {
     headers.push(remarkCol);
     if (showTooling) headers.push(toolingRemarkCol);
@@ -322,26 +395,71 @@ const toolingSearchParts = (row) => [row.prime_item_code, row.prime_item_desc, r
  *   status     — browser filter on row.status ("all" = no filter)
  *   tooling    — browser filter on row.tooling ("all" = no filter)
  *   showRemark / pendingTip / jobCard — column options
+ *   hideNumberedJobCards — when true with jobCard, drop rows that already have a JC no (Pending Job Work)
  *   onDataChange — gets { rows, headers } for the page Export button
+ *   multiSelect — Excel + checkbox multi (see `useDataTableMultiSelect` for other plain tables)
  */
-export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "all", showRemark = false, showTooling = true, showRm = false, pendingTip = null, jobCard = false, toolingModule = false, onDataChange }) {
+export function usePrimeItemList({
+  load,
+  refreshKey,
+  status = "all",
+  tooling = "all",
+  showRemark = false,
+  showTooling = true,
+  showRm = false,
+  pendingTip = null,
+  jobCard = false,
+  hideNumberedJobCards = jobCard,
+  toolingModule = false,
+  onDataChange,
+  /** New Shortage: newest first (`latest_id` desc). */
+  defaultSort = null,
+  /** When true, checkboxes allow selecting many rows (bulk Accept / Reject). */
+  multiSelect = false,
+}) {
   const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
+  // Start true so empty [] is not treated as “loaded empty” (e.g. Type cascade toast).
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearchValue] = useState("");
   const deferredSearch = useDeferredValue(search);
-  const [sort, setSort] = useState({ sortKey: "prime_item_code", sortDir: "asc" });
+  const [sort, setSort] = useState(() => defaultSort || { sortKey: "prime_item_code", sortDir: "asc" });
   const [selected, setSelected] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => []);
   const [expandedId, setExpandedId] = useState(null);
   const [childRows, setChildRows] = useState({});
   const [childLoading, setChildLoading] = useState(null);
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const requestRef = useRef(0);
 
+  const clearSelection = useCallback(() => {
+    setSelected(null);
+    setSelectedIds([]);
+  }, []);
+
+  const setSelectionIds = useCallback((ids) => {
+    const next = normalizeIdList(ids);
+    setSelectedIds(next);
+    setSelected(next.length ? next[next.length - 1] : null);
+  }, []);
+
+  const toggleSelectedId = useCallback((id) => {
+    setSelectedIds((prev) => {
+      const key = String(id);
+      const has = prev.some((v) => String(v) === key);
+      const next = has ? prev.filter((v) => String(v) !== key) : [...prev, id];
+      setSelected(next.length ? next[next.length - 1] : null);
+      return next;
+    });
+  }, []);
+
   const reload = useCallback(async () => {
     const reqId = ++requestRef.current; // only the latest request may update state
     setLoading(true);
     setError("");
+    // Drop selection on reload so bulk Accept/Reject cannot double-submit stale rows.
+    setSelected(null);
+    setSelectedIds([]);
     try {
       const res = await load();
       if (reqId !== requestRef.current) return;
@@ -350,7 +468,6 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
       setRows(data);
       setChildRows({});
       setExpandedId(null);
-      setSelected((cur) => (data.some((r) => r.id === cur) ? cur : null));
     } catch (err) {
       if (reqId !== requestRef.current) return;
       setRows([]);
@@ -365,12 +482,13 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
     void reload();
   }, [reload, refreshKey]);
 
-  /** Filter changed → first 100 rows, nothing selected / expanded. */
+  /** Filter changed → first 100 rows, nothing selected / expanded; restore default sort. */
   const resetView = useCallback(() => {
     setLimit(PAGE_CHUNK);
-    setSelected(null);
+    clearSelection();
     setExpandedId(null);
-  }, []);
+    if (defaultSort) setSort(defaultSort);
+  }, [defaultSort, clearSelection]);
 
   const setSearch = useCallback((value) => {
     setSearchValue(value);
@@ -413,8 +531,8 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
         : status === "all"
           ? rows
           : rows.filter((r) => r.status === (status === "approved" ? "accepted" : status));
-    // Pending: no pjobcardno · has pjobcardno → Register
-    if (jobCard) data = data.filter((r) => !String(r.job_card_no || r.pjobcardno || "").trim());
+    // Pending Job Work: no pjobcardno · has pjobcardno → Register / Running
+    if (hideNumberedJobCards) data = data.filter((r) => !String(r.job_card_no || r.pjobcardno || "").trim());
     if (deferredSearch.trim()) {
       data = applyClientSearch(data, deferredSearch, {
         getParts: toolingModule ? toolingSearchParts : searchParts,
@@ -422,10 +540,19 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
       });
     }
     return sortRowsByKey(data, sort.sortKey, sort.sortDir);
-  }, [rows, status, tooling, toolingModule, jobCard, deferredSearch, sort]);
+  }, [rows, status, tooling, toolingModule, hideNumberedJobCards, deferredSearch, sort]);
 
   const visibleRows = useMemo(() => filteredRows.slice(0, limit), [filteredRows, limit]);
-  const selectedRow = useMemo(() => rows.find((r) => r.id === selected) || null, [rows, selected]);
+  const selectedRow = useMemo(
+    () => filteredRows.find((r) => r.id === selected) || rows.find((r) => r.id === selected) || null,
+    [filteredRows, rows, selected]
+  );
+  // Multi-select actions follow the active filter (search + Decision).
+  const selectedRows = useMemo(() => {
+    if (!multiSelect || !selectedIds.length) return selectedRow ? [selectedRow] : [];
+    const byId = new Map(filteredRows.map((r) => [String(r.id), r]));
+    return selectedIds.map((id) => byId.get(String(id))).filter(Boolean);
+  }, [multiSelect, selectedIds, filteredRows, selectedRow]);
   const headers = useMemo(
     () => buildHeaders({ expandedId, onToggleExpand: toggleExpand, showRemark, showTooling, showRm, pendingTip, jobCard, toolingModule }),
     [expandedId, toggleExpand, showRemark, showTooling, showRm, pendingTip, jobCard, toolingModule]
@@ -436,6 +563,17 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
   }, [filteredRows, headers, onDataChange]);
 
   const colIndex = (label) => headers.findIndex((h) => h[0] === label);
+  const getSelectAllIds = useCallback(() => filteredRows.map((r) => r.id), [filteredRows]);
+  /** Ctrl+C must use the full filtered list — select-all ticks can be outside the loaded chunk. */
+  const getCopyRows = useCallback(() => filteredRows, [filteredRows]);
+  const onSelectRow = useCallback(
+    (id) => {
+      if (!multiSelect) return setSelected(id);
+      if (id == null) clearSelection();
+      else setSelected(id);
+    },
+    [multiSelect, clearSelection]
+  );
 
   const tableProps = {
     headers,
@@ -449,7 +587,17 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
       setSort((p) => ({ sortKey: key, sortDir: p.sortKey === key && p.sortDir === "asc" ? "desc" : "asc" }));
     },
     selectedId: selected,
-    onSelect: setSelected,
+    onSelect: onSelectRow,
+    ...(multiSelect
+      ? {
+          multiSelect: true,
+          selectedIds,
+          onToggleSelect: toggleSelectedId,
+          onSelectIds: setSelectionIds,
+          getSelectAllIds, // full filtered list, not only loaded chunk
+          getCopyRows, // Ctrl+C copies every checked row (same set as Approve)
+        }
+      : {}),
     getRowId: (row) => row.id,
     ...(jobCard
       ? {}
@@ -479,20 +627,57 @@ export function usePrimeItemList({ load, refreshKey, status = "all", tooling = "
     cardConfig: { titleKey: "prime_item_code", badgeIndices: ["Status", "Total Qty"].map(colIndex), detailIndices: ["Description"].map(colIndex) },
   };
 
+  const setSelectedSafe = useCallback(
+    (id) => {
+      if (!multiSelect) return setSelected(id);
+      if (id == null) clearSelection();
+      else setSelectionIds([id]);
+    },
+    [multiSelect, clearSelection, setSelectionIds]
+  );
+
   const footerProps = {
     shown: visibleRows.length,
     total: filteredRows.length,
     noun: "Prime Items",
-    selected,
-    selectedRecord: selectedRow,
-    selectionLabel: (r) =>
-      jobCard || toolingModule
+    selected: multiSelect ? selectedIds[selectedIds.length - 1] ?? null : selected,
+    selectedRecord: multiSelect
+      ? selectedRows.length
+        ? { _multi: true, count: selectedRows.length, rows: selectedRows, prime_item_code: selectedRows[0]?.prime_item_code }
+        : null
+      : selectedRow,
+    selectionLabel: (r) => {
+      if (multiSelect && r?._multi) {
+        return r.count === 1 ? `Selected: ${r.prime_item_code || "—"}` : `Selected: ${r.count} prime items`;
+      }
+      return jobCard || toolingModule
         ? `Selected: ${r?.prime_item_code || "—"}`
-        : `Selected: ${r?.prime_item_code || "—"} · ${r?.entry_count ?? 0} entries`,
-    onClearSelection: () => setSelected(null),
+        : `Selected: ${r?.prime_item_code || "—"} · ${r?.entry_count ?? 0} entries`;
+    },
+    onClearSelection: clearSelection,
   };
 
-  return { error, search, setSearch, selected, setSelected, selectedRow, toggleExpand, reload, resetView, tableProps, footerProps };
+  return {
+    error,
+    loading,
+    search,
+    setSearch,
+    selected,
+    setSelected: setSelectedSafe,
+    selectedIds,
+    selectedRow,
+    selectedRows,
+    clearSelection,
+    toggleExpand,
+    reload,
+    resetView,
+    /** Unfiltered API rows (before status / search). */
+    rows,
+    /** Rows after FE status / tooling / search filters (for empty checks). */
+    filteredTotal: filteredRows.length,
+    tableProps,
+    footerProps,
+  };
 }
 
 /* ───────────── drawer pieces ───────────── */
@@ -560,7 +745,9 @@ function rmWireDetailBody(lines) {
 function rmWireDetailValue(row) {
   if (row?.rm == null) return "—";
   if (!row.rm) return "No";
-  return rmWireDetailBody(rmWireLines(row));
+  const lines = rmWireLines(row);
+  if (!lines.length) return "Yes";
+  return rmWireDetailBody(lines);
 }
 
 /** Job card summary — process flags as plain Yes/No (matches pending table RM / Tooling columns). */
@@ -569,8 +756,30 @@ function jobCardProcessYesNo(flag) {
   return flag ? "Yes" : "No";
 }
 
+/** Editable qty — same look as other fields; width fits the value (not full row). */
+function TotalQtyField({ item, qtyEdit }) {
+  if (!qtyEdit) {
+    return <span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{Number(item.total_qty ?? item.qty ?? 0).toLocaleString()}</span>;
+  }
+  // OK_INPUT includes w-full — override so only the digits show (padding + value).
+  const chars = Math.max(8, String(qtyEdit.value ?? "").length + 3);
+  return (
+    <input
+      type="number"
+      min={0}
+      step="any"
+      value={qtyEdit.value}
+      onChange={(e) => qtyEdit.onChange?.(e.target.value)}
+      disabled={qtyEdit.disabled}
+      className={`${qtyEdit.invalid ? ERR_INPUT : OK_INPUT} !w-auto min-w-[5.5rem] max-w-full tabular-nums font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none`}
+      style={{ width: `${chars}ch` }}
+      title={qtyEdit.invalid ? qtyEdit.message || "Enter a qty greater than 0" : "Increase or decrease qty"}
+    />
+  );
+}
+
 /** Prime item details block (both drawers). `compact` = Tooling · `jobCard` = New / View / Edit (includes G Weight). */
-export function PrimeItemSummary({ item, extra = null, compact = false, jobCard = false }) {
+export function PrimeItemSummary({ item, extra = null, compact = false, jobCard = false, qtyEdit = null, qtyDisplay = null }) {
   if (jobCard) {
     return (
       <div className="space-y-2 px-3 py-2.5">
@@ -586,7 +795,7 @@ export function PrimeItemSummary({ item, extra = null, compact = false, jobCard 
               </span>
             }
           />
-          <DrawerDetailField label="Shortage Qty" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{Number(item.total_qty ?? item.qty ?? 0).toLocaleString()}</span>} />
+          <DrawerDetailField label="Shortage Qty" value={qtyDisplay ?? <TotalQtyField item={item} qtyEdit={qtyEdit} />} />
         </div>
         <DrawerDetailField label="Item-wise Qty" value={<ShortageItemChips item={item} />} wide />
         {/* This is Futture point so dont delete */}
@@ -601,7 +810,7 @@ export function PrimeItemSummary({ item, extra = null, compact = false, jobCard 
       <div className="px-4 py-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
         <DrawerDetailField label="Prime Item" value={<span className="font-bold uppercase text-slate-900">{item.prime_item_code || "—"}</span>} wide />
         <DrawerDetailField label="Description" value={item.prime_item_desc || "—"} wide />
-        <DrawerDetailField label="Total Qty" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{Number(item.total_qty ?? 0).toLocaleString()}</span>} />
+        <DrawerDetailField label="Total Qty" value={<TotalQtyField item={item} qtyEdit={qtyEdit} />} />
         <DrawerDetailField label="Total Weight (KG)" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{weightText(item.total_weight_kg, item.weight_missing)}</span>} />
         {item.tooling && item.tooling !== "pending" ? (
           <>
@@ -617,8 +826,8 @@ export function PrimeItemSummary({ item, extra = null, compact = false, jobCard 
     <div className="px-4 py-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
       <DrawerDetailField label="Prime Item" value={<span className="font-bold uppercase text-slate-900">{item.prime_item_code || "—"}</span>} wide />
       <DrawerDetailField label="Description" value={item.prime_item_desc || "—"} wide />
-      <DrawerDetailField label="Total Qty" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{Number(item.total_qty ?? 0).toLocaleString()}</span>} />
-      <DrawerDetailField label="Total Weight (KG)" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{weightText(item.total_weight_kg, item.weight_missing)}</span>} />
+      <DrawerDetailField label="Total Qty" value={<TotalQtyField item={item} qtyEdit={qtyEdit} />} />
+      <DrawerDetailField label="Total Weight (KG)" value={<span className={`${IMS_TABLE_CELL_NUMBER} font-bold`}>{weightText(qtyEdit?.weightKg ?? item.total_weight_kg, item.weight_missing)}</span>} />
       <DrawerDetailField label="Items (Qty)" value={<ShortageItemChips item={item} />} wide />
       <DrawerDetailField label="RM wire" value={rmWireDetailValue(item)} wide />
       {item.tooling ? <DrawerDetailField label="Tooling" value={toolingText(item.tooling)} /> : null}

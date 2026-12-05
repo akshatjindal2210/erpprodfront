@@ -1055,14 +1055,14 @@ export default function TaskDetailPage() {
               >
                 <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
               </button>
-              {((task.task_type === "self" && task.created_by_id === currentUserId) || (task.task_type !== "self" && task.assigned_by_id === currentUserId) || isStaffFullAccess) && (
+              {((task.task_type === "self" && task.created_by_id === currentUserId) || (task.task_type !== "self" && task.assigned_by_id === currentUserId) || isSuperAdmin) && (
                 <button
                   type="button"
-                  onClick={() => { if (!isReadOnlyDone) setEditOpen(true); }}
-                  disabled={isReadOnlyDone}
+                  onClick={() => { if (!(isTaskDone && !isSuperAdmin)) setEditOpen(true); }}
+                  disabled={isTaskDone && !isSuperAdmin}
                   style={{ borderRadius: 12 }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-all shadow-sm ${
-                    isReadOnlyDone ? "bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed opacity-60" : "bg-slate-800 text-white hover:bg-slate-900"
+                    isTaskDone && !isSuperAdmin ? "bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed opacity-60" : "bg-slate-800 text-white hover:bg-slate-900"
                   }`}
                 >
                   <Edit2 size={12} /><span className="hidden sm:inline">Edit</span>

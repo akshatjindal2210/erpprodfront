@@ -62,17 +62,19 @@ Done cover = **Consume only** (`done_min`). After Start, only **today→future**
 
 ## 3. Consume hours
 
-**What it is:** time from **Start → Hold/Complete** that falls **inside manpower shift windows** (`prod_plan_mp` `ss`/`se`).
+**What it is:** time from **Start → Hold/Complete** sessions built from **timestamps only**, clipped to manpower shift windows (`prod_plan_mp` `ss`/`se`). Hold → next Start gap is **not** counted. Stored `prod_plan_log.min` is **not** used for Consume / past / calendar totals (Extend + Activity Log only).
 
 | Piece | Behaviour |
 |-------|-----------|
-| Attach | `attachLogDoneMinutes` → paint sessions → **`done_min`** (minutes first) |
-| Hold ledger | `sessionMinutesForPlanLog` — Start with **no** `mpdocno` → **wall-clock** minutes; with MP → ∩ shift windows (no 6‑min floor) |
+| Sessions | `buildPlanRunSessions` from Start/Hold/Complete **`ts`** (open Start → **now**; null `ts` skipped) |
+| Attach | `attachLogDoneMinutes` → paint sessions ∩ MP → **`done_min`** (minutes first) |
+| No MP / no overlap | Wall-clock `end_ts − start_ts` so Consume ≠ 0 |
+| Hold ledger write | `sessionMinutesForPlanLog` still stores session minutes for Activity Log |
 | Activity Log | Prefer stored `prod_plan_log.min`; live recompute only if `min` missing |
-| Board / View | `doneHoursFromCard` / Consume Hours from `done_min` |
+| Board / View | `doneHoursFromCard` / Consume Hours from API `done_min` |
 
-**Simple example:** Start 09:00, Hold 13:00, MP shift 09:00–17:00 → Consume **4h** (= 240 min).  
-Start without MP → Hold shows wall minutes; consume paint stays on MP cells only.
+**Simple example:** Start 10:00 → Hold 11:00 → Start 12:00 → Complete 12:30, MP 09:00–17:00 → Consume **1h 30m** (= 90 min).  
+Start without MP → wall-clock Consume; calendar cell paint appears after MP is booked.
 
 ---
 

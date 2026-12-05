@@ -13,6 +13,7 @@ import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { DrawerSection, PRIME_STATUS_OPTIONS, PrimeItemSummary, usePrimeItemList } from "@/apps/production/modules/shortage/primeItem";
+import { parsePlanQty, issueQtyKg } from "@/apps/production/modules/jc/jobCard.config";
 import { FormLabel } from "@/ui/common/Constants";
 import {
   IMS_DRAWER_FOOTER_WRAP,
@@ -59,13 +60,14 @@ const PrimeItemTab = forwardRef(function PrimeItemTab({ refreshKey = 0, active =
   useImperativeHandle(ref, () => ({ openAction }));
 
   useListDrawerHotkeys({
-    module: "production_shortage",
+    module: "production_job_card",
     modalOpen: !active || Boolean(drawerMode),
     selectedId: list.selected,
     getSelectedRow: () => selectedRow,
     openApprove: canDecide ? () => setDrawerMode("decide") : null,
-    canApproveSelection: () => Boolean(selectedRow),
-    approveBlockedMessage: "Select a prime item first.",
+    canApproveSelection: () => Boolean(canDecide && selectedRow),
+    approveBlockedMessage: "Select a Pending prime item to Approve (Ctrl+A).",
+    onApproveBlocked: () => toast.info("Select a Pending prime item to Approve (Ctrl+A)."),
   });
 
   const applyFilters = (data = {}) => {
@@ -149,14 +151,14 @@ const TYPES = {
   approve: {
     label: "Accept",
     icon: CheckCircle,
-    pick: "border-emerald-600 bg-emerald-50 text-emerald-700",
+    pick: "border-emerald-600 bg-emerald-100 text-emerald-800",
     idle: "border-emerald-300 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-50",
     call: shortageService.approvePrimeItems,
   },
   reject: {
     label: "Reject",
     icon: XCircle,
-    pick: "border-rose-600 bg-rose-50 text-rose-700",
+    pick: "border-rose-600 bg-rose-100 text-rose-800",
     idle: "border-rose-300 bg-rose-50/70 text-rose-700 hover:bg-rose-50",
     call: shortageService.rejectPrimeItems,
   },
@@ -167,21 +169,39 @@ const BTN_REJECT =
 
 function ActionDrawer({ mode, item, onClose, onSaved }) {
   const isDecide = mode === "decide";
+  const shortageQty = Number(item?.total_qty ?? item?.qty) || 0;
   const [type, setType] = useState(() => (isDecide ? null : "reset"));
   const [remark, setRemark] = useState("");
   const [saving, setSaving] = useState(false);
+  const [planQty, setPlanQty] = useState(() => String(shortageQty || ""));
   if (!item) return null;
 
   const close = () => !saving && onClose();
   const saveClass = type === "reject" ? BTN_REJECT : type ? IMS_DRAWER_BTN_APPROVE : `${IMS_DRAWER_BTN_APPROVE} opacity-50`;
+  /** Reject needs a reason (backend enforces it too). */
+  const remarkRequired = isDecide && type === "reject";
+  const remarkMissing = remarkRequired && !remark.trim();
+  const parsedQty = parsePlanQty(planQty);
+  const qtyEditable = isDecide && type !== "reject";
+  const liveWeight =
+    parsedQty.ok && item.gweight != null
+      ? issueQtyKg(item.gweight, parsedQty.value)
+      : shortageQty > 0 && item.total_weight_kg != null && parsedQty.ok
+        ? (Number(item.total_weight_kg) * parsedQty.value) / shortageQty
+        : item.total_weight_kg;
 
   const submit = async () => {
     if (saving) return;
     if (isDecide) {
       if (!type) return toast.error("Please select Accept or Reject.");
+      if (remarkMissing) return toast.error("Please enter a remark to reject.");
+      if (type === "approve" && !parsedQty.ok) return toast.error(parsedQty.message);
       setSaving(true);
       try {
-        const res = await TYPES[type].call([item.prime_key], remark.trim() || undefined);
+        const res =
+          type === "approve"
+            ? TYPES.approve.call([item.prime_key], remark.trim() || undefined, null, parsedQty.value)
+            : TYPES.reject.call([item.prime_key], remark.trim() || undefined);
         if (res?.success === false) throw new Error(res?.message);
         toast.success(res?.message || "Done.");
         onSaved();
@@ -221,7 +241,7 @@ function ActionDrawer({ mode, item, onClose, onSaved }) {
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={saving || (isDecide && !type)}
+            disabled={saving || (isDecide && !type) || remarkMissing || (isDecide && type === "approve" && !parsedQty.ok)}
             title="Ctrl+S"
             className={isDecide ? saveClass : IMS_DRAWER_BTN_AMBER}
           >
@@ -239,7 +259,21 @@ function ActionDrawer({ mode, item, onClose, onSaved }) {
     >
       <div className="space-y-3 pb-2">
         <DrawerSection title="Prime Item Details" bar="bg-indigo-500">
-          <PrimeItemSummary item={item} />
+          <PrimeItemSummary
+            item={item}
+            qtyEdit={
+              qtyEditable
+                ? {
+                    value: planQty,
+                    onChange: setPlanQty,
+                    disabled: saving,
+                    invalid: !parsedQty.ok,
+                    message: parsedQty.message,
+                    weightKg: liveWeight,
+                  }
+                : null
+            }
+          />
         </DrawerSection>
 
         <div className="pt-1 space-y-4">
@@ -250,14 +284,15 @@ function ActionDrawer({ mode, item, onClose, onSaved }) {
                 {["approve", "reject"].map((key) => {
                   const t = TYPES[key];
                   const Icon = t.icon;
+                  const on = type === key;
                   return (
                     <button
                       key={key}
                       type="button"
                       disabled={saving}
                       onClick={() => setType(key)}
-                      aria-pressed={type === key}
-                      className={`w-full min-w-0 h-9 border rounded-none flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase transition-colors disabled:opacity-50 ${type === key ? t.pick : t.idle}`}
+                      aria-pressed={on}
+                      className={`w-full min-w-0 h-9 border rounded-none flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase transition-colors disabled:opacity-50 ${on ? t.pick : t.idle}`}
                     >
                       <Icon size={14} />
                       {t.label}
@@ -276,7 +311,8 @@ function ActionDrawer({ mode, item, onClose, onSaved }) {
             rows={3}
             value={remark}
             onChange={(e) => setRemark(e.target.value)}
-            placeholder="Optional notes"
+            required={remarkRequired}
+            placeholder={remarkRequired ? "Reason for rejection" : "Optional notes"}
             disabled={saving}
           />
         </div>

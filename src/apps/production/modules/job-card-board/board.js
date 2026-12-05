@@ -10,11 +10,11 @@
 import { planService } from "@/apps/production/lib/services/plan";
 import { fetchPlanLines } from "@/apps/production/modules/plan/planTable";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
+import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { SHIFT_HOURS, isValidShift } from "@/apps/production/modules/jc/jobCard.config";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
-
 export const UNASSIGNED = "unassigned";
 
 /** active_days Mon=1…Sun=7 — empty = all days. */
@@ -30,8 +30,10 @@ export function isShiftActiveOnDate(shift, ymd) {
 export function shiftsForDate(shifts, ymd) {
   return (Array.isArray(shifts) ? shifts : []).filter((s) => isShiftActiveOnDate(s, ymd));
 }
-/** Board / Calendar permission module (not Maintain Job Card). */
-export const PLANNING_MODULE = "production_planning";
+
+/** Sequence page module (Manpower / Table use their own keys on those pages). */
+export const PLANNING_MODULE = "production_sequence";
+export const MANPOWER_MODULE = "production_manpower";
 export { SHIFT_HOURS, isValidShift };
 /**
  * Mirror of BE planOccupancy.MIN_NEXT_JC_HOURS — paint comes from API.
@@ -63,8 +65,9 @@ export function cardMatchesStatusFilter(card, statusIds = []) {
   return ids.includes(st);
 }
 
-const MOD = PLANNING_MODULE;
-const VIEW = () => helperPerms(MOD, "view");
+/** Helper body = page the user is on (Sequence / Manpower / Table). */
+const viewPerms = (moduleName = PLANNING_MODULE) =>
+  helperPerms(moduleName || PLANNING_MODULE, "view");
 
 /** prod_plan.docno from a board/calendar card. */
 export function resolvePlanLineDocno(card) {
@@ -199,18 +202,61 @@ function stageMachines(stage) {
     .filter((m) => m.id);
 }
 
-/** Unique process options from board cards (for ProductionFilters). */
-export function collectProcessOptions(cards = []) {
+/**
+ * Process filter options.
+ * Prefer approved Process Master; then machine.processName; then cards.
+ */
+export function collectProcessOptions(cards = [], masterOptions = [], machines = []) {
   const map = new Map();
-  for (const c of cards) {
+  for (const o of masterOptions || []) {
+    const id = o?.value ?? o?.proccode ?? o?.id;
+    if (id == null || id === "") continue;
+    const label = String(o.label || o.procname || o.processName || "").trim();
+    if (!label || /^process\s*\d+$/i.test(label)) continue;
+    map.set(String(id), { label, value: String(id) });
+  }
+  for (const m of machines || []) {
+    const id = m?.processId;
+    const label = String(m?.processName || "").trim();
+    if (id == null || !label || /^process\s*\d+$/i.test(label)) continue;
+    const key = String(id);
+    if (!map.has(key)) map.set(key, { label, value: key });
+  }
+  for (const c of cards || []) {
     if (c.processId != null && c.process) {
-      map.set(c.processId, { label: c.process, value: String(c.processId) });
+      const key = String(c.processId);
+      const label = String(c.process).trim();
+      if (!map.has(key) && label && !/^process\s*\d+$/i.test(label)) {
+        map.set(key, { label, value: key });
+      }
     }
     for (const p of processStatusRows(c.process_plan)) {
-      if (!map.has(p.processId)) map.set(p.processId, { label: p.processName, value: String(p.processId) });
+      const key = String(p.processId);
+      const label = String(p.processName || "").trim();
+      if (!map.has(key) && label && !/^process\s*\d+$/i.test(label)) {
+        map.set(key, { label, value: key });
+      }
     }
   }
   return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Approved (+ active) processes for Planning filters — not limited to open JCs. */
+export async function loadProcessFilterOptions(moduleName = PLANNING_MODULE) {
+  const res = await processMasterService.getViews({
+    ...viewPerms(moduleName),
+    page: 1,
+    limit: 1000,
+    filters: { approved: true },
+  });
+  return (res?.data || [])
+    .map((p) => {
+      const id = p.proccode ?? p.id;
+      const label = String(p.procname || p.label || p.path_label || "").trim();
+      if (id == null || !label) return null;
+      return { label, value: String(id) };
+    })
+    .filter(Boolean);
 }
 
 /** Card matches process multi-filter (empty = all). */
@@ -585,6 +631,28 @@ export function resolveCardShiftStats(card, hoursPerShift = SHIFT_HOURS) {
   return {
     shifts: shifts > 0 ? shifts : Math.max(1, Math.ceil(need / per)),
     hours: hours > 0 ? hours : Math.round(need * 10) / 10,
+  };
+}
+
+/** One decimal for load badges: 933 → 933.0, 933.1 → 933.1 */
+export function fmtLoadH(n) {
+  return (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
+}
+
+/** Sum BE est_shifts / est_hours (+ remain) for a machine column. */
+export function sumMachineLoad(cards = [], hoursPerShift = SHIFT_HOURS) {
+  let shifts = 0, hours = 0, remain = 0;
+  for (const c of cards) {
+    const s = resolveCardShiftStats(c, hoursPerShift);
+    shifts += Number(s.shifts) || 0;
+    hours += Number(s.hours) || 0;
+    remain += jcRemainHours(c);
+  }
+  return {
+    jc: cards.length,
+    shifts: Math.round(shifts),
+    hours: Math.round(hours * 10) / 10,
+    remain: Math.round(remain * 10) / 10,
   };
 }
 
@@ -1482,30 +1550,32 @@ function normAttrIds(ids) {
 }
 
 /**
- * Machine visibility:
- * - super_admin / attributeMachineScope≠true → all (manual Production Planning view)
- * - attributeMachineScope → ONLY machines sharing user attribute_ids (untagged machines hidden)
+ * Machine visibility (Sequence / Manpower / Table):
+ * - super_admin / admin → all machines
+ * - user has attribute_ids → machines that share at least one attribute
+ * - user has no attributes (but page permission) → only machines with no attributes
  */
 export function filterMachinesByUserAttributes(machines = [], opts = {}) {
   const role = String(opts.role || opts.userType || "").toLowerCase();
-  if (role === "super_admin") return machines;
-  if (opts.attributeMachineScope !== true) return machines;
+  if (role === "super_admin" || role === "admin") return machines;
   const uSet = new Set(normAttrIds(opts.attributeIds ?? opts.attribute_ids));
-  /** Scoped session without attribute ids → show nothing (do not leak full list). */
-  if (!uSet.size) return [];
-  return machines.filter((m) => {
-    const mIds = normAttrIds(m.attributeIds ?? m.attribute_ids);
-    if (!mIds.length) return false;
-    return mIds.some((id) => uSet.has(id));
-  });
+  if (uSet.size) {
+    return machines.filter((m) => {
+      const mIds = normAttrIds(m.attributeIds ?? m.attribute_ids);
+      if (!mIds.length) return false;
+      return mIds.some((id) => uSet.has(id));
+    });
+  }
+  return machines.filter((m) => !normAttrIds(m.attributeIds ?? m.attribute_ids).length);
 }
 
 function scopeBoardData(machines, cards, opts = {}) {
-  /** Unscoped (manual Planning view / super_admin path) — keep full list, no card drop. */
-  if (opts.attributeMachineScope !== true) {
-    return { machines, cards };
-  }
   const scopedMachines = filterMachinesByUserAttributes(machines, opts);
+  const role = String(opts.role || opts.userType || "").toLowerCase();
+  /** Admin / super_admin already got full machines — keep all cards. */
+  if (role === "super_admin" || role === "admin") {
+    return { machines: scopedMachines, cards };
+  }
   const allowed = new Set(scopedMachines.map((m) => Number(m.id)));
   const scopedCards = (cards || []).filter((c) => {
     if (c?.machine_id == null || c.machine_id === "" || c.machine_id === UNASSIGNED) return false;
@@ -1514,15 +1584,16 @@ function scopeBoardData(machines, cards, opts = {}) {
   return { machines: scopedMachines, cards: scopedCards };
 }
 
-async function loadMachines() {
-  const res = await machineMasterService.getViews({ ...VIEW(), page: 1, limit: 1000 });
+/** Machines from helper — process_name comes from BE join (pm.procname). */
+async function loadMachines(moduleName = PLANNING_MODULE) {
+  const res = await machineMasterService.getViews({ ...viewPerms(moduleName), page: 1, limit: 1000 });
   return (res?.data || [])
     .map((m) => ({
       id: Number(m.maccode),
       code: m.macno || String(m.maccode),
       name: m.macname || m.label || `Machine ${m.maccode}`,
-      /** Process this machine belongs to (macproccode) — board DnD only within same process. */
       processId: m.macproccode != null ? Number(m.macproccode) : null,
+      processName: String(m.process_name || "").trim() || null,
       attributeIds: normAttrIds(m.attribute_ids),
     }))
     .filter((m) => m.id);
@@ -1601,12 +1672,25 @@ export function healCardMachineMismatch(card, machines = []) {
 
 /** Board: machine columns + prod_plan lines. */
 export async function fetchBoard(opts = {}) {
-  const [rawCards, machineList] = await Promise.all([fetchPlanLines(), loadMachines()]);
+  const mod = opts.permissionModule || PLANNING_MODULE;
+  const [rawCards, machineList] = await Promise.all([fetchPlanLines(), loadMachines(mod)]);
+  const nameByProc = new Map(
+    machineList.filter((m) => m.processId && m.processName).map((m) => [String(m.processId), m.processName])
+  );
+  const procName = (pid) => (pid != null && pid !== "" ? nameByProc.get(String(pid)) || null : null);
   const byId = new Map(machineList.map((m) => [m.id, { ...m }]));
   for (const c of rawCards) {
     for (const m of stageMachines(firstStage(c.process_plan))) {
       if (!byId.has(m.id)) {
-        byId.set(m.id, { id: m.id, code: String(m.id), name: m.name, processId: null, attributeIds: [] });
+        const pid = c.processId != null ? Number(c.processId) : null;
+        byId.set(m.id, {
+          id: m.id,
+          code: String(m.id),
+          name: m.name,
+          processId: pid,
+          processName: procName(pid),
+          attributeIds: [],
+        });
       }
     }
   }
@@ -1648,29 +1732,41 @@ export async function fetchBoard(opts = {}) {
 
 /** Calendar: prod_plan lines (+ full machine list like Board — for filter + idle rows). */
 export async function fetchCalendar(opts = {}) {
-  const [cards, machineList] = await Promise.all([fetchPlanLines(), loadMachines()]);
+  const mod = opts.permissionModule || MANPOWER_MODULE;
+  const [cards, machineList] = await Promise.all([fetchPlanLines(), loadMachines(mod)]);
+  const nameByProc = new Map(
+    machineList.filter((m) => m.processId && m.processName).map((m) => [String(m.processId), m.processName])
+  );
+  const procName = (pid) => (pid != null && pid !== "" ? nameByProc.get(String(pid)) || null : null);
   const byId = new Map(machineList.map((m) => [m.id, { ...m }]));
   for (const c of cards) {
     const plan = Array.isArray(c.process_plan) ? c.process_plan : [];
     for (const stage of plan) {
+      const pid = stage?.process_id != null ? Number(stage.process_id) : null;
       for (const m of stageMachines(stage)) {
         if (!byId.has(m.id)) {
           byId.set(m.id, {
             id: m.id,
             code: String(m.id),
             name: m.name,
-            processId: stage?.process_id != null ? Number(stage.process_id) : null,
+            processId: pid,
+            processName: procName(pid),
             attributeIds: [],
           });
+        } else if (!byId.get(m.id).processName && pid) {
+          byId.get(m.id).processName = procName(pid);
+          if (byId.get(m.id).processId == null) byId.get(m.id).processId = pid;
         }
       }
     }
     if (c.machine_id != null && c.machine_id !== "" && !byId.has(Number(c.machine_id))) {
+      const pid = c.processId != null ? Number(c.processId) : null;
       byId.set(Number(c.machine_id), {
         id: Number(c.machine_id),
         code: String(c.machine_id),
         name: c.machine || `Machine ${c.machine_id}`,
-        processId: c.processId != null ? Number(c.processId) : null,
+        processId: pid,
+        processName: procName(pid),
         attributeIds: [],
       });
     }
@@ -1682,13 +1778,16 @@ export async function fetchCalendar(opts = {}) {
   return scopeBoardData(machines, cards, opts);
 }
 
-/** Start / Hold / Complete → prod_plan.status. Hold returns pending until authorize Accept. */
-export async function updatePlanLineStatus(cardOrId, status) {
+/** Start / Hold / Complete → prod_plan.status. Hold may approve-on-save when opts.approve. */
+export async function updatePlanLineStatus(cardOrId, status, remark = null, opts = {}) {
   const docno = typeof cardOrId === "object" ? resolvePlanLineDocno(cardOrId) : Number(cardOrId);
   const st = String(status || "").toLowerCase();
   if (!docno) throw new Error("Invalid plan line.");
   if (!["running", "hold", "complete", "pending", "planning"].includes(st)) throw new Error("Invalid status.");
-  return planService.update(docno, { status: st });
+  const note = String(remark || "").trim();
+  const body = { status: st, ...(note ? { remark: note } : {}) };
+  if (opts?.approve === true) body.approve = true;
+  return planService.update(docno, body);
 }
 
 /** Board column drag → prod_plan.maccode only. */

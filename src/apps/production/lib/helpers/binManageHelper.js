@@ -5,25 +5,40 @@ export const BIN_MANAGE_TYPE_LABELS = {
   location: "Location",
 };
 
+/** Live tray `entrytype` — where last qty/JC came from. */
+export const BIN_LIVE_ENTRY_LABELS = {
+  production: "Production",
+  assign: "Assign",
+  transfer: "Transfer",
+  relieve: "Relieve",
+  location: "Location",
+};
+
 export function binManageTypeLabel(type) {
   const key = String(type ?? "").trim().toLowerCase();
   return BIN_MANAGE_TYPE_LABELS[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : "—");
 }
 
-/** Assign sky · Transfer indigo · Relieve emerald · Location amber */
+export function binLiveEntryTypeLabel(entrytype) {
+  const key = String(entrytype ?? "").trim().toLowerCase();
+  return BIN_LIVE_ENTRY_LABELS[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : "—");
+}
+
+/** Assign sky · Transfer indigo · Relieve emerald · Location amber · Production rose */
 export function binManageTypeTone(type) {
   const key = String(type ?? "").trim().toLowerCase();
+  if (key === "production") return "text-rose-800 bg-rose-50 border-rose-200";
   if (key === "transfer") return "text-indigo-800 bg-indigo-50 border-indigo-200";
   if (key === "relieve") return "text-emerald-800 bg-emerald-50 border-emerald-200";
   if (key === "location") return "text-amber-900 bg-amber-50 border-amber-200";
   return "text-sky-900 bg-sky-50 border-sky-200";
 }
 
-export function binManageTransferModeLabel(mode) {
-  const key = String(mode ?? "").trim().toLowerCase();
-  if (key === "full") return "Full";
-  if (key === "partial") return "Partial";
-  return "—";
+/** Ref docno — production entry in red. */
+export function binLiveRefClass(entrytype) {
+  return String(entrytype || "").toLowerCase() === "production"
+    ? "font-mono font-bold text-rose-600"
+    : "font-mono font-bold text-slate-700";
 }
 
 /**

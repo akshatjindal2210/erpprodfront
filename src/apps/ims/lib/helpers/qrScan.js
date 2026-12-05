@@ -349,6 +349,14 @@ export function detectQrType(rawValue) {
 
   if (/[?&](tray_code|tray)=/i.test(trimmed)) return "tray";
 
+  // ROOT CARD: public URL `?root_card=` or plain uid MP_{mac}_{YYYY-MM-DD}_{shift}
+  if (
+    /[?&]root_card=/i.test(trimmed) ||
+    /^MP_[^\s]+_\d{4}-\d{2}-\d{2}_\S+$/i.test(trimmed)
+  ) {
+    return "root_card";
+  }
+
   if (/[?&](box_no_uid|box_uid)=/i.test(trimmed) || /[?&]id=\d+/i.test(trimmed)) {
     return "box";
   }
@@ -356,6 +364,7 @@ export function detectQrType(rawValue) {
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const u = new URL(trimmed);
+      if (u.searchParams.get("root_card")) return "root_card";
       if (u.searchParams.get("fuid") && !u.searchParams.get("box_no_uid") && !u.searchParams.get("id")) {
         return "fn";
       }

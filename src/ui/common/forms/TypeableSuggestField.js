@@ -58,6 +58,8 @@ export default function TypeableSuggestField({
   const isLocked = disabled || readOnly;
   const loadedRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  /** Mobile: blur can close menu before tap registers — skip blur-close while picking. */
+  const pickingRef = useRef(false);
   const useStatic = staticOptions != null;
 
   useEffect(() => {
@@ -254,6 +256,21 @@ export default function TypeableSuggestField({
   const showPortalMenu = portalMenu && mounted && open && visibleOpts.length > 0 && menuStyle?.width > 0;
   const showInlineMenu = !portalMenu && !isLocked && open && visibleOpts.length > 0;
 
+  const commitPick = useCallback(
+    (o, e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      pickingRef.current = true;
+      handlePick(o);
+      setOpen(false);
+      setHighlight(-1);
+      window.setTimeout(() => {
+        pickingRef.current = false;
+      }, 300);
+    },
+    [handlePick]
+  );
+
   const menuList = (visibleOpts.length > 0 ? visibleOpts : []).map((o, idx) => {
     const hint = optionHintKey ? o?.[optionHintKey] : "";
     const optStyle = o?.menuStyle;
@@ -262,12 +279,8 @@ export default function TypeableSuggestField({
       <button
         key={o[optionIdKey] ?? getOptionLabel(o) ?? idx}
         type="button"
-        onMouseDown={(e) => {
-          e.preventDefault();
-          handlePick(o);
-          setOpen(false);
-          setHighlight(-1);
-        }}
+        onPointerDown={(e) => commitPick(o, e)}
+        onMouseDown={(e) => commitPick(o, e)}
         onMouseEnter={() => setHighlight(idx)}
         className={`w-full text-left px-3 py-2 border-b border-slate-50 last:border-b-0 transition-colors ${
           comboboxShell ? "min-h-[36px]" : "min-h-[44px] py-2.5"
@@ -339,7 +352,12 @@ export default function TypeableSuggestField({
           }
         }
       }}
-      onBlur={() => setTimeout(() => setOpen(false), 120)}
+      onBlur={() =>
+        setTimeout(() => {
+          if (pickingRef.current) return;
+          setOpen(false);
+        }, 220)
+      }
       onKeyDown={(e) => {
         if (isLocked || !open || visibleOpts.length === 0) return;
         if (e.key === "ArrowDown") {
@@ -349,10 +367,7 @@ export default function TypeableSuggestField({
           e.preventDefault();
           setHighlight((prev) => Math.max(prev - 1, 0));
         } else if (e.key === "Enter" && highlight >= 0) {
-          e.preventDefault();
-          handlePick(visibleOpts[highlight]);
-          setOpen(false);
-          setHighlight(-1);
+          commitPick(visibleOpts[highlight], e);
         } else if (e.key === "Escape") {
           e.stopPropagation();
           setOpen(false);

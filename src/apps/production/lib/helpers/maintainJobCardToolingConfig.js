@@ -1,17 +1,15 @@
 import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
-import { PRODUCTION_MAINTAIN_JOBCARD_TOOLING_KEY } from "@/apps/production/lib/config/app.config";
+import { PRODUCTION_APP_CONFIG_KEYS } from "@/apps/production/lib/config/app.config";
 
-const asList = (val) => (Array.isArray(val) ? val : []);
+const KEY = PRODUCTION_APP_CONFIG_KEYS.MAINTAIN_JOBCARD_TOOLING_REQUIRED;
 
-/** App config: require tooling Yes before saving Maintain Job Card process plan. */
+/** true = tooling must be Yes before saving Maintain Job Card process plan */
 export async function fetchMaintainJobcardToolingRequired() {
   try {
     const res = await appConfigService.list("production");
-    const item = asList(res?.data ?? res).find(
-      (r) => String(r?.config_key ?? r?.key ?? "") === PRODUCTION_MAINTAIN_JOBCARD_TOOLING_KEY
-    );
-    const val = String(item?.config_value ?? item?.value ?? "").trim().toLowerCase();
-    return val === "true";
+    const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    const item = rows.find((r) => String(r?.config_key ?? r?.key ?? "") === KEY);
+    return String(item?.config_value ?? item?.value ?? "").trim().toLowerCase() === "true";
   } catch {
     return false;
   }

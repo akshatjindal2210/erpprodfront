@@ -111,14 +111,14 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       // Edit may still open legacy assign rows even while Assign is hidden from New.
       const allowed = new Set([...OPTIONS.map((o) => o.id), "assign"]);
       setAction(allowed.has(t) ? t : OPTIONS[0]?.id || "transfer");
-      setTransferMode(editItem.mode === "full" ? "full" : editItem.mode === "partial" ? "partial" : null);
+      setTransferMode(null);
       setBind(null);
     } else {
       setAction(null);
       setTransferMode(null);
       setBind(null);
     }
-  }, [open, editItem?.id, editItem?.type, editItem?.mode, readOnly]);
+  }, [open, editItem?.id, editItem?.type, readOnly]);
 
   const close = () => onClose?.();
 
@@ -149,26 +149,8 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
         Change type
       </button>
     </span>
-  ) : isView ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
-      <span className="uppercase tracking-tight font-bold">View #{editItem.id}</span>
-      <span className="text-slate-300 font-normal" aria-hidden>
-        ·
-      </span>
-      <span className="text-slate-500 font-bold uppercase">
-        {action === "transfer" && modeOption ? modeOption.hint : option?.hint}
-      </span>
-    </span>
-  ) : isEdit ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
-      <span className="uppercase tracking-tight font-bold">Edit #{editItem.id}</span>
-      <span className="text-slate-300 font-normal" aria-hidden>
-        ·
-      </span>
-      <span className="text-slate-500 font-bold uppercase">
-        {action === "transfer" && modeOption ? modeOption.hint : option?.hint}
-      </span>
-    </span>
+  ) : isView || isEdit ? (
+    `${TITLES[action] || "Register"}${editItem.pjobcardno ? ` · ${editItem.pjobcardno}` : ""} · 1 line(s)${isEdit ? " — remark change karo, Update" : ""}`
   ) : (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
       <span className="uppercase tracking-tight font-bold">
@@ -236,7 +218,11 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       }}
       title={
         action
-          ? `${isView ? "View " : isEdit ? "Edit " : ""}${TITLES[action]}`
+          ? isView
+            ? `Register #${editItem.id}`
+            : isEdit
+              ? `Edit #${editItem.id}`
+              : TITLES[action]
           : isView
             ? "View"
             : isEdit
@@ -245,7 +231,7 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       }
       description={description}
       footer={footer}
-      maxWidth="max-w-3xl"
+      maxWidth={isView || isEdit ? "max-w-2xl" : "max-w-3xl"}
       bodyScrollable
       closeOnOutside={!action}
     >

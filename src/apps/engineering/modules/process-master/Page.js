@@ -21,10 +21,18 @@ import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
-import { stageMeta } from "./processStages";
+import { stageMeta, PROCESS_STAGES } from "./processStages";
 
 const MODULE = ENG_MODULES.PROCESS_MASTER;
-const DEFAULT_PARAMS = { pageSize: 1000, status: "all", active: "active", sortKey: "proccode", sortDir: "desc" };
+const DEFAULT_PARAMS = {
+  pageSize: 1000,
+  status: "all",
+  active: "active",
+  stage: "all",
+  option: "all",
+  sortKey: "proccode",
+  sortDir: "desc",
+};
 
 /** "A > B > C" → parent path "A > B" (empty for a master). */
 const parentPath = (row) => String(row.path_label || "").split(" > ").slice(0, -1).join(" > ");
@@ -84,17 +92,19 @@ export default function ProcessMasterPage() {
   }, [params.pageSize, params.sortKey, params.sortDir, params.status]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
-  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status, params.active]);
+  useEffect(() => { setDisplayLimit(100); }, [tempSearch, params.status, params.active, params.stage, params.option]);
 
   const filteredRows = useMemo(() => {
     let data = allRows;
     if (params.active === "active") data = data.filter((r) => r.is_active !== false);
     else if (params.active === "inactive") data = data.filter((r) => r.is_active === false);
+    if (params.stage !== "all") data = data.filter((r) => Number(r.stage) === Number(params.stage));
+    if (params.option !== "all") data = data.filter((r) => r[params.option] === true);
     if (String(tempSearch || "").trim()) {
       data = applyClientSearch(data, tempSearch, { skipSort: !!params.sortKey });
     }
     return sortRowsByKey(data, params.sortKey, params.sortDir);
-  }, [allRows, tempSearch, params.sortKey, params.sortDir, params.active]);
+  }, [allRows, tempSearch, params.sortKey, params.sortDir, params.active, params.stage, params.option]);
 
   const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
   const totalItems = filteredRows.length;
@@ -183,10 +193,11 @@ export default function ProcessMasterPage() {
     headers: HEADERS,
   });
 
+  const filterW = "md:min-w-[7rem] md:max-w-[8.5rem] md:w-[8.5rem] md:shrink-0 md:grow-0";
   const extraFilters = useMemo(() => [
     {
       label: "Type", key: "activeStatus", value: params.active,
-      variant: "quick", preserveOrder: true,
+      variant: "quick", preserveOrder: true, className: filterW,
       options: [
         { label: "All", value: "all" },
         { label: "Active", value: "active" },
@@ -195,13 +206,30 @@ export default function ProcessMasterPage() {
     },
     {
       label: "Status", key: "approvedStatus", value: params.status,
+      variant: "quick", preserveOrder: true, className: filterW,
       options: [
-        { label: "All Status", value: "all" },
+        { label: "All", value: "all" },
         { label: "Authorized", value: "approved" },
         { label: "Pending", value: "pending" },
       ],
     },
-  ], [params.status, params.active]);
+    {
+      label: "Stage", key: "stageFilter", value: params.stage,
+      variant: "quick", preserveOrder: true, className: filterW,
+      options: [
+        { label: "All", value: "all" },
+        ...PROCESS_STAGES.map(({ value, label }) => ({ label, value: String(value) })),
+      ],
+    },
+    {
+      label: "Options", key: "optionFilter", value: params.option,
+      variant: "quick", preserveOrder: true, className: "md:min-w-[7.5rem] md:max-w-[9rem] md:w-[9rem] md:shrink-0 md:grow-0",
+      options: [
+        { label: "All", value: "all" },
+        ...PROCESS_FLAG_LABELS.map(({ key, label }) => ({ label, value: key })),
+      ],
+    },
+  ], [params.status, params.active, params.stage, params.option]);
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -271,6 +299,8 @@ export default function ProcessMasterPage() {
               ...p,
               ...(data.approvedStatus != null && data.approvedStatus !== "" ? { status: data.approvedStatus } : {}),
               ...(data.activeStatus != null && data.activeStatus !== "" ? { active: data.activeStatus } : {}),
+              ...(data.stageFilter != null && data.stageFilter !== "" ? { stage: data.stageFilter } : {}),
+              ...(data.optionFilter != null && data.optionFilter !== "" ? { option: data.optionFilter } : {}),
             }))}
             onReset={() => { setTempSearch(""); setParams(DEFAULT_PARAMS); }}
             searchValue={tempSearch}

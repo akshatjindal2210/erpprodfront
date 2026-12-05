@@ -109,7 +109,11 @@ export function ConfigFieldRows({ layout, rowsByKey, draft, setDraft, disabled }
       {layout.map((rowKeys, idx) => (
         <div
           key={idx}
-          className={rowKeys.length === 1 ? "grid grid-cols-1 gap-y-4" : "grid grid-cols-1 md:grid-cols-3 gap-x-5 gap-y-4"}
+          className={
+            rowKeys.length === 2
+              ? "grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-4"
+              : "grid grid-cols-1 md:grid-cols-3 gap-x-5 gap-y-4"
+          }
         >
           {rowKeys.map((key) => {
             const row = rowsByKey[key];

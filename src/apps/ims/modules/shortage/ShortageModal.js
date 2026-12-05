@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useSelector } from "react-redux";
-import { Check, Loader2, ChevronDown, Shield, AlertCircle, MessageSquareQuote } from "lucide-react";
+import { Check, Loader2, ChevronDown, Shield, AlertCircle, MessageSquareQuote, XCircle } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { shortageService, SHORTAGE_TYPES } from "@/apps/ims/lib/services/shortage";
@@ -16,6 +16,8 @@ import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment"
 import { ERR_INPUT, OK_INPUT, FormLabel } from "@/ui/common/Constants";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
+import { formatDateTime } from "@/platform/utils/core/utilHelper";
+import { SHORTAGE_STATUS, latestShortageRemark } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const FIELD_ORDER = ["itemdcode", "grpname", "type", "qty", "month", "remarks"];
 const DISABLED_INPUT = "disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed";
@@ -100,8 +102,12 @@ export default function ShortageModal({
 
   const isEdit = mode === "edit";
   const isApprove = mode === "approve";
-  const limitedEdit = isEdit && !showMonthField;
-  const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : "add";
+  /** Cancel = IMS cancels an entry Production rejected → status Cancelled. Same drawer; only Remarks editable. */
+  const isReject = mode === "reject";
+  /** Entry cancelled by Production: show its reason / who / when on top. */
+  const isRejected = Number(editData?.status) === SHORTAGE_STATUS.REJECTED;
+  const limitedEdit = (isEdit && !showMonthField) || isReject;
+  const sopPermissionType = isApprove || isReject ? "authorize" : isEdit ? "edit" : "add";
   const canEditAndApprove = isEdit && canApprove;
   const showApproval = canApprove && (mode === "add" || mode === "approve");
 
@@ -128,7 +134,7 @@ export default function ShortageModal({
           type: editData.type || "",
           qty: Number(editData.qty) > 0 ? Number(editData.qty) : 1,
           month: toMonthValue(editData.month || editData.shortage_month),
-          remarks: editData.remarks || "",
+          remarks: latestShortageRemark(editData.remarks) || "",
           approved: isApprove ? Boolean(editData?.approved) : false,
         });
       } else {
@@ -240,13 +246,43 @@ export default function ShortageModal({
     }
   };
 
+  /** IMS Cancel → entry Cancelled (status 3, kept in DB). */
+  const handleReject = async () => {
+    if (!sopAckRef.current?.assertAcknowledged()) return;
+    if (!editData?.id) return toast.error("Record ID missing — close and open the row again.");
+    setActiveSubmit("reject");
+    setLoading(true);
+    try {
+      const res = await service.reject(editData.id, { remarks: form.remarks ? String(form.remarks).trim() : "" });
+      if (res?.success === false) throw new Error(res?.message);
+      toast.success(res?.message || "Shortage cancelled.");
+      onSuccess();
+      onClose();
+    } catch (err) {
+      toast.error(err?.message || "Cancel failed");
+    } finally {
+      setLoading(false);
+      setActiveSubmit(null);
+    }
+  };
+
   const footerContent = (
     <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 sm:gap-3 w-full">
       <button type="button" onClick={onClose} disabled={loading} className="w-full sm:w-auto px-4 sm:px-5 py-2.5 text-sm font-bold text-slate-500 hover:text-slate-800 border border-slate-200 rounded-xl bg-white">
-        Cancel
+        {isReject ? "Close" : "Cancel"}
       </button>
 
-      {isApprove ? (
+      {isReject ? (
+        <button
+          type="button"
+          onClick={() => void handleReject()}
+          disabled={loading}
+          title="Ctrl+S"
+          className="w-full sm:w-auto sm:min-w-[140px] px-5 sm:px-6 py-2.5 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-rose-100"
+        >
+          {loading ? <Loader2 size={18} className="animate-spin" /> : <XCircle size={18} />} Cancel
+        </button>
+      ) : isApprove ? (
         <>
           <button
             type="button"
@@ -313,10 +349,12 @@ export default function ShortageModal({
     <Drawer
       isOpen={open}
       onClose={onClose}
-      onSubmit={() => handleSave(isApprove ? true : null, isApprove ? "approve" : "save")}
-      title={isApprove ? "Approve Shortage" : isEdit ? "Edit Shortage" : "New Shortage"}
+      onSubmit={() => (isReject ? void handleReject() : handleSave(isApprove ? true : null, isApprove ? "approve" : "save"))}
+      title={isReject ? "Cancel Shortage" : isApprove ? "Approve Shortage" : isEdit ? "Edit Shortage" : "New Shortage"}
       description={
-        isApprove
+        isReject
+          ? "Production rejected this entry. Cancel it to close it for good."
+          : isApprove
           ? "You can edit details here, then approve or keep pending."
           : canEditAndApprove
             ? "You can save changes or save with approval in one step."
@@ -333,6 +371,21 @@ export default function ShortageModal({
           permissionType={sopPermissionType}
         />
 
+        {isRejected ? (
+          <div className="px-3 py-2.5 bg-rose-50 border border-rose-200 rounded-lg space-y-1">
+            <p className="text-[11px] text-rose-800 font-bold uppercase">Rejected by Production</p>
+            {/* Cancel mode shows the remark in its own field below — not twice */}
+            {!isReject ? (
+              <p className="text-[12px] text-rose-700 font-medium leading-normal whitespace-pre-line">
+                {latestShortageRemark(editData?.remarks) || "No remark"}
+              </p>
+            ) : null}
+            <p className="text-[10px] text-rose-500 font-medium">
+              {[editData?.updated_by, editData?.updated_at ? formatDateTime(editData.updated_at) : null].filter(Boolean).join(" · ") || "—"}
+            </p>
+          </div>
+        ) : null}
+
         {isApprove ? (
           <div className="flex items-start gap-2 px-3 py-2.5 bg-emerald-50 border border-emerald-200 rounded-lg">
             <p className="text-[11px] text-emerald-800 font-medium leading-normal">
@@ -344,7 +397,7 @@ export default function ShortageModal({
         {isEdit && editData?.approved && (
           <div className="flex items-start gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-lg">
             <p className="text-[11px] text-amber-700 font-medium leading-normal">
-              Editing this authorized record will reset its status to <span className="font-bold uppercase">Pending</span>.
+              Editing this approved record will reset its status to <span className="font-bold uppercase">Pending</span>.
             </p>
           </div>
         )}
@@ -374,14 +427,14 @@ export default function ShortageModal({
                 masterService.getItemsViews({
                   ...params,
                   permission_module: permissionModule,
-                  permission_action: isApprove ? "authorize" : isEdit ? "edit" : "add",
+                  permission_action: sopPermissionType,
                   filters: itemFilters,
                 })
               }
               getByIdService={(id) =>
                 masterService.getItemViewById(id, {
                   permission_module: permissionModule,
-                  permission_action: isApprove ? "authorize" : isEdit ? "edit" : "add",
+                  permission_action: sopPermissionType,
                 })
               }
               dataKey="id"
@@ -451,7 +504,7 @@ export default function ShortageModal({
                 type="month"
                 value={toMonthValue(form.month)}
                 onChange={(e) => handleChange("month", e.target.value)}
-                disabled={loading}
+                disabled={loading || isReject}
                 className={`w-full px-3 py-2.5 text-sm border rounded-lg ${errors.month ? ERR_INPUT : OK_INPUT}`}
               />
               {errors.month ? <p className="text-xs text-rose-500 mt-1">{errors.month}</p> : null}
@@ -465,7 +518,7 @@ export default function ShortageModal({
               min={1}
               value={form.qty}
               onChange={(e) => handleChange("qty", e.target.value)}
-              disabled={loading}
+              disabled={loading || isReject}
               className={`w-full px-3 py-2.5 text-sm border rounded-lg ${errors.qty ? ERR_INPUT : OK_INPUT}`}
             />
             {errors.qty && <p className="text-xs text-rose-500 mt-1">{errors.qty}</p>}
@@ -486,9 +539,32 @@ export default function ShortageModal({
           />
         </div>
 
+        {/* Cancel: Production's cancel remark — info only (Remarks above stays editable and is appended) */}
+        {isReject ? (
+          <FormTextarea
+            label="Reject Remark (Production)"
+            labelIcon={<MessageSquareQuote size={12} className="text-rose-500" />}
+            className="[&_textarea]:!text-[11px] [&_textarea]:!min-h-[4.5rem] [&_textarea]:!py-2"
+            value={latestShortageRemark(editData?.remarks) || "—"}
+            readOnly
+            disabled
+            rows={3}
+          />
+        ) : null}
+
         <div className="h-px bg-slate-100" />
 
-        {showApproval ? (
+        {isReject ? (
+          <div className="p-3 rounded-xl border shadow-sm flex items-center gap-3 bg-rose-600 border-rose-700">
+            <div className="p-2 rounded-lg bg-white/20 text-white">
+              <XCircle size={16} />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-white">Cancel</p>
+              <p className="text-[9px] uppercase font-bold tracking-tight text-white/80">Entry becomes Cancelled · shown in Item-wise as Cancelled</p>
+            </div>
+          </div>
+        ) : showApproval ? (
           <div
             className={`p-3 rounded-xl border transition-all flex items-center justify-between ${
               form.approved || isApprove ? "bg-emerald-600 border-emerald-700 shadow-sm" : "bg-slate-50 border-slate-200"

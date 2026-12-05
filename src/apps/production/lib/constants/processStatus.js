@@ -88,7 +88,7 @@ export function parseProcessPlan(raw) {
       return {
         ...row,
         process_id,
-        process_name: String(row.process_name ?? row.processName ?? "").trim() || `Process ${process_id}`,
+        process_name: String(row.process_name ?? row.processName ?? "").trim(),
         machines,
         status,
       };
@@ -144,8 +144,35 @@ export function machineStatusRows(plan) {
   return out;
 }
 
-/** List / board chips — machine-level: "TP-1 · Pending" (status color). */
-export function ProcessStatusChips({ list, dense = false }) {
+/** `15 sh / 118.9h` — open load shifts + hours (dropdown + chips). */
+export function fmtMachineLoadSub(load) {
+  if (!load) return "";
+  const shifts = Number(load.shifts) || 0;
+  const hours = Number(load.hours);
+  const h = Number.isFinite(hours) ? hours.toFixed(1) : "0.0";
+  return `${shifts} sh / ${h}h`;
+}
+
+/** Next free date `DD/MM/YYYY` = today + open shifts (else CEIL hours / shiftHours). */
+export function fmtNextAvailableDate(load, shiftHours = 8) {
+  const sh = Math.max(0, Math.round(Number(load?.shifts) || 0));
+  const hrs = Math.max(0, Number(load?.hours) || 0);
+  const per = Number(shiftHours) > 0 ? Number(shiftHours) : 8;
+  const days = sh || (hrs > 0 ? Math.ceil(hrs / per) : 0);
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + days);
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+}
+
+function loadForMac(loadById, machineId) {
+  const id = Number(machineId);
+  if (!(id > 0) || !loadById || typeof loadById !== "object") return null;
+  return loadById[String(id)] || loadById[id] || null;
+}
+
+/** Chips: `Machine · Status · 15 sh / 118.9h` (one flat badge). */
+export function ProcessStatusChips({ list, dense = false, loadById = null }) {
   const rows = machineStatusRows(list);
   if (!rows.length) return null;
   const pad = dense ? "px-1 py-0.5 text-[7px]" : "px-1.5 py-0.5 text-[9px]";
@@ -154,14 +181,16 @@ export function ProcessStatusChips({ list, dense = false }) {
       {rows.map((p) => {
         const statusLabel = PROCESS_STATUS_LABELS[p.status] || p.status;
         const mac = p.machineName || null;
-        const label = mac ? `${mac} · ${statusLabel}` : `${p.processName} · ${statusLabel}`;
+        const loadText = fmtMachineLoadSub(loadForMac(loadById, p.machineId));
+        const base = mac ? `${mac} · ${statusLabel}` : `${p.processName} · ${statusLabel}`;
         return (
           <span
             key={p.key}
             className={`border font-black uppercase ${pad} ${PROCESS_STATUS_BADGE[p.status] || PROCESS_STATUS_BADGE.pending}`}
-            title={`${p.processName}${mac ? ` · ${mac}` : ""}: ${statusLabel}`}
+            title={loadText ? `${base} · load ${loadText}` : base}
           >
-            {label}
+            {base}
+            {loadText ? <span className="font-bold normal-case tabular-nums"> · {loadText}</span> : null}
           </span>
         );
       })}

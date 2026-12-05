@@ -37,7 +37,7 @@ Production Entry is a **separate** qty / run booking product. Planning does **no
 | **Calendar** (same module → Calendar) | `production_planning` | Manpower cells; past log paint; future FIFO |
 | **Plan Table** (same module) | `production_planning` | Tabular plan lines |
 | **Pending** (Hold / Extend tray) | `production_planning` | Accept / Reject requests |
-| **Register** (Plan History / MP log) | `production_planning` | Audit Start–Hold–Complete + manpower changes |
+| **Register** (Plan History / MP log) | `production_planning` | Audit Start–Hold–Complete; pending Hold/Extend Edit · Approve · Delete; MP log on Calendar |
 | **Production Entry** (`modules/production-entry`) | entry module | Manual run qty / times (`prod_entry`) |
 | **Manpower** (`modules/manpower`) | (legacy / related) | Operator helpers where still used |
 | **Bin / Bin Manage / Location** | production masters | Storage / tray flow |
@@ -125,7 +125,7 @@ Supporting: holidays (calendar greying), HRMS employees (operator picker), IMS i
 | `docno` | PK | Register row |
 | `action` | start / hold / hold_request / complete / extend… | Event type |
 | `plandoc` | → `prod_plan.docno` | Which card |
-| `min` | Session or request minutes | Hold Register; Done paint |
+| `min` | Session or request minutes | Extend ledger + Activity Log (past/Consume use `ts` ∩ MP) |
 | `ts` | Event timestamp | Session bounds (prefer over `datec`) |
 | `seq` | Queue position at event | Context |
 | `mpdocno` | → `prod_plan_mp.docno` | Which manpower cell was “current” |
@@ -196,8 +196,10 @@ Planning Hold / Complete **do not** insert here.
 
 ### 5.4 Pending / Register
 
-- Pending: `prod_plan_log` rows with `approved IS NULL` for hold/extend requests.  
-- Register: plan log (+ enrich `min`, `ts`, `oaction`) and MP log; export/copy match on-screen columns.
+- Pending: `prod_plan_log` rows with `approved IS NULL` for hold/extend requests → **Approve** (Accept / Reject).  
+- Register (Board): full notes; pending Hold/Extend rows also support **Edit** · **Approve** · **Delete** (same extend APIs).  
+- Register (Calendar): manpower log only (no Hold/Extend actions).  
+- Export/copy match on-screen columns (`min`, `ts`, `oaction`, notes).
 
 ### 5.5 Production Entry
 

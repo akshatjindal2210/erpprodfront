@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect, useDeferredValue } from "react";
+import { useState, useCallback, useMemo, useEffect, useDeferredValue, useRef } from "react";
 import { useSelector } from "react-redux";
-import { Plus, AlertTriangle, RefreshCcw, Edit3, Trash2, CheckCircle } from "lucide-react";
+import { Plus, AlertTriangle, RefreshCcw, Edit3, Trash2, CheckCircle, XCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import dayjs from "dayjs";
 
@@ -12,7 +12,7 @@ import { selectUser } from "@/platform/store/slices/authSlice";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
-import AppListFooter, { ListPageFooterContextStrip } from "@/ui/common/list/listPageFooter";
+import AppListFooter, { ListFooterColorLegend, ListPageFooterContextStrip } from "@/ui/common/list/listPageFooter";
 import { imsSelectionLabel } from "@/apps/ims/lib/imsSelectionLabel";
 import { useImsCrudList } from "@/apps/ims/lib/crud/useImsCrudList";
 import ActionButton from "@/ui/primitives/ActionButton";
@@ -34,29 +34,75 @@ import { MONTH_FILTER_OPTIONS } from "@/apps/ims/modules/schedule-planning/sched
 import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
 import { resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
 import { SHORTAGE_PAGE_TABS, buildShortageMasterHeaders, buildShortageItemWiseHeaders, formatShortageMonthDate, shortageYearMonthKey, shortageMasterSearchParts, shortageItemWiseSearchParts } from "@/apps/ims/modules/shortage/shortageColumns";
+import { SHORTAGE_STATUS, shortageStatusOf } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const TYPE_FILTER_OPTIONS = [
   { label: "All Types", value: "all" },
   ...SHORTAGE_TYPES.map((t) => ({ label: t, value: t })),
 ];
 
+/** Item-wise Status filter. Status 3 = Cancelled. */
 const STATUS_FILTER_OPTIONS = [
   { label: "All Status", value: "all" },
-  { label: "Authorized", value: "approved" },
+  { label: "Approved", value: "approved" },
   { label: "Pending", value: "pending" },
+  { label: "Rejected", value: "rejected" },
+  { label: "Cancelled", value: "cancelled" },
 ];
+const ITEM_STATUS_STATE = { approved: "report", pending: "pending", rejected: "rejected", cancelled: "cancelled" };
 
 const DEFAULT_PAGE_TAB = "master";
 const DEFAULT_ITEM_WISE_STATUS = "all";
+const DEFAULT_MASTER_ACTION = "all";
 const MASTER_STATUS = "approved";
+
+/**
+ * Shortage status: 0 Pending · 1 Approved · 2 Rejected · 3 Cancelled · 4 Accepted (Production).
+ * Master View: Action Pending (default) · Report.
+ * Action (under Action Pending): All · Approved · Rejected.
+ */
+const ACTION_FILTER_OPTIONS = [
+  { label: "All", value: "all" },
+  { label: "Approved", value: "approve" },
+  { label: "Rejected", value: "rejected" },
+];
+/** Master View + Action → state sent to the master list. */
+const masterState = (status, action) => {
+  if (status !== "pending") return "report";
+  if (action === "rejected") return "rejected";
+  if (action === "approve") return "pending";
+  return "action_pending"; // All = Pending Approve + Rejected
+};
+/** Internal row state (rejected = Production · cancelled = IMS · report = Approved/Accepted). */
+const entryState = (row) => {
+  const code = shortageStatusOf(row);
+  if (code === SHORTAGE_STATUS.CANCELLED) return "cancelled";
+  if (code === SHORTAGE_STATUS.REJECTED) return "rejected";
+  if (code === SHORTAGE_STATUS.PENDING) return "pending";
+  // Approved (1) + Accepted (4) both show as Report / Approved
+  return "report";
+};
+
+/** Row tint (same style as Forwarding Note) + footer legend. */
+const ROW_TONE = {
+  pending: "[&_td]:bg-amber-50 [&_td:first-child]:shadow-[inset_3px_0_0_0_#f59e0b]",
+  rejected: "[&_td]:bg-rose-50 [&_td:first-child]:shadow-[inset_3px_0_0_0_#f43f5e]",
+  cancelled: "[&_td]:bg-slate-100 [&_td]:text-slate-500 [&_td:first-child]:shadow-[inset_3px_0_0_0_#94a3b8]",
+};
+const ROW_LEGEND = [
+  { label: "Pending", barColor: "#f59e0b" },
+  { label: "Rejected", barColor: "#f43f5e" },
+  { label: "Cancelled", barColor: "#94a3b8" },
+  { label: "Approved", barColor: "#ffffff" },
+];
 
 const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => {
   const { from, to } = resolveShortageListDateRange(params, getSelectedFinancialYear().name, viewBounds);
   const grpname = String(groupName || "").trim();
   return {
     ...(params.type !== "all" && { type: params.type }),
-    ...(params.status === "approved" && { approved: true }),
-    ...(params.status === "pending" && { approved: false }),
+    ...((params.status === "approved" || params.status === "cancelled") && { approved: true }),
+    ...((params.status === "pending" || params.status === "rejected") && { approved: false }),
     ...(from && { from_date: `${from} 00:00:00` }),
     ...(to && { to_date: `${to} 23:59:59` }),
     ...(grpname && { grpname }),
@@ -86,6 +132,7 @@ export default function ShortagePage({
   const [masterLoading, setMasterLoading] = useState(false);
   const [masterRows, setMasterRows] = useState([]);
   const [masterDisplayLimit, setMasterDisplayLimit] = useState(100);
+  const autoReportDone = useRef(false); // empty Pending Approve → Report only on first load
 
   const isMasterTab = pageTab === "master";
 
@@ -114,7 +161,8 @@ export default function ShortagePage({
     errorMessage: "Failed to load shortage records",
     extraParams: {
       type: "all",
-      status: "pending", // master opens pending; item-wise tab sets "all"
+      status: "pending", // Master opens Action Pending
+      action: DEFAULT_MASTER_ACTION, // Action: All | Pending Approve | Rejected
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
       fromDate: "",
       toDate: "",
@@ -127,16 +175,19 @@ export default function ShortagePage({
   const fetchMasterRows = useCallback(async () => {
     setMasterLoading(true);
     try {
-      const status = params.status === "pending" ? "pending" : MASTER_STATUS;
-      const filters = shortageBuildFilters({ ...params, status });
+      // `state` decides the rows on the backend (Report / Pending / Rejected / Action Pending All); date + type filters still apply.
+      const state = masterState(params.status, params.action);
+      const filters = { ...shortageBuildFilters(params), state };
       const res = await service.getMasterList({ filters });
       const data = Array.isArray(res?.data) ? res.data : [];
       setMasterRows(data);
       setMasterDisplayLimit(100);
-      // Master only: empty pending → Report once (no loop; next fetch uses approved).
-      if (isMasterTab && status === "pending" && !data.length) {
+      // First load only: empty Action Pending (All / Pending Approve) → Report.
+      const emptyActionPending = state === "pending" || state === "action_pending";
+      if (isMasterTab && emptyActionPending && !data.length && !autoReportDone.current) {
         setParams((p) => (p.status === MASTER_STATUS ? p : { ...p, status: MASTER_STATUS }));
       }
+      autoReportDone.current = true;
       if (res && res.success === false) toast.warning(res?.message || "Could not load master shortage report.");
     } catch (err) {
       toast.error(err?.message || "Failed to load master shortage report");
@@ -158,46 +209,62 @@ export default function ShortagePage({
   const isCustomReport = String(draftReportType) === SCHEDULE_REPORT_FILTER.CUSTOM;
 
   const handleReset = () => {
+    // Stay on the current tab: Master → Action Pending; Item-wise → All Status.
+    const onMaster = pageTab === "master";
     setTempSearch("");
     setDraftReportType(SCHEDULE_REPORT_FILTER.DEFAULT);
     setItemWiseItemdcodeFilter(null);
-    setPageTab(DEFAULT_PAGE_TAB);
     setSelected(null);
     setParams((prev) => ({
       ...prev,
       type: "all",
-      status: "pending",
+      status: onMaster ? "pending" : DEFAULT_ITEM_WISE_STATUS,
+      action: DEFAULT_MASTER_ACTION,
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
       fromDate: "",
       toDate: "",
       month: "all",
-      sortKey: "year_month",
+      sortKey: onMaster ? "year_month" : "id",
       sortDir: "desc",
     }));
   };
 
   const extraFilters = useMemo(() => {
+    // Compact widths — only as wide as the label/value needs (no flex-grow stretch).
+    const compact = (w) => ({ className: `${w} md:shrink-0 md:grow-0 md:min-w-0` });
     const filters = [
       {
         label: isMasterTab ? "View" : "Status",
         key: "approvedStatus",
         value: isMasterTab && params.status !== "pending" ? MASTER_STATUS : params.status,
         options: isMasterTab
-          ? [{ label: "Pending", value: "pending" }, { label: "Report", value: MASTER_STATUS }]
+          ? [{ label: "Action Pending", value: "pending" }, { label: "Report", value: MASTER_STATUS }]
           : STATUS_FILTER_OPTIONS,
+        ...compact(isMasterTab ? "md:w-[8.75rem]" : "md:w-[7.5rem]"),
         ...(isMasterTab ? { preserveOrder: true, variant: "quick" } : {}),
       },
-      { label: "Type", key: "typeFilter", value: params.type, options: TYPE_FILTER_OPTIONS },
-      { label: "Report", key: "reportType", value: draftReportType, options: SCHEDULE_REPORT_FILTER_OPTIONS, preserveOrder: false },
+      ...(isMasterTab && params.status === "pending"
+        ? [{
+            label: "Action",
+            key: "actionFilter",
+            value: params.action || DEFAULT_MASTER_ACTION,
+            options: ACTION_FILTER_OPTIONS,
+            preserveOrder: true,
+            variant: "quick",
+            ...compact("md:w-[6.5rem]"),
+          }]
+        : []),
+      { label: "Type", key: "typeFilter", value: params.type, options: TYPE_FILTER_OPTIONS, ...compact("md:w-[7rem]") },
+      { label: "Report", key: "reportType", value: draftReportType, options: SCHEDULE_REPORT_FILTER_OPTIONS, preserveOrder: false, ...compact("md:w-[6.25rem]") },
     ];
     if (isCustomReport) {
-      filters.push({ label: "Month", key: "month", value: params.month ?? "all", options: MONTH_FILTER_OPTIONS, preserveOrder: true });
+      filters.push({ label: "Month", key: "month", value: params.month ?? "all", options: MONTH_FILTER_OPTIONS, preserveOrder: true, ...compact("md:w-[7.5rem]") });
     }
     return filters;
-  }, [params.type, params.status, params.month, draftReportType, isCustomReport, isMasterTab]);
+  }, [params.type, params.status, params.action, params.month, draftReportType, isCustomReport, isMasterTab]);
 
   const extraFiltersBeforeDate = useMemo(() => {
-    const keys = ["typeFilter", "approvedStatus", "reportType"];
+    const keys = ["typeFilter", "approvedStatus", "actionFilter", "reportType"];
     if (isCustomReport) keys.push("month");
     return keys;
   }, [isCustomReport]);
@@ -217,7 +284,14 @@ export default function ShortagePage({
         month: "all",
         fromDate: from,
         toDate: to,
-        status: keepStatus ? prev.status : MASTER_STATUS,
+        // keepStatus: carry the master Action into Item-wise (Rejected → Rejected; Approved → Pending).
+        status: keepStatus
+          ? (prev.status === "pending" && prev.action === "rejected"
+            ? "rejected"
+            : prev.status === "pending" && prev.action === "approve"
+              ? "pending"
+              : DEFAULT_ITEM_WISE_STATUS)
+          : MASTER_STATUS,
         sortKey: "id",
         sortDir: "desc",
       }));
@@ -250,6 +324,10 @@ export default function ShortagePage({
     let data = lockedGroup
       ? allRows.filter((row) => String(row?.grpname || "").trim().toLowerCase() === lockedGroup)
       : allRows;
+    // Item-wise Status: exact entry state (Approved excludes Cancelled; Pending excludes Rejected).
+    if (!isMasterTab && ITEM_STATUS_STATE[params.status]) {
+      data = data.filter((row) => entryState(row) === ITEM_STATUS_STATE[params.status]);
+    }
     if (itemWiseItemdcodeFilter) {
       const code = String(itemWiseItemdcodeFilter).trim();
       const ym = shortageYearMonthKey(params.fromDate || params.toDate);
@@ -265,7 +343,7 @@ export default function ShortagePage({
       });
     }
     return sortRowsByKey(data, params.sortKey || "id", params.sortDir || "desc");
-  }, [allRows, itemWiseItemdcodeFilter, params.fromDate, params.toDate, deferredSearch, params.sortKey, params.sortDir, lockedGroup]);
+  }, [allRows, itemWiseItemdcodeFilter, params.fromDate, params.toDate, deferredSearch, params.sortKey, params.sortDir, lockedGroup, isMasterTab, params.status]);
 
   const [itemDisplayLimit, setItemDisplayLimit] = useState(100);
   useEffect(() => {
@@ -286,15 +364,26 @@ export default function ShortagePage({
     return rows.find((row) => row.id === selected) || null;
   }, [isMasterTab, masterFilteredRows, itemFilteredRows, selected]);
 
-  /** Master aggregate → real shortage rows (same itemdcode + YYYY-MM). */
+  const masterView = masterState(params.status, params.action);
+  /** Cancel applies to Production-rejected rows: Action=Rejected/All, or Item-wise Status=Rejected. */
+  const isRejectedView = isMasterTab
+    ? masterView === "rejected" || masterView === "action_pending"
+    : params.status === "rejected";
+
+  /** Master aggregate → its real shortage entries (same itemdcode + YYYY-MM, matching Action filter). */
   const masterEntries = useCallback(
     (m) => {
       const code = String(m?.itemdcode ?? "").trim();
       const ym = String(m?.year_month ?? "").trim();
       if (!code || !ym) return [];
-      return allRows.filter((r) => String(r.itemdcode ?? "").trim() === code && shortageYearMonthKey(r.month) === ym);
+      return allRows.filter((r) => {
+        if (String(r.itemdcode ?? "").trim() !== code || shortageYearMonthKey(r.month) !== ym) return false;
+        const st = entryState(r);
+        if (masterView === "action_pending") return st === "pending" || st === "rejected";
+        return st === masterView;
+      });
     },
-    [allRows]
+    [allRows, masterView]
   );
 
   const actionEntry = useMemo(() => {
@@ -318,6 +407,7 @@ export default function ShortagePage({
         entry = list[0];
       }
       if (mode === "delete") return setDeleteItem(entry);
+      if (mode === "reject" && entryState(entry) !== "rejected") return toast.info("Only entries rejected by Production can be cancelled here.");
       if (mode === "approve" && entry.approved) return toast.info("Already approved. Edit first, then approve.");
       setEditItem(entry);
       setModalMode(mode);
@@ -350,9 +440,11 @@ export default function ShortagePage({
   const masterHeaders = useMemo(
     () => buildShortageMasterHeaders({
       onDrillToItems: drillToItemWise,
-      showPendingAudit: params.status === "pending",
+      // Extra audit cols only for the matching Action — not on All (keeps table compact).
+      showPendingAudit: masterView === "pending",
+      showRejectAudit: masterView === "rejected",
     }),
-    [drillToItemWise, params.status]
+    [drillToItemWise, masterView]
   );
   const itemHeaders = useMemo(() => buildShortageItemWiseHeaders(), []);
   const HEADERS = isMasterTab ? masterHeaders : itemHeaders;
@@ -433,6 +525,7 @@ export default function ShortagePage({
                     sortKey: id === "master" ? "year_month" : "id",
                     sortDir: "desc",
                     status: id === "master" ? "pending" : DEFAULT_ITEM_WISE_STATUS,
+                    ...(id === "master" ? { action: DEFAULT_MASTER_ACTION } : {}),
                   }));
                 }}
                 tabs={SHORTAGE_PAGE_TABS}
@@ -485,6 +578,20 @@ export default function ShortagePage({
                   onClick={() => act("delete")}
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
                 />
+                {/* Action Pending → Cancelled (by Production): approve again or cancel for good */}
+                {isRejectedView ? (
+                  <ActionButton
+                    module={permissionModule}
+                    action="authorize"
+                    variant="outline"
+                    label="Cancel"
+                    icon={XCircle}
+                    disabled={!selected || (actionEntry ? entryState(actionEntry) !== "rejected" : !isRejectedView)}
+                    record={actionEntry}
+                    onClick={() => act("reject")}
+                    className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-rose-600 shadow-none shrink-0"
+                  />
+                ) : null}
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
                 <button onClick={refreshAll} className="h-9 px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 rounded-none flex items-center justify-center gap-2 text-[11px] font-bold uppercase shadow-none shrink-0">
                   <RefreshCcw size={14} className={tableLoading ? "animate-spin" : ""} />
@@ -508,9 +615,16 @@ export default function ShortagePage({
             extraFiltersBeforeDate={extraFiltersBeforeDate}
             applyOnSearchEnter={false}
             searchVariant="quick"
+            searchFieldClassName="md:w-[12rem]"
+            dateFieldClassName="md:w-[8.75rem]"
             onExtraFilterChange={(key, value) => {
               if (key === "approvedStatus" && isMasterTab) {
                 setParams((p) => ({ ...p, status: value }));
+                setSelected(null);
+                return;
+              }
+              if (key === "actionFilter") {
+                setParams((p) => ({ ...p, action: value || DEFAULT_MASTER_ACTION }));
                 setSelected(null);
                 return;
               }
@@ -529,6 +643,16 @@ export default function ShortagePage({
               }
             }}
             onApply={(data) => {
+              // Quick filters (View / Action) apply instantly with only their own key —
+              // keep the applied Report / Month / Date / Type as they are.
+              if (data.reportType === undefined) {
+                setParams((prev) => ({
+                  ...prev,
+                  status: data.approvedStatus || prev.status,
+                  action: data.actionFilter || prev.action,
+                }));
+                return;
+              }
               const reportType = data.reportType ?? SCHEDULE_REPORT_FILTER.DEFAULT;
               const isCustom = reportType === SCHEDULE_REPORT_FILTER.CUSTOM;
               const month = data.month ?? "all";
@@ -548,6 +672,7 @@ export default function ShortagePage({
                 reportType,
                 type: data.typeFilter || prev.type,
                 status: data.approvedStatus || prev.status,
+                action: data.actionFilter || prev.action,
                 ...(isCustom
                   ? { month, fromDate: hasDate ? fromDate : "", toDate: hasDate ? toDate : "" }
                   : { month: "all", fromDate: "", toDate: "" }),
@@ -580,6 +705,17 @@ export default function ShortagePage({
             selectedId={selected}
             onSelect={setSelected}
             getRowId={(row) => row.id}
+            getRowClassName={(row) => {
+              if (!isMasterTab) return ROW_TONE[entryState(row)] || "";
+              // Action = All → tint each aggregate from its entries (Rejected wins over Pending).
+              if (masterView === "action_pending") {
+                const list = masterEntries(row);
+                if (list.some((r) => entryState(r) === "rejected")) return ROW_TONE.rejected;
+                if (list.some((r) => entryState(r) === "pending")) return ROW_TONE.pending;
+                return "";
+              }
+              return ROW_TONE[masterView] || "";
+            }}
             onLoadMore={handleLoadMore}
             hasMore={tableRows.length < tableTotal}
             totalItems={tableTotal}
@@ -596,6 +732,7 @@ export default function ShortagePage({
           total={tableTotal}
           noun={isMasterTab ? "Items" : "Shortage Records"}
           contextHint={shortageFooterContext}
+          centerContent={<ListFooterColorLegend items={ROW_LEGEND} compact scrollStrip />}
           selected={selected}
           selectedRecord={selectedRecord}
           selectionLabel={imsSelectionLabel.shortage}

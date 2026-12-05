@@ -5,9 +5,6 @@ export const ENDPOINTS = {
   PRODUCTION: {
     LIST: `${BASE}/production/list`,
     GET: `${BASE}/production/get`,
-    CREATE: `${BASE}/production/create`,
-    UPDATE: `${BASE}/production/update`,
-    DELETE: `${BASE}/production/delete`,
     PRODUCTION_ITEMS_VIEWS: `${BASE}/production/production-items/helper`,
     RM_ITEMS_VIEWS: `${BASE}/production/rm-items/helper`,
     PRD_RUN_JC_VIEWS: `${BASE}/production/prd-run-jc/helper`,

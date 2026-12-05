@@ -51,17 +51,20 @@ function StaticSearchableFilter({
   const options = useMemo(() => {
     const raw = Array.isArray(filter.options) ? filter.options : [];
     const mapOpt = (opt) => {
+      const tone = opt?.tone && typeof opt.tone === "object" ? opt.tone : null;
       if (isAllFilterOption(opt)) {
         return {
           label: opt.label,
           value: FILTER_ALL_ID,
           rawValue: opt.value === undefined || opt.value === null ? "" : opt.value,
+          tone,
         };
       }
       return {
         label: opt.label,
         value: String(opt.value),
         rawValue: opt.value,
+        tone,
       };
     };
     /** Keep "All Users" / "All …" pinned at top — never sort into the middle. */
@@ -135,6 +138,8 @@ function StaticSearchableFilter({
       disabled={disabled}
       emptyMessage="No results found"
       clearSearchOnOpen={hasAllOption}
+      getOptionStyle={(item) => item?.tone || undefined}
+      getOptionClassName={(item) => (item?.tone ? "font-semibold" : undefined)}
     />
   );
 }
@@ -215,6 +220,10 @@ export default function DateRangeFilter({
    * `server` = white — only when Search hits API / DB.
    */
   searchVariant = "quick",
+  /** Optional desktop width for the search field (default md:w-[16rem]). */
+  searchFieldClassName = "",
+  /** Optional desktop width for From/To date fields (default md:w-[10.5rem]). */
+  dateFieldClassName = "",
   minDate,
   maxDate,
   /** Extra dropdown keys rendered before From/To date (e.g. month). */
@@ -469,50 +478,60 @@ export default function DateRangeFilter({
         />
       </div>
     ) : (
-      <div
-        key={index}
-        className={`${LIST_PAGE_FILTER_FIELD_WRAP_CLASS} ${
-          stacked
-            ? "w-full min-w-0"
-            : filter.className || "md:min-w-[10.5rem] md:flex-1 md:max-w-[14rem]"
-        }`.trim()}
-      >
-        <label className={`${listPageFilterLabelClass(getExtraFilterVariant(filter))} ${stacked ? "" : "max-md:hidden"}`}>
-          {filter.label}
-        </label>
-        <select
-          value={localExtras[filter.key] ?? filter.value ?? ""}
-          disabled={Boolean(filter.disabled)}
-          onChange={(e) => applyExtraValue(filter, e.target.value)}
-          className={`${
-            [
-              listPageFilterBoxClass(getExtraFilterVariant(filter)),
-              LIST_PAGE_FILTER_VALUE_CLASS,
-              "cursor-pointer appearance-none outline-none pr-7 md:pr-8",
-            ].join(" ")
-          }${filter.disabled ? " opacity-50 cursor-not-allowed" : ""}`}
-          style={{
-            backgroundImage:
-              'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 24 24\' stroke=\'%2364748b\'%3E%3Cpath stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M19 9l-7 7-7-7\'/%3E%3C/svg%3E")',
-            backgroundRepeat: "no-repeat",
-            backgroundPosition: "right 0.5rem center",
-            backgroundSize: "0.875rem",
-          }}
-        >
-          {(filter.preserveOrder ? filter.options : sortFilterOptionsAsc(filter.options)).map((opt) => (
-            <option key={String(opt.value)} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      (() => {
+        const selectValue = localExtras[filter.key] ?? filter.value ?? "";
+        const selectedOpt = (filter.options || []).find((opt) => String(opt.value) === String(selectValue));
+        const selectedTone =
+          selectedOpt?.tone && typeof selectedOpt.tone === "object" ? selectedOpt.tone : null;
+        const boxClass = listPageFilterBoxClass(getExtraFilterVariant(filter));
+        return (
+          <div
+            key={index}
+            className={`${LIST_PAGE_FILTER_FIELD_WRAP_CLASS} ${
+              stacked
+                ? "w-full min-w-0"
+                : filter.className || "md:min-w-[10.5rem] md:flex-1 md:max-w-[14rem]"
+            }`.trim()}
+          >
+            <label className={`${listPageFilterLabelClass(getExtraFilterVariant(filter))} ${stacked ? "" : "max-md:hidden"}`}>
+              {filter.label}
+            </label>
+            <select
+              value={selectValue}
+              disabled={Boolean(filter.disabled)}
+              onChange={(e) => applyExtraValue(filter, e.target.value)}
+              className={`${
+                [
+                  selectedTone?.backgroundColor ? boxClass.replace(/\bbg-\S+/g, "").trim() : boxClass,
+                  LIST_PAGE_FILTER_VALUE_CLASS,
+                  "cursor-pointer appearance-none outline-none pr-7 md:pr-8",
+                ].join(" ")
+              }${filter.disabled ? " opacity-50 cursor-not-allowed" : ""}`}
+              style={{
+                ...(selectedTone || {}),
+                backgroundImage:
+                  'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 24 24\' stroke=\'%2364748b\'%3E%3Cpath stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M19 9l-7 7-7-7\'/%3E%3C/svg%3E")',
+                backgroundRepeat: "no-repeat",
+                backgroundPosition: "right 0.5rem center",
+                backgroundSize: "0.875rem",
+              }}
+            >
+              {(filter.preserveOrder ? filter.options : sortFilterOptionsAsc(filter.options)).map((opt) => (
+                <option key={String(opt.value)} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        );
+      })()
     );
 
   return (
     <>
       <div className={filterGridClass}>
         {onSearchChange !== undefined && (
-          <div className="min-w-0 w-full max-md:basis-full md:w-[16rem] md:shrink-0 md:grow-0">
+          <div className={`min-w-0 w-full max-md:basis-full md:shrink-0 md:grow-0 ${searchFieldClassName || "md:w-[16rem]"}`.trim()}>
             <ListPageSearchField
               label={searchLabel}
               placeholder={searchPlaceholder}
@@ -535,7 +554,7 @@ export default function DateRangeFilter({
 
         {showDate && (
           <>
-            <div className={`md:w-[10.5rem] md:shrink-0 ${dateDisabled ? "pointer-events-none opacity-50" : ""}`}>
+            <div className={`${dateFieldClassName || "md:w-[10.5rem]"} md:shrink-0 ${dateDisabled ? "pointer-events-none opacity-50" : ""}`.trim()}>
               <FilterDateInput
                 label="From Date"
                 variant={applyDatesOnChange ? "quick" : "server"}
@@ -552,7 +571,7 @@ export default function DateRangeFilter({
               />
             </div>
 
-            <div className={`md:w-[10.5rem] md:shrink-0 ${dateDisabled ? "pointer-events-none opacity-50" : ""}`}>
+            <div className={`${dateFieldClassName || "md:w-[10.5rem]"} md:shrink-0 ${dateDisabled ? "pointer-events-none opacity-50" : ""}`.trim()}>
               <FilterDateInput
                 label="To Date"
                 variant={applyDatesOnChange ? "quick" : "server"}

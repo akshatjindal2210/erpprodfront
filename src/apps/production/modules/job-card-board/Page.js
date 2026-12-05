@@ -20,13 +20,16 @@ import { canMutateCalendarMpDate, isProductionSuperAdmin } from "@/apps/producti
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
+import ExportMenu from "@/ui/common/list/ExportMenu";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import EmptyState from "@/ui/common/table/EmptyState";
+import { notifyListPageExportResult } from "@/platform/utils/list/listPageExport";
+import { exportJobCardBoardView } from "@/apps/production/modules/job-card-board/jobCardBoardExport";
 import PlanHistoryRegister from "@/apps/production/modules/job-card-board/PlanHistoryRegister";
 import ExtendPendingPanel from "@/apps/production/modules/job-card-board/ExtendPendingPanel";
-import { UNASSIGNED, RANGE_MODES, STATUS_FILTER_OPTIONS, PLANNING_MODULE, isValidShift, updatePlanLineStatus, updatePlanLineMachine, machineBusyStatus, startOfWeek,
-  startOfMonth, rangeDateKeys, rangeLabel, stepAnchor, toDateKey, collectProcessOptions, cardMatchesProcessFilter, cardMatchesMachineFilter, cardMatchesStatusFilter, machineIdsForProcesses, resolveBoardColumnId, resolvePlanLineDocno,
-  columnQueue, canFifoAction, columnHasRunning, sortBoardColumn, canMoveCardToMachine, SHIFT_HOURS, resolveCardShiftStats, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, prevStageAllowsStart, prevStageAllowsComplete, boardReorderBlockMsg, doneHoursFromCard, formatDoneHoursLabel, minToClockHours } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, RANGE_MODES, STATUS_FILTER_OPTIONS, isValidShift, updatePlanLineStatus, updatePlanLineMachine, machineBusyStatus, startOfWeek,
+  startOfMonth, rangeDateKeys, rangeLabel, stepAnchor, toDateKey, collectProcessOptions, loadProcessFilterOptions, cardMatchesProcessFilter, cardMatchesMachineFilter, cardMatchesStatusFilter, machineIdsForProcesses, resolveBoardColumnId, resolvePlanLineDocno,
+  columnQueue, canFifoAction, columnHasRunning, sortBoardColumn, canMoveCardToMachine, SHIFT_HOURS, resolveCardShiftStats, fmtLoadH, sumMachineLoad, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, prevStageAllowsStart, prevStageAllowsComplete, boardReorderBlockMsg, doneHoursFromCard, formatDoneHoursLabel, minToClockHours } from "@/apps/production/modules/job-card-board/board";
 import JobCardViewDrawer from "@/apps/production/modules/job-card-board/ViewDrawer";
 import ExtendPlanDrawer from "@/apps/production/modules/job-card-board/ExtendPlanDrawer";
 import ShiftOpDrawer from "@/apps/production/modules/job-card-board/ShiftOpDrawer";
@@ -37,7 +40,11 @@ import { useJobCardBoard } from "@/apps/production/modules/job-card-board/useJob
 import { useJobCardBoardRealtime } from "@/apps/production/modules/job-card-board/useJobCardBoardRealtime";
 import { planService } from "@/apps/production/lib/services/plan";
 
-const MODULE = PLANNING_MODULE;
+/** Board = Sequence · Calendar = Manpower (sub-page CRUD). */
+const MODULE_BY_VIEW = {
+  board: "production_sequence",
+  calendar: "production_manpower",
+};
 const ZOOM_KEY = "production.jobCardBoard.zoom";
 const RANGE_KEY = "production.jobCardBoard.calRange";
 const MODE_KEY = "production.jobCardBoard.mode"; // comfort | quick | load-wise
@@ -421,7 +428,7 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, 
   );
 }
 
-function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAuthorize, dragLocked, busyId, onOpen,
+function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, dragLocked, busyId, onOpen,
   onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, beSched = null }) {
   const isComplete = card.status === "Complete";
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -432,6 +439,7 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAut
   const busy = busyId === String(card.id);
   const stageGate = prevStageAllowsStart(card, allCards || []);
   const completeGate = prevStageAllowsComplete(card, allCards || []);
+  // Prev-stage Complete required before Stage N → Complete.
   const stageBlockReason = !stageGate.ok
     ? stageGate.reason
     : !completeGate.ok && (card.status === "Running" || card.status === "Hold")
@@ -443,10 +451,15 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAut
     : columnCards || [];
   const topOpen = fifoColumn.find((c) => c.status !== "Complete");
   const isFirstOpen = topOpen && String(topOpen.id) === String(card.id);
-  const visibleActions =
-    isFirstOpen && card.status !== "Complete"
-      ? ACTIONS.filter(({ key }) => (key === "complete" ? canAuthorize : canAdd))
-      : [];
+  /** Add → Start/Complete · Edit → Hold/Extend (top open card only). */
+  const visibleActions = (() => {
+    if (card.status === "Complete" || !isFirstOpen) return [];
+    return ACTIONS.filter(({ key }) => {
+      if (key === "start" || key === "complete") return canAdd;
+      if (key === "hold" || key === "extend") return canEdit;
+      return false;
+    });
+  })();
   return (
     <div
       ref={setNodeRef}
@@ -503,14 +516,15 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAut
                         ? completeGate.reason || "Drag this card to the top, then Complete"
                         : !enabled && key === "hold"
                           ? "Drag this card to the top of the column, then Hold"
-                          : undefined;
+                          : label;
                 return (
                   <button
                     key={key}
                     type="button"
                     disabled={!enabled || busy}
                     title={title}
-                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-0.5 border px-1 py-0.5 disabled:opacity-40 ${dense ? "text-[9px]" : "text-[10px]"} ${cls}`}
+                    aria-label={label}
+                    className={`inline-flex flex-1 items-center justify-center border px-1 py-1 disabled:opacity-40 ${cls}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!enabled) return;
@@ -518,8 +532,7 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAut
                       else onAction?.(card, status, label);
                     }}
                   >
-                    <Icon size={dense ? 10 : 11} className="shrink-0" />
-                    <span className="truncate">{label}</span>
+                    <Icon size={dense ? 12 : 14} className="shrink-0" />
                   </button>
                 );
               })}
@@ -531,23 +544,11 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, canAut
   );
 }
 
-/** Column header: JC count · sum(shifts) · (hours). */
-function machineColTotals(cards = [], hoursPerShift = SHIFT_HOURS) {
-  let shifts = 0;
-  let hours = 0;
-  for (const c of cards) {
-    const s = resolveCardShiftStats(c, hoursPerShift);
-    shifts += s.shifts;
-    hours += s.hours;
-  }
-  return { jc: cards.length, shifts, hours: Math.round(hours * 10) / 10 };
-}
-
-function MachineCol({ id, title, code, status, cards, allCards = null, canEdit, canAdd, canAuthorize, busyId,
+function MachineCol({ id, title, code, status, cards, allCards = null, canEdit, canAdd, busyId,
   onOpen, onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, schedByJc = null }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col-${id}` });
   const w = dense ? COL_W.quick : COL_W.comfort;
-  const tot = machineColTotals(cards, hoursPerShift);
+  const tot = sumMachineLoad(cards, hoursPerShift);
   return (
     <div className={`flex shrink-0 flex-col border bg-slate-50 ${isOver ? "border-indigo-400" : "border-slate-300"}`} style={{ width: w, minWidth: w }}>
       <div className={`border-b border-slate-200 bg-white ${dense ? "px-2 py-1.5" : "px-2.5 py-2"}`}>
@@ -565,11 +566,11 @@ function MachineCol({ id, title, code, status, cards, allCards = null, canEdit, 
           </div>
           <span
             className={`shrink-0 border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-black tabular-nums text-slate-700 ${dense ? "text-[9px]" : "text-[10px]"}`}
-            title={`${tot.jc} JC · ${tot.shifts} shifts · ${tot.hours}h`}
+            title={`${tot.jc} JC · ${tot.shifts} shifts · ${fmtLoadH(tot.hours)}h`}
           >
             {tot.jc} JC
             <span className="font-bold text-slate-500"> · {tot.shifts}</span>
-            <span className="font-semibold text-slate-500"> ({tot.hours}h)</span>
+            <span className="font-semibold text-slate-500"> ({fmtLoadH(tot.hours)}h)</span>
           </span>
         </div>
       </div>
@@ -591,7 +592,6 @@ function MachineCol({ id, title, code, status, cards, allCards = null, canEdit, 
                 allCards={allCards}
                 canEdit={canEdit}
                 canAdd={canAdd}
-                canAuthorize={canAuthorize}
                 /* Running always top — no drag handle (UI same). Hold first, then reorder. */
                 dragLocked={card.status === "Running"}
                 busyId={busyId}
@@ -616,17 +616,32 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const canAccess = useCanAccess();
   const user = useSelector(selectUser);
   const role = useSelector(selectRole);
+  const MODULE = MODULE_BY_VIEW[initialView === "calendar" ? "calendar" : "board"];
   const canView = canAccess(MODULE, "view").allowed;
   const canAdd = canAccess(MODULE, "add").allowed;
   const canEdit = canAccess(MODULE, "edit").allowed;
   const canDelete = canAccess(MODULE, "delete").allowed;
-  /** Complete button — production_planning authorize (super_admin always). */
   const canAuthorize = canAccess(MODULE, "authorize").allowed;
   const isSa = isProductionSuperAdmin(user, role);
 
   const { machines, setMachines, cards, setCards, loading, error, load, isBoard } = useJobCardBoard(initialView);
   useJobCardBoardRealtime({ enabled: canView });
-  const { processIds, machineIds, statusIds } = useProductionFilterIds();
+  const { processIds, machineIds, statusIds, shiftIds } = useProductionFilterIds();
+  /** Approved Process Master — filter dropdown (not only JC cards). */
+  const [processMasterOptions, setProcessMasterOptions] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    loadProcessFilterOptions(MODULE)
+      .then((list) => {
+        if (alive) setProcessMasterOptions(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (alive) setProcessMasterOptions([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [MODULE]);
   const scrollRef = useRef(null);
   /** Pending (default) · Register. Board only: Pending|Report sub-view. */
   const [pageTab, setPageTab] = useState("pending");
@@ -734,6 +749,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const [busyId, setBusyId] = useState(null);
   const [viewCard, setViewCard] = useState(null);
   const [extendCard, setExtendCard] = useState(null);
+  /** Start / Hold / Complete — shared DeleteModal (Yes/No + remark) before save. */
+  const [boardAction, setBoardAction] = useState(null);
   const [planSlot, setPlanSlot] = useState(null);
   const [shiftRemove, setShiftRemove] = useState(null);
   /** Settings → Shifts (codes + count for est. math). */
@@ -988,10 +1005,13 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     };
   }, [occupancyFrom, occupancyTo, reloadOccupancy]);
 
-  const processOptions = useMemo(() => collectProcessOptions(cards), [cards]);
+  const processOptions = useMemo(
+    () => collectProcessOptions(cards, processMasterOptions, machines),
+    [cards, processMasterOptions, machines]
+  );
+  /** Approved Machine Master (helper) — not limited to Maintain JC picks. */
   const machineOptions = useMemo(() => {
     const list = machines.map((m) => ({ label: `${m.code} — ${m.name}`, value: String(m.id) }));
-    // Calendar: still offer machines seen on cards
     if (!isBoard) {
       const seen = new Set(list.map((o) => o.value));
       for (const c of cards) {
@@ -1074,8 +1094,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     /** Load Wise: highest machine load first (hours → JC → shifts). */
     if (mode === "load-wise") {
       cols.sort((a, b) => {
-        const ta = machineColTotals(a.cards, hoursPerShift);
-        const tb = machineColTotals(b.cards, hoursPerShift);
+        const ta = sumMachineLoad(a.cards, hoursPerShift);
+        const tb = sumMachineLoad(b.cards, hoursPerShift);
         if (tb.hours !== ta.hours) return tb.hours - ta.hours;
         if (tb.jc !== ta.jc) return tb.jc - ta.jc;
         if (tb.shifts !== ta.shifts) return tb.shifts - ta.shifts;
@@ -1084,6 +1104,66 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     }
     return cols;
   }, [isBoard, machines, boardColIdSet, visible, mode, hoursPerShift]);
+
+  /** Visual export — Board cards / Calendar grid; always uses current filters. */
+  const [exporting, setExporting] = useState(false);
+  const exportDisabled = isBoard
+    ? !columns.some((c) => (c.cards || []).length)
+    : !(calendarDateKeys.length && (machines.length || visible.length || cards.length));
+
+  const handleExport = useCallback(
+    async (format) => {
+      if (exportDisabled) {
+        toast.info("No rows to export.");
+        return;
+      }
+      setExporting(true);
+      try {
+        const { filename } = await exportJobCardBoardView(format, {
+          view: isBoard ? "board" : "calendar",
+          columns,
+          hoursPerShift,
+          dateKeys: calendarDateKeys,
+          /** Filtered list (process / machine / status / search) — same as on-screen view. */
+          cards: visible,
+          machines,
+          processIds,
+          machineIds,
+          shiftIds,
+          processOptions,
+          occupiedMap,
+          shifts: calShifts,
+          loadWise: calLoadWise,
+          anchor,
+          range,
+        });
+        const { message } = notifyListPageExportResult(format, filename);
+        toast.success(message);
+      } catch (err) {
+        toast.error(err?.message || "Export failed.");
+      } finally {
+        setExporting(false);
+      }
+    },
+    [
+      exportDisabled,
+      isBoard,
+      columns,
+      hoursPerShift,
+      calendarDateKeys,
+      visible,
+      machines,
+      processIds,
+      machineIds,
+      shiftIds,
+      processOptions,
+      occupiedMap,
+      calShifts,
+      calLoadWise,
+      anchor,
+      range,
+    ]
+  );
 
   const openCard = (c) => setViewCard(c);
 
@@ -1200,17 +1280,21 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     toast.info("System dates follow machine queue — reorder cards on the Board.");
   }
 
-  async function onBoardAction(card, status, label) {
+  function onBoardAction(card, status, label) {
     if (busyId) return;
-    if (status === "Complete") {
-      if (!canAuthorize) return toast.error("Authorize permission required to complete.");
-    } else if (!canAdd) {
-      return;
-    }
+    if (status === "Running" || status === "Complete") {
+      if (!canAdd && !isSa) return toast.error(status === "Complete" ? "Add permission required to complete." : "Add permission required to start.");
+    } else if (status === "Hold") {
+      if (!canEdit && !isSa) return toast.error("Edit permission required to hold.");
+    } else return;
     const planDocno = resolvePlanLineDocno(card);
     if (!planDocno) return toast.error("Plan line not found.");
     const queue = columnQueue(cards, card.machine_id);
     const actionKey = status === "Running" ? "start" : status === "Hold" ? "hold" : status === "Complete" ? "complete" : null;
+    if (status === "Complete") {
+      const prevGate = prevStageAllowsComplete(card, cards);
+      if (!prevGate.ok) return toast.info(prevGate.reason || "Previous stage must be Complete first.");
+    }
     if (!actionKey || !canFifoAction(card, queue, actionKey, cards)) {
       const stageGate = actionKey === "start" ? prevStageAllowsStart(card, cards) : { ok: true };
       return toast.info(
@@ -1218,14 +1302,21 @@ export default function JobCardBoardPage({ initialView = "board" }) {
           ? stageGate.reason
           : status === "Running" && columnHasRunning(queue)
             ? "Another job is already Running — Hold it first."
-            : "Drag this card to the top row, then Start / Hold."
+            : "Drag this card to the top row, then Start / Hold / Complete."
       );
     }
+    setBoardAction({ card, status, label });
+  }
+
+  async function runBoardAction(remark, approve = false) {
+    const pending = boardAction;
+    if (!pending) return;
+    const { card, status, label } = pending;
     const id = String(card.id);
     const prevCards = cards;
     const prevMachines = machines;
-    /** Hold needs approve first — do not paint Hold on board until Accept. */
-    const optimistic = status !== "Hold";
+    /** Hold without approve-on-save stays Running until Accept. */
+    const optimistic = status !== "Hold" || approve;
     const nextCards = optimistic ? cards.map((c) => (String(c.id) === id ? { ...c, status } : c)) : cards;
     setBusyId(id);
     if (optimistic) {
@@ -1234,10 +1325,15 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     }
     const statusApi = { Running: "running", Hold: "hold", Complete: "complete" }[status];
     try {
-      const res = await updatePlanLineStatus(card, statusApi);
-      if (status === "Hold" || res?.pending) {
+      const res = await updatePlanLineStatus(card, statusApi, remark, { approve });
+      if (status === "Hold" && (res?.pending || !approve)) {
         toast.info(res?.message || "Hold sent for approval.");
-        setHistoryRefreshKey((k) => k + 1);
+      } else if (status === "Hold") {
+        toast.success(res?.message || "Hold approved.");
+      } else if (status === "Complete") {
+        toast.success(res?.message || "Completed. Put qty in bin via PE.");
+      } else if (status === "Running") {
+        toast.success(res?.message || "Started.");
       }
       await reloadKeepScroll();
       setHistoryRefreshKey((k) => k + 1);
@@ -1246,14 +1342,16 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         setCards(prevCards);
         setMachines(prevMachines);
       }
-      toast.error(e?.message || `${label} failed.`);
+      throw Object.assign(e instanceof Error ? e : new Error(e?.message || `${label} failed.`), {
+        message: e?.message || `${label} failed.`,
+      });
     } finally {
       setBusyId(null);
     }
   }
 
   function onBoardExtend(card) {
-    if (!canAdd || busyId) return;
+    if ((!canEdit && !isSa) || busyId) return;
     if (!resolvePlanLineDocno(card)) return toast.error("Plan line not found.");
     if (card.status !== "Running") return toast.info("Only Running jobs can be extended.");
     if (!canFifoAction(card, columnQueue(cards, card.machine_id), "extend")) return;
@@ -1283,13 +1381,80 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       <ExtendPlanDrawer
         open={!!extendCard}
         card={extendCard}
+        canApprove={canAuthorize || isSa}
         onClose={() => setExtendCard(null)}
-        onSaved={async () => {
+        onSaved={async (data) => {
           setExtendCard(null);
           await reloadKeepScroll();
-          setPendingView(PENDING_VIEW.PENDING);
           setHistoryRefreshKey((k) => k + 1);
-          showPageTab("pending");
+          // Pending tray only when request still needs Approve.
+          if (data?.status === "pending" || data?.pending) {
+            setPendingView(PENDING_VIEW.PENDING);
+            showPageTab("pending");
+          }
+        }}
+      />
+      <DeleteModal
+        item={
+          boardAction
+            ? {
+                id: resolvePlanLineDocno(boardAction.card) || boardAction.card?.id || 1,
+                name: boardAction.card?.job_card_no || boardAction.card?.pjobcardno || "—",
+              }
+            : null
+        }
+        tone={
+          boardAction?.status === "Running"
+            ? "start"
+            : boardAction?.status === "Hold"
+              ? "hold"
+              : boardAction?.status === "Complete"
+                ? "complete"
+                : "danger"
+        }
+        entityLabel={boardAction?.label || "action"}
+        title={boardAction?.label || "Confirm"}
+        confirmPrompt={
+          boardAction ? (
+            <>
+              {boardAction.status === "Running"
+                ? "Do you want to start job card"
+                : boardAction.status === "Hold"
+                  ? "Do you want to hold job card"
+                  : boardAction.status === "Complete"
+                    ? "Do you want to complete job card"
+                    : `Do you want to ${String(boardAction.label || "continue").toLowerCase()} job card`}{" "}
+              <span className="font-semibold text-slate-800 font-mono">
+                {boardAction.card?.job_card_no || boardAction.card?.pjobcardno || "—"}
+              </span>
+              ?
+            </>
+          ) : null
+        }
+        warningMessage={
+          boardAction?.status === "Running"
+            ? "Start will mark this job as Running on the board."
+            : boardAction?.status === "Hold"
+              ? "Hold needs Approve — or turn on Approve on save if you can authorize."
+              : boardAction?.status === "Complete"
+                ? "Complete will finish this stage. Put qty in bin via PE after this."
+                : "You can add an optional remark with this action."
+        }
+        requireRemark={false}
+        showRemark
+        remarkLabel="Remark"
+        showApproveToggle={boardAction?.status === "Hold" && (canAuthorize || isSa)}
+        approveToggleLabel="Approve on save"
+        cancelButtonLabel="No"
+        confirmButtonLabel="Yes"
+        successMessage={false}
+        closeOnOutside={false}
+        onClose={() => setBoardAction(null)}
+        onSuccess={() => setBoardAction(null)}
+        service={{
+          delete: async (_id, remark, opts) => {
+            await runBoardAction(remark, Boolean(opts?.approve));
+          },
         }}
       />
       <DeleteModal
@@ -1351,6 +1516,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         {registerOpened ? (
           <div className={isRegisterTab ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"} aria-hidden={!isRegisterTab}>
             <PlanHistoryRegister
+              module={MODULE}
               refreshKey={historyRefreshKey}
               visible={isRegisterTab || registerOpened}
               isBoard={isBoard}
@@ -1359,6 +1525,10 @@ export default function JobCardBoardPage({ initialView = "board" }) {
               tabs={PAGE_TABS}
               processOptions={processOptions}
               machineOptions={machineOptions}
+              onChanged={() => {
+                setHistoryRefreshKey((k) => k + 1);
+                void reloadKeepScroll();
+              }}
             />
           </div>
         ) : null}
@@ -1448,6 +1618,15 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                   <button type="button" className={`${btn} touch-manipulation`} onClick={load} aria-label="Refresh">
                     <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
                   </button>
+                </div>
+              }
+              viewToggle={
+                <div className="h-9 border border-slate-300 bg-white overflow-visible relative z-[80]">
+                  <ExportMenu
+                    disabled={loading || exportDisabled}
+                    exporting={exporting}
+                    onExport={handleExport}
+                  />
                 </div>
               }
             />
@@ -1544,7 +1723,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                     <div className="origin-top-left" style={{ transform: `scale(${zoom})`, width: `${100 / zoom}%`, height: `${100 / zoom}%` }}>
                       <div className="flex gap-3 p-3" style={{ width: "max-content" }}>
                         {columns.map((col) => (
-                          <MachineCol key={col.id} {...col} allCards={cards} canEdit={canEdit} canAdd={canAdd} canAuthorize={canAuthorize} busyId={busyId} onOpen={openCard} onAction={onBoardAction} onExtend={onBoardExtend} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} schedByJc={schedByJc} />
+                          <MachineCol key={col.id} {...col} allCards={cards} canEdit={canEdit} canAdd={canAdd} busyId={busyId} onOpen={openCard} onAction={onBoardAction} onExtend={onBoardExtend} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} schedByJc={schedByJc} />
                         ))}
                       </div>
                     </div>

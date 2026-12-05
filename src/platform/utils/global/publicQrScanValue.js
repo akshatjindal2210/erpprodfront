@@ -63,7 +63,7 @@ export function resolveInAppScanValue(rawValue) {
     /^https?:\/\//i.test(trimmed) ||
     trimmed.includes("://") ||
     /^[?&][a-z_]+=/i.test(trimmed) ||
-    /[?&](box_no_uid|coil_no_uid|qc|location_no|fuid|uid|kind|machine_no|tray_code|tray)=/i.test(trimmed);
+    /[?&](box_no_uid|coil_no_uid|qc|location_no|fuid|uid|kind|machine_no|tray_code|tray|root_card)=/i.test(trimmed);
   if (!isUrl) return trimmed;
 
   // QC public URL: `?qc=…` or legacy `?kind=qc&coil_no_uid=…`
@@ -78,6 +78,10 @@ export function resolveInAppScanValue(rawValue) {
   // RM coil — plain UID (extractCoilUid / handlers expect value)
   const coil = firstQueryMatch(trimmed, /[?&]coil_no_uid=([^&#\s]+)/i);
   if (coil) return coil;
+
+  // Production ROOT CARD — plain uid (caption under QR)
+  const rootCard = firstQueryMatch(trimmed, /[?&]root_card=([^&#\s]+)/i);
+  if (rootCard) return rootCard;
 
   const locationNo = firstQueryMatch(trimmed, /[?&]location_no=([^&#\s]+)/i);
   if (locationNo) return locationNo.toUpperCase();

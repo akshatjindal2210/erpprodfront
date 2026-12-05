@@ -60,7 +60,7 @@ export function isModuleActive(mod) {
 }
 
 export function shouldIncludeInUserPermissionForm(mod) {
-  return true;
+  return isModuleActive(mod);
 }
 
 export function partitionModulesForUserForm(modules = []) {
@@ -72,7 +72,14 @@ export function partitionModulesForUserForm(modules = []) {
   const purchaseModules = [];
   const productionModules = [];
   const engineeringModules = [];
-  const sort = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0);
+  const sort = (a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0);
+  // Production permissions list = same order as sidebar navRegistry
+  const productionNavOrder = new Map((MODULES.production || []).map((m, i) => [m.name, i]));
+  const sortProduction = (a, b) => {
+    const ai = productionNavOrder.has(a.name) ? productionNavOrder.get(a.name) : 999;
+    const bi = productionNavOrder.has(b.name) ? productionNavOrder.get(b.name) : 999;
+    return ai - bi || sort(a, b);
+  };
 
   for (const mod of modules) {
     if (!shouldIncludeInUserPermissionForm(mod)) continue;
@@ -94,7 +101,7 @@ export function partitionModulesForUserForm(modules = []) {
     rmStoreModules: rmStoreModules.sort(sort),
     hrmsModules: hrmsModules.sort(sort),
     purchaseModules: purchaseModules.sort(sort),
-    productionModules: productionModules.sort(sort),
+    productionModules: productionModules.sort(sortProduction),
     engineeringModules: engineeringModules.sort(sort),
   };
 }

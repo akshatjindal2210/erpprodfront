@@ -5,7 +5,6 @@ import { ArrowRightLeft, Inbox, Layers, Loader2, MapPin, Package } from "lucide-
 import { toast } from "react-toastify";
 import { binManageService } from "@/apps/production/lib/services/binManage";
 import { productionLocationService } from "@/apps/production/lib/services/location";
-import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
 import { extractLocationNo } from "@/apps/ims/lib/helpers/qrScan";
 import { helperPerms } from "@/apps/ims/lib/helpers/helperPerms";
@@ -24,7 +23,6 @@ import BinManageDetailPanel from "@/apps/production/modules/bin-manage/BinManage
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 
 const MOD = "production_bin_manage";
-const SELECT_H = "h-9";
 const SCANNER_ID = "bin-manage-action-scanner";
 
 /**
@@ -94,8 +92,6 @@ export default function BinManageActionModal({
   const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
   const showLaser = laserScan || isLaserScanEnabled();
   const editId = editData?.id != null ? Number(editData.id) : null;
-  /** Transfer/relieve qty moves are immutable on edit — lock bins, remark only. */
-  const editLockedBins = isEdit && (action === "transfer" || action === "relieve");
 
   const clear = useCallback(() => {
     setBinLive(null);
@@ -145,128 +141,13 @@ export default function BinManageActionModal({
     };
   }, [open, isView, isEdit, editId, editData]);
 
-  // Hydrate edit once per open/id — avoid PERMS object churn loops
+  // Reset on open. Edit = remark only → just load remark (no bin/machine/location hydrate).
   useEffect(() => {
-    if (!open) return;
-    if (readOnly) return;
+    if (!open || readOnly) return;
     clear();
-    if (!(editId > 0) || !editData) {
-      setHydrating(false);
-      return;
-    }
-    let alive = true;
-    setHydrating(true);
-    (async () => {
-      try {
-        const data = editData?.data && typeof editData.data === "object" ? editData.data : {};
-        const role = String(data.bin_role || "").toLowerCase();
-        const binId = Number(editData.end_bin || editData.start_bin) || null;
-        const code = data.start_code || data.end_code || data.code || null;
-        const binChip = binId
-          ? {
-              id: binId,
-              code: code || `BIN ${binId}`,
-              pjobcardno: editData.pjobcardno || null,
-              qty:
-                data.end_balance != null
-                  ? Number(data.end_balance)
-                  : editData.qty != null
-                    ? Number(editData.qty)
-                    : 0,
-              lid: data.lid != null ? Number(data.lid) : null,
-            }
-          : null;
-
-        if (!alive) return;
-        setRemark(editData.remark || "");
-        setQty(editData.qty != null && Number(editData.qty) > 0 ? String(editData.qty) : "");
-        if (action === "transfer") {
-          setTransferMode(editData.mode === "full" ? "full" : "partial");
-        }
-        setProcStage(data.stage != null ? Number(data.stage) : null);
-
-        if (action === "assign") {
-          setFirstBin(binChip);
-          setBinSetType(role === "start" || role === "mid" || role === "end" ? role : binRoleFromStage(data.stage));
-          setJobCardNo(editData.pjobcardno || null);
-          const mac = Number(data.machine) > 0 ? Number(data.machine) : null;
-          if (mac) {
-            setMachine(mac);
-            try {
-              const m = (await machineMasterService.getViewById(mac, helperPerms(MOD, "edit")))?.data;
-              if (!alive) return;
-              setMachineLabel(String(m?.macname || m?.macno || mac).trim());
-              const nos = ((await binManageService.getJcsByMachine(mac))?.data || [])
-                .map((r) => String(r.pjobcardno || r.jc || "").trim())
-                .filter(Boolean);
-              if (!alive) return;
-              setMachineJcList([...new Set(nos)]);
-            } catch {
-              if (alive) setMachineLabel(String(mac));
-            }
-          }
-          return;
-        }
-
-        if (action === "location") {
-          setBinLive(binChip);
-          if (data.lid) {
-            try {
-              const locRes = await productionLocationService.getViews({
-                id: Number(data.lid),
-                ...helperPerms(MOD, "edit"),
-              });
-              if (!alive) return;
-              const loc = Array.isArray(locRes?.data) ? locRes.data[0] : locRes?.data;
-              setLocationLive(
-                loc?.location_id
-                  ? {
-                      location_id: Number(loc.location_id),
-                      location_no: String(loc.location_no || loc.location_id),
-                      process_tag: loc.process_tag || null,
-                    }
-                  : {
-                      location_id: Number(data.lid),
-                      location_no: String(data.location_no || editData.location_no || data.lid),
-                      process_tag: null,
-                    }
-              );
-            } catch {
-              if (alive) {
-                setLocationLive({
-                  location_id: Number(data.lid),
-                  location_no: String(data.location_no || editData.location_no || data.lid),
-                  process_tag: null,
-                });
-              }
-            }
-          }
-          return;
-        }
-
-        if (action === "transfer") {
-          if (editData.start_bin) {
-            setFromLive({
-              id: Number(editData.start_bin),
-              code: data.start_code || `BIN ${editData.start_bin}`,
-              pjobcardno: editData.pjobcardno || null,
-              qty: data.start_balance != null ? Number(data.start_balance) : 0,
-            });
-          }
-          setBinLive(binChip);
-          return;
-        }
-
-        if (action === "relieve") setBinLive(binChip);
-      } finally {
-        if (alive) setHydrating(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrate once per open/edit id
-  }, [open, action, clear, editId]);
+    if (editId > 0 && editData) setRemark(editData.remark || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset once per open/edit id
+  }, [open, readOnly, clear, editId]);
 
   useEffect(() => {
     if (!open) setCameraOn(false);
@@ -487,10 +368,7 @@ export default function BinManageActionModal({
   const processSimpleBinScan = useCallback(
     async (rawInput) => {
       if (!open || !rawInput || busyRef.current || saving || hydrating) return;
-      if (isEdit && (action === "transfer" || action === "relieve")) {
-        toast.info("Bins are locked on edit — only remark can change.");
-        return;
-      }
+      if (isEdit) return; // Edit = remark only — no scanning
       if (action === "transfer" && transferMode !== "partial" && transferMode !== "full") {
         toast.info("Choose Partial or Full first.");
         return;
@@ -523,7 +401,7 @@ export default function BinManageActionModal({
         if (!bin?.id) throw new Error("Bin not found. Use an active Production bin.");
 
         // Relieve: each scan queues a bin (Receive-style)
-        if (action === "relieve" && !isEdit) {
+        if (action === "relieve") {
           setLines((prev) => {
             if (prev.some((L) => Number(L.end_bin) === Number(bin.id))) {
               toast.info("Bin already queued.");
@@ -550,7 +428,7 @@ export default function BinManageActionModal({
         }
 
         // Transfer: end scan → auto-add pair when Full (or Partial with qty)
-        if (action === "transfer" && which === "to" && fromLive?.id && !isEdit) {
+        if (action === "transfer" && which === "to" && fromLive?.id) {
           if (transferMode === "partial" && !(Number(qty) > 0)) {
             setBinLive(bin);
             setScanWhich("from");
@@ -660,11 +538,7 @@ export default function BinManageActionModal({
 
   const canSubmit = (() => {
     if (saving || hydrating) return false;
-    if (isEdit) {
-      if (isAssign) return Boolean(firstBin?.id && machine && jobCardNo);
-      if (action === "location") return Boolean(binLive?.id && locationLive?.location_id);
-      return true; // transfer/relieve remark
-    }
+    if (isEdit) return true; // Edit = remark only (all types)
     if (isAssign) {
       if (!(machine && jobCardNo && firstBin?.id)) return false;
       const isMid = Number(procStage) === PROCESS_STAGE.MID || binSetType === "mid";
@@ -715,31 +589,11 @@ export default function BinManageActionModal({
     try {
       let res;
       if (isEdit) {
-        if (isAssign) {
-          res = await binManageService.update({
-            id: editData.id,
-            setup: true,
-            end_bin: firstBin.id,
-            bin_role: binSetType || binRoleFromStage(procStage),
-            machine,
-            stage: procStage,
-            pjobcardno: jobCardNo,
-            remark: remark || null,
-          });
-        } else if (action === "location") {
-          res = await binManageService.update({
-            id: editData.id,
-            end_bin: binLive.id,
-            lid: locationLive.location_id,
-            location_no: locationLive.location_no || null,
-            remark: remark || null,
-          });
-        } else {
-          res = await binManageService.update({
-            id: editData.id,
-            remark: remark || null,
-          });
-        }
+        // Edit = remark only (backend never touches bins on update).
+        res = await binManageService.update({
+          id: editData.id,
+          remark: remark || null,
+        });
       } else if (isAssign) {
         const assignLines = buildAssignLines();
         const role = binSetType || binRoleFromStage(procStage);
@@ -807,14 +661,12 @@ export default function BinManageActionModal({
     canSubmit,
     editData,
     embedded,
-    firstBin,
     fromLive,
     hydrating,
     isAssign,
     isEdit,
     jobCardNo,
     lines,
-    locationLive,
     machine,
     onSuccess,
     procStage,
@@ -880,18 +732,18 @@ export default function BinManageActionModal({
     }
     if (action === "location") {
       if (binLive?.id && !locationLive?.location_id) {
-        return { title: "Scan location", sub: binLive.code, tone: "amber", Icon: MapPin };
+        return { title: "Scan location", sub: `Bin ${binLive.code} → scan its location`, tone: "amber", Icon: MapPin };
       }
-      return { title: "Scan bin", sub: "", tone: "amber", Icon: Package };
+      return { title: "Scan bin", sub: "Scan bin, then location — repeat, then one submit.", tone: "amber", Icon: Package };
     }
     if (action === "relieve") {
-      return { title: "Scan bin", sub: "", tone: "emerald", Icon: Inbox };
+      return { title: "Scan bins", sub: "Keep scanning bins to relieve, then one submit.", tone: "emerald", Icon: Inbox };
     }
     if (action === "transfer") {
       if (!transferModeReady) return { title: "Partial or Full?", sub: "", tone: "indigo", Icon: ArrowRightLeft };
-      if (!fromLive?.id) return { title: "Scan start bin", sub: "", tone: "indigo", Icon: Package };
-      if (!binLive?.id) return { title: "Scan end bin", sub: fromLive.code, tone: "sky", Icon: Layers };
-      return { title: "Scan start bin", sub: "Or Add pair / Submit", tone: "indigo", Icon: ArrowRightLeft };
+      if (!fromLive?.id) return { title: "Scan start bin", sub: "Bin to move material from", tone: "indigo", Icon: Package };
+      if (!binLive?.id) return { title: "Scan end bin", sub: `From ${fromLive.code} → scan target bin`, tone: "indigo", Icon: ArrowRightLeft };
+      return { title: "Enter qty", sub: "Then Add pair, or Submit", tone: "indigo", Icon: ArrowRightLeft };
     }
     return { title: "Scan", sub: "", tone: "slate", Icon: Package };
   })();
@@ -914,7 +766,6 @@ export default function BinManageActionModal({
 
   const showScanRow =
     !hydrating &&
-    !editLockedBins &&
     !readOnly &&
     transferModeReady &&
     (isAssign
@@ -1011,7 +862,6 @@ export default function BinManageActionModal({
       <>
         <BinManageImsScanLayout
           action={action}
-          isAssign={false}
           hero={hero}
           scanning={scanning}
           saving={saving || hydrating}
@@ -1028,25 +878,6 @@ export default function BinManageActionModal({
           qty={qty}
           setQty={setQty}
           addTransferLine={addTransferLine}
-          firstBin={firstBin}
-          setFirstBin={setFirstBin}
-          binSetType={binSetType}
-          setBinSetType={setBinSetType}
-          machine={machine}
-          machineLabel={machineLabel}
-          setMachine={setMachine}
-          setMachineLabel={setMachineLabel}
-          setMachineJcList={setMachineJcList}
-          jobCardNo={jobCardNo}
-          setJobCardNo={setJobCardNo}
-          setProcStage={setProcStage}
-          procStage={procStage}
-          machineJcList={machineJcList}
-          onPickJc={onPickJc}
-          jobCardService={jobCardService}
-          helper={helper}
-          perms={PERMS}
-          selectH={SELECT_H}
           showScanRow={showScanRow}
           scanPrompt={scanPrompt}
           showLaser={showLaser}
@@ -1074,18 +905,8 @@ export default function BinManageActionModal({
   }
 
   return (
-    <div className="space-y-3 pb-2">
-      {hydrating ? (
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-600">
-          <Loader2 size={14} className="animate-spin text-indigo-500" />
-          Loading register…
-        </div>
-      ) : (
-        <BinManageDetailPanel row={viewDetail || editData} kind="register" hideRemark />
-      )}
-      {editLockedBins ? (
-        <p className="text-[11px] text-slate-500 -mt-1">Transfer / relieve qty is locked — only remark can be updated.</p>
-      ) : null}
+    <div className="flex flex-col gap-3 pb-2">
+      {/* IMS Manage Tray order: remark → linked list */}
       <FormTextarea
         label="Remark (optional)"
         rows={2}
@@ -1094,6 +915,14 @@ export default function BinManageActionModal({
         disabled={saving || hydrating}
         placeholder="Enter remark"
       />
+      {hydrating ? (
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-600">
+          <Loader2 size={14} className="animate-spin text-indigo-500" />
+          Loading register…
+        </div>
+      ) : (
+        <BinManageDetailPanel row={viewDetail || editData} kind="register" hideRemark />
+      )}
       {!embedded ? (
         <div className="flex justify-end gap-3 pt-1">
           <button type="button" onClick={onClose} className="px-5 py-2 text-sm font-bold text-slate-500">

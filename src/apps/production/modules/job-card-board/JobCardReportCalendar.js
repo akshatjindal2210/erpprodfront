@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSelector } from "react-redux";
 import { useDroppable } from "@dnd-kit/core";
-import { UNASSIGNED, toDateKey, SHIFT_HOURS, resolveCardShiftStats, jcNeedHours, jcRemainHours, doneHoursFromCard, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate } from "@/apps/production/modules/job-card-board/board";
+import { UNASSIGNED, toDateKey, SHIFT_HOURS, jcNeedHours, jcRemainHours, doneHoursFromCard, segFifoHours, shiftsForDate, jcForAddAtSlot, jcHasPriorManpower, isShiftActiveOnDate, fmtLoadH, sumMachineLoad } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { processStatusRows } from "@/apps/production/lib/constants/processStatus";
 import { STICKY_SIZE, calendarShiftWidthPx } from "@/apps/production/lib/config/stickySize.config";
@@ -72,31 +72,13 @@ function maxJcOnMachine(occupiedMap, machineKey, dateKeys, shiftList) {
   return max;
 }
 
-/**
- * Machine plan load (JC estimates on that machine — not manpower paint):
- * JC count · plan shifts/hours · remain hours (after logged).
- */
 function machinePlanStats(machineKey, cards = [], hoursPerShift = SHIFT_HOURS) {
   const mid = String(machineKey);
-  const machineCards = (cards || []).filter((c) => {
+  const list = (cards || []).filter((c) => {
     const id = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
     return id === mid;
   });
-  let shifts = 0;
-  let hours = 0;
-  let remain = 0;
-  for (const c of machineCards) {
-    const s = resolveCardShiftStats(c, hoursPerShift);
-    shifts += s.shifts;
-    hours += s.hours;
-    remain += jcRemainHours(c);
-  }
-  return {
-    jc: machineCards.length,
-    shifts,
-    hours: Math.round(hours * 10) / 10,
-    remain: Math.round(remain * 10) / 10,
-  };
+  return sumMachineLoad(list, hoursPerShift);
 }
 
 function useShiftWidth() {
@@ -263,9 +245,12 @@ export function buildProcessMachineRows(
     if (mid == null || mid === "" || mid === UNASSIGNED) return true;
     return allowedMacIds.has(String(mid));
   };
-  const processNameById = new Map(
-    (processOptions || []).map((o) => [String(o.value), o.label || String(o.value)])
-  );
+  /** Name map: Process Master / Machine Master (BE process_name). Empty JC names do not overwrite. */
+  const nameById = new Map((processOptions || []).map((o) => [String(o.value), String(o.label || "").trim()]));
+  for (const m of machines || []) {
+    if (m?.processId != null && m.processName) nameById.set(String(m.processId), m.processName);
+  }
+  const processLabel = (pid) => nameById.get(String(pid)) || null;
   const byProcess = new Map();
 
   const seedMachines = () => {
@@ -287,7 +272,7 @@ export function buildProcessMachineRows(
   if (processIds.length && !isFilterNone(processIds)) {
     const seededMacs = seedMachines();
     for (const pid of processIds) {
-      const group = ensureGroup(byProcess, pid, processNameById.get(String(pid)) || `Process ${pid}`);
+      const group = ensureGroup(byProcess, pid, processLabel(pid) || `Process ${pid}`);
       for (const m of seededMacs) addMachineToGroup(group, m, macName, macCode);
     }
   }
@@ -300,11 +285,9 @@ export function buildProcessMachineRows(
     const pid = m.processId;
     if (pid == null || pid === "" || !Number.isFinite(Number(pid)) || Number(pid) <= 0) continue;
     if (!allowProcessId(pid, processIds)) continue;
-    const group = ensureGroup(
-      byProcess,
-      pid,
-      processNameById.get(String(pid)) || `Process ${pid}`
-    );
+    const named = processLabel(pid) || m.processName;
+    const group = ensureGroup(byProcess, pid, named || `Process ${pid}`);
+    if (named) group.processName = named;
     addMachineToGroup(group, { id: m.id, name: m.name, code: m.code }, macName, macCode);
   }
 
@@ -321,14 +304,11 @@ export function buildProcessMachineRows(
 
     for (const p of processes) {
       if (!allowProcessId(p.processId, processIds)) continue;
-      if (p.processName) processNameById.set(String(p.processId || 0), p.processName);
+      if (p.processName) nameById.set(String(p.processId || 0), p.processName);
 
-      const group = ensureGroup(
-        byProcess,
-        p.processId,
-        p.processName || processNameById.get(String(p.processId || 0))
-      );
-      group.processName = p.processName || group.processName;
+      const named = processLabel(p.processId) || p.processName;
+      const group = ensureGroup(byProcess, p.processId, named || `Process ${p.processId}`);
+      if (named) group.processName = named;
 
       // Stage machines only under their own process (NF-1 stays under Nut Forging).
       const stage = plan.find((s) => Number(s.process_id) === Number(p.processId));
@@ -367,7 +347,7 @@ export function buildProcessMachineRows(
   }
 
   for (const g of byProcess.values()) {
-    const named = processNameById.get(String(g.processId));
+    const named = processLabel(g.processId);
     if (named) g.processName = named;
   }
 
@@ -400,13 +380,17 @@ function shiftFullHrs(shiftList, shiftNo) {
   return Number(s?.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
 }
 
-/** Earliest planable date on this machine (sys_start after prior stage, else jobcarddt). */
+/**
+ * Earliest clickable date on this machine = min jobcarddt only.
+ * Do not use sys_start — it can move after setup (e.g. 03/12 A) and lock same-day B.
+ * Stage/sys floor is enforced on Save in ShiftOpDrawer (with continue waiver).
+ */
 function machineMinJobcarddt(cards, machineKey) {
   let min = null;
   for (const c of cards || []) {
     const mid = c.machine_id == null || c.machine_id === "" ? UNASSIGNED : String(c.machine_id);
     if (mid !== String(machineKey)) continue;
-    const d = toDateKey(c.sys_start || c.jobcarddt);
+    const d = toDateKey(c.jobcarddt);
     if (!d) continue;
     if (!min || d < min) min = d;
   }
@@ -1445,6 +1429,8 @@ export default function JobCardReportCalendar({
     if (firstOcc >= 0) return firstOcc;
     return 0;
   }, [groups, occupiedMap, dateKeys, shiftList, todayIdx, machineIds]);
+  
+  console.log(groups);
 
   /** Filter / fewer rows: pin V-scroll to top so left labels & grid stay aligned. */
   useEffect(() => {
@@ -1560,6 +1546,8 @@ export default function JobCardReportCalendar({
     </div>
   );
 
+  /** 2 rows: (1) full day + date · (2) shift · hours · start – end */
+  const DAY_HEAD_H = 28;
   const dateHeader = (
     <div
       className="border-b"
@@ -1570,44 +1558,19 @@ export default function JobCardReportCalendar({
         borderColor: C.softLine,
       }}
     >
-      <div className="flex h-[16px] border-b" style={{ borderColor: C.softLine }}>
-        {dateKeys.map((ymd) => {
-          const redDay = isRedDay(ymd);
-          const isToday = ymd === today;
-          return (
-            <div
-              key={`wd-${ymd}`}
-              data-cal-day={ymd}
-              className="flex shrink-0 items-center justify-center border-r"
-              style={{
-                width: dateWidthOf(ymd),
-                borderColor: C.softLine,
-                backgroundColor: isToday ? C.today : redDay ? C.week : C.soft,
-              }}
-            >
-              <span
-                className={`text-[8px] leading-none ${isToday || redDay ? "font-black" : "font-bold"}`}
-                style={{
-                  color: redDay ? C.weekFg : isToday ? C.todayFg : C.softMuted,
-                }}
-              >
-                {weekdayLong(ymd)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      <div className="flex h-[18px] border-b" style={{ borderColor: C.softLine }}>
+      <div className="flex border-b" style={{ height: DAY_HEAD_H, borderColor: C.softLine }}>
         {dateKeys.map((ymd) => {
           const redDay = isRedDay(ymd);
           const isToday = ymd === today;
           const dmy = formatDocDate(ymd) || "—";
           const holidayName = holidayNameByYmd.get(ymd);
+          const dayName = weekdayLong(ymd);
           return (
             <div
-              key={`dn-${ymd}`}
-              title={`${weekdayLong(ymd)} · ${dmy}${holidayName ? ` · Holiday: ${holidayName}` : ""}`}
-              className="flex shrink-0 items-center justify-center border-r px-0.5"
+              key={`day-${ymd}`}
+              data-cal-day={ymd}
+              title={`${dayName} · ${dmy}${holidayName ? ` · Holiday: ${holidayName}` : ""}`}
+              className="flex shrink-0 flex-col items-center justify-center gap-0.5 border-r px-1 leading-none"
               style={{
                 width: dateWidthOf(ymd),
                 borderColor: C.softLine,
@@ -1615,10 +1578,14 @@ export default function JobCardReportCalendar({
               }}
             >
               <span
-                className="text-center text-[9px] font-bold tabular-nums leading-tight"
-                style={{
-                  color: redDay ? C.weekFg : isToday ? C.todayFg : C.softFg,
-                }}
+                className={`whitespace-nowrap text-[10px] leading-none ${isToday || redDay ? "font-black" : "font-bold"}`}
+                style={{ color: redDay ? C.weekFg : isToday ? C.todayFg : C.softFg }}
+              >
+                {dayName || "—"}
+              </span>
+              <span
+                className="whitespace-nowrap text-[9px] font-semibold tabular-nums leading-none"
+                style={{ color: redDay ? C.weekFg : isToday ? C.todayFg : C.softMuted }}
               >
                 {dmy}
               </span>
@@ -1626,7 +1593,7 @@ export default function JobCardReportCalendar({
           );
         })}
       </div>
-      <div className="flex" style={{ height: HEADER_H - 34 }}>
+      <div className="flex" style={{ height: HEADER_H - DAY_HEAD_H }}>
         {dateKeys.map((ymd) => {
           const redDay = isRedDay(ymd);
           const isToday = ymd === today;
@@ -1645,16 +1612,17 @@ export default function JobCardReportCalendar({
                 dayShifts.map((s) => {
                   const live = isShiftRunningNow(s, ymd);
                   const { start: startHm, end: endHm } = shiftClocks(s);
-                  const timeTip = startHm && endHm ? `${startHm}—${endHm}` : startHm || endHm || "";
-                  /** Today = one soft green; running = slight mint + thin underline only. */
+                  const timeLabel = startHm && endHm ? `${startHm} – ${endHm}` : startHm || endHm || "";
                   const bg = live ? LIVE_SHIFT.headerBg : headBg;
                   const codeColor = live ? LIVE_SHIFT.headerText : count > 0 ? C.softFg : C.softMuted;
                   const subColor = live ? LIVE_SHIFT.headerText : C.softMuted;
+                  const code = String(s.short || s.code || s.label || "").trim() || `S${s.id}`;
+                  const shiftHrs = Number(s.hours) > 0 ? Number(s.hours) : SHIFT_HOURS;
                   return (
                     <div
                       key={s.id}
-                      title={`${weekdayLong(ymd)} · ${s.code || s.label} · ${s.hours}h${timeTip ? ` · ${timeTip}` : ""}${live ? " · Running" : ""} · ${count} cards`}
-                      className="flex shrink-0 items-center border-r last:border-r-0 px-1.5"
+                      title={`${weekdayLong(ymd)} · ${code} · ${fmtLoadH(shiftHrs)}h${timeLabel ? ` · ${timeLabel}` : ""}${live ? " · Running" : ""} · ${count} cards`}
+                      className="flex shrink-0 flex-col items-center justify-center gap-0.5 border-r last:border-r-0 px-1"
                       style={{
                         width: shiftW,
                         borderColor: C.softLine,
@@ -1662,21 +1630,17 @@ export default function JobCardReportCalendar({
                         boxShadow: live ? `inset 0 -2px 0 ${LIVE_SHIFT.ring}` : undefined,
                       }}
                     >
-                      <div className="flex w-full min-w-0 items-center justify-between gap-1">
-                        <div className="flex shrink-0 flex-col items-center pl-0.5">
-                          <span className="text-[8px] font-black tabular-nums leading-none" style={{ color: codeColor }}>
-                            {s.short || s.code || `S${s.id}`}
-                          </span>
-                          <span className="text-[7px] font-semibold tabular-nums leading-none" style={{ color: subColor }}>
-                            {s.hours}h
-                          </span>
-                        </div>
-                        {timeTip ? (
-                          <span className="min-w-0 truncate text-right text-[7px] font-bold tabular-nums leading-none" style={{ color: codeColor }}>
-                            {timeTip}
-                          </span>
-                        ) : null}
-                      </div>
+                      <span className="whitespace-nowrap text-[11px] font-black tabular-nums leading-none" style={{ color: codeColor }}>
+                        {code} ({fmtLoadH(shiftHrs)}h)
+                      </span>
+                      {timeLabel ? (
+                        <span
+                          className="whitespace-nowrap text-[9px] font-semibold tabular-nums leading-none"
+                          style={{ color: subColor }}
+                        >
+                          {timeLabel}
+                        </span>
+                      ) : null}
                     </div>
                   );
                 })
@@ -1743,6 +1707,8 @@ export default function JobCardReportCalendar({
                     dateKeys.find((d) => !minJcDt || d >= minJcDt) ||
                     dateKeys[0];
                   const macLabel = fmtMachineLabel(mac.code, mac.name);
+                  const loadLine = `${stats.jc} JC · ${stats.shifts} (${fmtLoadH(stats.hours)}h) · left ${fmtLoadH(stats.remain)}h`;
+                  const loadTitle = `${macLabel} · ${stats.jc} JC · ${stats.shifts} shifts · ${fmtLoadH(stats.hours)}h · left ${fmtLoadH(stats.remain)}h`;
                   return (
                     <div
                       key={`L-${group.processId}-${mac.machineKey}`}
@@ -1759,11 +1725,7 @@ export default function JobCardReportCalendar({
                         type="button"
                         className={`flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-1.5 py-1 pl-2 text-left ${canAdd ? "" : "cursor-default opacity-80"}`}
                         style={{ color: C.fg }}
-                        title={
-                          canAdd
-                            ? `${macLabel} · ${stats.jc} JC · plan ${stats.hours}h · left ${stats.remain}h`
-                            : `${macLabel} · no add permission to plan`
-                        }
+                        title={canAdd ? loadTitle : `${macLabel} · no add permission to plan`}
                         onMouseEnter={(e) => {
                           if (!canAdd) return;
                           e.currentTarget.style.backgroundColor = C.bg2;
@@ -1797,7 +1759,7 @@ export default function JobCardReportCalendar({
                           className="min-w-0 w-full truncate text-[11px] font-semibold tabular-nums leading-tight"
                           style={{ color: stats.jc || stats.shifts ? C.muted : C.softMuted }}
                         >
-                          {stats.jc} JC · plan {stats.hours}h · left {stats.remain}h
+                          {loadLine}
                         </span>
                       </button>
                     </div>

@@ -229,13 +229,11 @@ export default function InvoiceReceivingPage() {
   const editAccess = useMemo(() => canAccess(MODULE, "edit"), [canAccess]);
   const authorizeAccess = useMemo(() => canAccess(MODULE, "authorize"), [canAccess]);
   const deleteAccess = useMemo(() => canAccess(MODULE, "delete"), [canAccess]);
-  const canReceiveNew = useMemo(() => Boolean(addAccess?.allowed || authorizeAccess?.allowed), [addAccess, authorizeAccess]);
-  const canUploadChange = useMemo(
-    () => Boolean(addAccess?.allowed || editAccess?.allowed || authorizeAccess?.allowed),
-    [addAccess, editAccess, authorizeAccess]
-  );
-  const newToolbarAction = addAccess?.allowed ? "add" : "authorize";
-  const editToolbarAction = editAccess?.allowed ? "edit" : authorizeAccess?.allowed ? "authorize" : "add";
+  /** Add = first receive (New). Edit / Approve stay separate — Add alone must not show Edit. */
+  const canReceiveNew = useMemo(() => Boolean(addAccess?.allowed), [addAccess]);
+  const canEditUpload = useMemo(() => Boolean(editAccess?.allowed), [editAccess]);
+  const newToolbarAction = "add";
+  const editToolbarAction = "edit";
   const dateFilterDefaults = useViewDateFilterDefaults(viewAccess);
 
   const [pageTab, setPageTab] = useState(TABS.PENDING);
@@ -331,10 +329,10 @@ export default function InvoiceReceivingPage() {
   );
 
   const canEditSelection = useCallback(() => {
-    if (!canUploadChange || !selectedRecord) return false;
+    if (!canEditUpload || !selectedRecord) return false;
     if (isPending) return canIrEditOnPendingTab(selectedRecord);
     return canIrEditOnRegisterTab(selectedRecord);
-  }, [canUploadChange, selectedRecord, isPending]);
+  }, [canEditUpload, selectedRecord, isPending]);
 
   const openModal = useCallback(
     (mode, row) => {
@@ -345,7 +343,7 @@ export default function InvoiceReceivingPage() {
       }
       if (mode === "add") {
         if (!isPending) {
-          toast.info("First receive is only from Pending (New). After that use Edit or Approve on Register.");
+          toast.info("First receive is only from Pending (New). After that use Edit; Approve stays on Pending.");
           return;
         }
         if (!canReceiveNew) {
@@ -376,8 +374,8 @@ export default function InvoiceReceivingPage() {
         }
       }
       if (mode === "edit") {
-        if (!canUploadChange) {
-          toast.info("No permission to edit or upload.");
+        if (!canEditUpload) {
+          toast.info("No permission to edit.");
           return;
         }
         if (isPending && !canIrEditOnPendingTab(target)) {
@@ -391,7 +389,7 @@ export default function InvoiceReceivingPage() {
       }
       setModal({ open: true, mode, bill: target });
     },
-    [getSelectedRow, isPending, canReceiveNew, canUploadChange, authorizeAccess]
+    [getSelectedRow, isPending, canReceiveNew, canEditUpload, authorizeAccess]
   );
 
   const canDeleteSelection = useCallback(() => {
@@ -433,7 +431,7 @@ export default function InvoiceReceivingPage() {
 
   const { openNewModal, openEditModal, openApproveModal, tableHotkeyProps } = useListDrawerHotkeys({
     module: MODULE,
-    addActions: ["add", "authorize"],
+    addActions: ["add"],
     bypassModulePermission: true,
     modalOpen: modal.open || !!deleteItem,
     selectedId: selected,
@@ -453,7 +451,7 @@ export default function InvoiceReceivingPage() {
     onNewBlocked: () => toast.info(isPending ? "Select a bill not yet received, or use Edit if already received." : "Switch to Pending to receive."),
     canEditSelection,
     onEditBlocked: () => {
-      if (!canUploadChange) toast.info("No permission to edit or upload.");
+      if (!canEditUpload) toast.info("No permission to edit.");
       else if (isPending) toast.info("Select a received bill on Pending, or use New for first receive.");
       else toast.info("Select an authorized bill on Register.");
     },
@@ -622,7 +620,7 @@ export default function InvoiceReceivingPage() {
                     className={`${btn} px-4 shadow-none`}
                   />
                 ) : null}
-                {canUploadChange ? (
+                {canEditUpload ? (
                   <ActionButton
                     module={MODULE}
                     action={editToolbarAction}
@@ -630,7 +628,7 @@ export default function InvoiceReceivingPage() {
                     label="Edit"
                     icon={Edit3}
                     disabled={!canEditSelection()}
-                    record={editAccess?.allowed ? selectedRecord : null}
+                    record={selectedRecord}
                     onClick={openEditModal}
                     className={`${btn} px-4 bg-white border-slate-300 shadow-none`}
                   />
@@ -752,7 +750,7 @@ export default function InvoiceReceivingPage() {
               setSelected(id);
               if (isPending && canReceiveNew && isIrAwaitingReceive(row)) openModal("add", row);
               else if (isPending && authorizeAccess?.allowed && canIrApproveRow(row)) openModal("approve", row);
-              else if (canIrEditOnPendingTab(row) || canIrEditOnRegisterTab(row)) openModal("edit", row);
+              else if (canEditUpload && (canIrEditOnPendingTab(row) || canIrEditOnRegisterTab(row))) openModal("edit", row);
               else openModal("view", row);
             }}
             getRowId={getRowId}

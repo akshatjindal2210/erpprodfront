@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import dayjs from "dayjs";
-import { AlertCircle, CameraOff, Loader2, MessageSquareQuote, QrCode, ScanLine, X } from "lucide-react";
+import { AlertCircle, CameraOff, Info, Loader2, MessageSquareQuote, QrCode, ScanLine, X } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
@@ -31,10 +31,13 @@ import { entryService } from "@/apps/production/lib/services/entry";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
+import { PRODUCTION_APP_CONFIG_KEYS } from "@/apps/production/lib/config/app.config";
+import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
-import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, binQtyDisplayRows,
-  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinField, primaryBinOkSum } from "./entryBinLedger";
+import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, binPairsFieldToRows, binQtyDisplayRows,
+  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, parseIdQtyPairs, primaryBinOkSum, sumBinOkQty } from "./entryBinLedger";
+import EntryBinPickPanel from "./EntryBinPickPanel";
 
 const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
 const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
@@ -106,7 +109,76 @@ const qcOptionClassName = (item) => (normDept(item?.deptname) === "qc" ? "!bg-vi
  *   NEW.next_proc = stage 3 proccode = 30
  *   qty / QC reset; date stays the form's current date
  */
-const planLineForRunProc = (plan, { prevRunProc, runProc }) => {
+/**
+ * Next from Eng+plan route (plan → connecting → finish/end).
+ * Fallback: plan stage_no order only.
+ * at_end = last step (UI label "End").
+ */
+const resolveNextFromPlan = (plan, { runProc, maccode, route } = {}) => {
+  const run = num(runProc);
+  const mac = num(maccode);
+  const chain = Array.isArray(route) ? route : [];
+
+  const rows = [...(Array.isArray(plan) ? plan : [])].sort(
+    (a, b) =>
+      (Number(a.stage_no) || 0) - (Number(b.stage_no) || 0) ||
+      (Number(a.proccode) || 0) - (Number(b.proccode) || 0) ||
+      (Number(a.maccode) || 0) - (Number(b.maccode) || 0)
+  );
+  let idx = -1;
+  if (mac > 0 && run > 0) {
+    idx = rows.findIndex((r) => Number(r.maccode) === mac && Number(r.proccode) === run);
+  }
+  if (idx < 0 && mac > 0) idx = rows.findIndex((r) => Number(r.maccode) === mac);
+  if (idx < 0 && run > 0) idx = rows.findIndex((r) => Number(r.proccode) === run);
+  const line = idx >= 0 ? rows[idx] : null;
+  const run_proc = num(line?.proccode) || run || null;
+
+  if (chain.length && run_proc > 0) {
+    const cIdx = chain.findIndex((r) => Number(r.proccode) === run_proc);
+    if (cIdx >= 0) {
+      if (cIdx >= chain.length - 1) {
+        return { line, run_proc, next_proc: null, next_name: null, at_end: true, mac: num(line?.maccode) || mac || null };
+      }
+      const next = chain[cIdx + 1];
+      return {
+        line,
+        run_proc,
+        next_proc: num(next.proccode),
+        next_name: next.procname || null,
+        at_end: false,
+        mac: num(line?.maccode) || mac || null,
+      };
+    }
+  }
+
+  if (idx < 0) return { line: null, run_proc, next_proc: null, next_name: null, at_end: false, mac: mac || null };
+
+  const curStage = Number(line.stage_no);
+  let next_proc = null;
+  if (Number.isFinite(curStage)) {
+    const hit = rows.find((r) => Number(r.stage_no) > curStage && Number(r.proccode) !== run_proc);
+    next_proc = num(hit?.proccode);
+  }
+  if (!(next_proc > 0)) {
+    for (let i = idx + 1; i < rows.length; i++) {
+      if (Number(rows[i].proccode) !== run_proc) {
+        next_proc = num(rows[i].proccode);
+        break;
+      }
+    }
+  }
+  return {
+    line,
+    run_proc,
+    next_proc: next_proc || null,
+    next_name: null,
+    at_end: !(next_proc > 0),
+    mac: num(line.maccode) || mac || null,
+  };
+};
+
+const planLineForRunProc = (plan, { prevRunProc, runProc, route } = {}) => {
   const rows = Array.isArray(plan) ? plan : [];
   const run = num(runProc);
   const prevStage = Number(rows.find((r) => Number(r.proccode) === num(prevRunProc))?.stage_no);
@@ -118,9 +190,12 @@ const planLineForRunProc = (plan, { prevRunProc, runProc }) => {
       : null) ||
     rows.find((r) => Number(r.proccode) === run) ||
     null;
-  const stage = Number(line?.stage_no);
-  const next_proc = Number.isFinite(stage) ? num(rows.find((r) => Number(r.stage_no) === stage + 1)?.proccode) : null;
-  return { line, next_proc, mac: num(line?.maccode) };
+  const resolved = resolveNextFromPlan(rows, {
+    runProc: num(line?.proccode) || run,
+    maccode: num(line?.maccode),
+    route,
+  });
+  return { line, next_proc: resolved.next_proc, at_end: resolved.at_end, mac: resolved.mac || num(line?.maccode) };
 };
 
 const MODULE = "production_entry";
@@ -171,12 +246,56 @@ const mapItem = (it) => {
   const itemdcode = num(it.itemdcode);
   const item_code = String(it.item_code || "").trim();
   const item_desc = String(it.item_desc || "").trim();
+  const gw = Number(it.gweight ?? it.item_weight);
   return {
     itemdcode,
     item_code,
     item_desc,
+    gweight: Number.isFinite(gw) && gw > 0 ? gw : null,
     label: item_code ? `${item_code}${item_desc ? ` - ${item_desc}` : ""}` : String(itemdcode || ""),
   };
+};
+/** Item master gweight × qty → kg (info only). */
+const qtyKg = (gweight, qty) => {
+  const q = Number(qty);
+  const w = Number(gweight);
+  if (!(q > 0) || !(w > 0) || !Number.isFinite(q) || !Number.isFinite(w)) return null;
+  return Math.round(w * q * 1000) / 1000;
+};
+const KgHint = ({ gweight, qty }) => {
+  const kg = qtyKg(gweight, qty);
+  if (kg == null) return null;
+  return <p className="text-[10px] font-semibold tabular-nums text-indigo-500/80 leading-tight mt-0.5">{kg} kg</p>;
+};
+/** View-only Input / Output bin list (create layout mirror). */
+const ViewBinSection = ({ title, rows, gweight }) => {
+  if (!rows?.length) return null;
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="border-b border-slate-100 bg-slate-50 px-2 py-1">
+        <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{title}</p>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {rows.map((row) => {
+          const kg = qtyKg(gweight, row.qty);
+          return (
+            <div key={`vbin-${title}-${row.n}-${row.label}`} className="flex items-center gap-1.5 px-2 py-1.5">
+              <span className="w-3.5 shrink-0 text-[9px] font-bold tabular-nums text-slate-400">{row.n}</span>
+              <p className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold uppercase text-indigo-600">
+                {row.label}
+                {row.qty != null && Number(row.qty) > 0 ? (
+                  <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
+                    {row.qty}
+                    {kg != null ? ` · ${kg}kg` : ""}
+                  </span>
+                ) : null}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 };
 const macLabel = (m, fallback) =>
   String(m?.macname || "").trim() || String(m?.macno || "").trim() || String(fallback ?? m?.maccode ?? "");
@@ -190,6 +309,7 @@ const EMPTY = {
   jc: "",
   itemdcode: null,
   item_label: "",
+  gweight: null,
   machine: null,
   run_proc: null,
   next_proc: null,
@@ -201,10 +321,11 @@ const EMPTY = {
   end_time: "",
   cavity: "",
   cycle: "",
-  industry_4_0: "",
+  maci40: "", // machine master tag (display)
+  i4qty: "", // Industry 4.0 qty (API)
   target_qty: "",
   prd_qty: "",
-  loose_qty: "",
+  lose_qty: "",
   rej_qty: "",
   ok_qty: "",
   remark: "",
@@ -237,45 +358,52 @@ function qtyOrZero(v) {
  * Derived (after user enters produce / reject):
  *   produce  = clamp(prd_qty, 0 … target)
  *   reject   = clamp(rej_qty, 0 … produce)
- *   loose    = target − produce          // shortfall vs target
+ *   lose     = target − produce          // shortfall vs target (DB: lose_qty)
  *   ok       = produce − reject
  *
- * BREAKDOWN (reverse of target — lost time for loose pcs):
- *   breakdown_sec = (loose / cavity) × cycle
+ * BREAKDOWN (reverse of target — lost time for lose pcs):
+ *   breakdown_sec = (lose / cavity) × cycle
  *
- *   Example: loose 30, cavity 150, cycle 60
+ *   Example: lose 30, cavity 150, cycle 60
  *     breakdown = (30 / 150) × 60 = 12 sec
  *
  * Cavity/cycle come from machine when machine is picked; hours from shifts[].hours for form.shift.
  */
-function applyQty(f, shiftHours) {
+/**
+ * maxProduce = MID/END input-bin stock (process only what previous stage put in).
+ * Lose vs input stock when capped; Target still shows machine capacity.
+ */
+function applyQty(f, shiftHours, maxProduce = null) {
   const cav = Number(String(f.cavity ?? "").replace(/,/g, ""));
   const cyc = Number(f.cycle);
   const hrs = Number(shiftHours);
   const target = cav > 0 && cyc > 0 && hrs > 0 ? Math.floor((hrs * 3600) / cyc) * cav : Number(f.target_qty) || 0;
   const rawPrd = qtyOrZero(f.prd_qty);
   const rawRej = qtyOrZero(f.rej_qty);
-  const produce = Math.min(Math.max(0, rawPrd ?? 0), target || Infinity);
+  const fromInput = maxProduce != null && maxProduce > 0;
+  const cap = fromInput ? maxProduce : target || Infinity;
+  const produce = Math.min(Math.max(0, rawPrd ?? 0), cap);
   const reject = Math.min(Math.max(0, rawRej ?? 0), produce);
   const prdBlank = f.prd_qty === "";
   const rejBlank = f.rej_qty === "";
+  const loseBase = fromInput ? maxProduce : target || 0;
   return {
     ...f,
     target_qty: target || "",
     prd_qty: prdBlank ? "" : produce,
-    loose_qty: prdBlank ? "" : Math.max(0, (target || 0) - produce),
+    lose_qty: prdBlank ? "" : Math.max(0, loseBase - produce),
     rej_qty: rejBlank ? "" : reject,
     ok_qty: prdBlank && rejBlank ? "" : Math.max(0, produce - reject),
   };
 }
 
-/** Reverse target: lost seconds for shortfall pcs. (loose / cavity) × cycle */
+/** Reverse target: lost seconds for shortfall pcs. (lose / cavity) × cycle */
 function breakdownSec(f) {
   const cav = Number(String(f?.cavity ?? "").replace(/,/g, ""));
   const cyc = Number(f?.cycle);
-  const loose = Number(f?.loose_qty) || 0;
-  if (!(cav > 0) || !(cyc > 0) || !(loose > 0)) return 0;
-  return (loose / cav) * cyc;
+  const lose = Number(f?.lose_qty) || 0;
+  if (!(cav > 0) || !(cyc > 0) || !(lose > 0)) return 0;
+  return (lose / cav) * cyc;
 }
 
 function fmtBreakdown(sec) {
@@ -289,9 +417,22 @@ function fmtBreakdown(sec) {
   return `${r} sec`;
 }
 
-/** TIMESTAMP / TIME → { ymd, hm } */
+/** TIMESTAMP / TIME → { ymd, hm } (local wall clock; ISO Z converted). */
 function splitDt(v, fallbackYmd = "") {
-  const s = String(v || "").trim().replace("T", " ");
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    const y = v.getFullYear();
+    const mo = String(v.getMonth() + 1).padStart(2, "0");
+    const d = String(v.getDate()).padStart(2, "0");
+    const hh = String(v.getHours()).padStart(2, "0");
+    const mm = String(v.getMinutes()).padStart(2, "0");
+    return { ymd: `${y}-${mo}-${d}`, hm: `${hh}:${mm}` };
+  }
+  const raw = String(v || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}T/.test(raw) && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) return splitDt(d, fallbackYmd);
+  }
+  const s = raw.replace("T", " ");
   const m = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
   if (m) return { ymd: m[1], hm: m[2] };
   return { ymd: String(fallbackYmd).slice(0, 10), hm: toHm(s) };
@@ -303,8 +444,8 @@ function qtyField(v) {
 
 function toForm(row) {
   const docdt = row ? String(row.docdt || "").slice(0, 10) : today();
-  const start = splitDt(row?.shift_start ?? row?.start_time, row?.start_dt || docdt);
-  const end = splitDt(row?.shift_end ?? row?.end_time, row?.end_dt || start.ymd || docdt);
+  const start = splitDt(row?.starttime ?? row?.shift_start ?? row?.start_time, row?.start_dt || docdt);
+  const end = splitDt(row?.endtime ?? row?.shift_end ?? row?.end_time, row?.end_dt || start.ymd || docdt);
   const start_dt = start.ymd || docdt || today();
   let end_dt = end.ymd || start_dt;
   if (end_dt === start_dt && isOvernightHm(start.hm, end.hm)) end_dt = addDaysYmd(start_dt, 1);
@@ -317,24 +458,29 @@ function toForm(row) {
     ...EMPTY,
     dept: deptCode(row.dept),
     shift: Number(row.shift) >= 1 ? Number(row.shift) : null,
-    jc: row.jc || "",
+    jc: row.pjobcardno || row.jc || "",
     itemdcode: num(row.itemdcode),
     item_label: row.item_label || "",
+    gweight: (() => {
+      const w = Number(row.gweight ?? row.item_weight);
+      return Number.isFinite(w) && w > 0 ? w : null;
+    })(),
     machine: num(row.machine),
-    run_proc: num(row.run_proc),
-    next_proc: num(row.next_proc),
-    operator_id: row.operator_id || "",
-    operator: row.operator || "",
-    qc_person_id: row.qc_person_id || "",
-    qc_person: row.qc_person || "",
+    run_proc: num(row.run_proc ?? row.rproc),
+    next_proc: num(row.next_proc ?? row.nproc),
+    operator_id: row.operator_id || row.opid || "",
+    operator: row.operator || row.opname || "",
+    qc_person_id: row.qc_person_id || row.qcid || "",
+    qc_person: row.qc_person || row.qcname || "",
     cavity: row.cavity ?? "",
     cycle: row.cycle ?? "",
-    industry_4_0: row.industry_4_0 || "",
-    target_qty: row.target_qty ?? "",
-    prd_qty: qtyField(row.prd_qty),
-    loose_qty: qtyField(row.loose_qty),
-    rej_qty: qtyField(row.rej_qty),
-    ok_qty: qtyField(row.ok_qty),
+    maci40: "",
+    i4qty: qtyField(row.i4qty ?? row.industry40),
+    target_qty: row.target_qty ?? row.tqty ?? "",
+    prd_qty: qtyField(row.prd_qty ?? row.pqty),
+    lose_qty: qtyField(row.lose_qty ?? row.lqty),
+    rej_qty: qtyField(row.rej_qty ?? row.rqty),
+    ok_qty: qtyField(row.ok_qty ?? row.oqty),
     remark: row.remark || "",
     docdt,
     start_dt,
@@ -349,19 +495,42 @@ const toTsSql = (day, hm) => {
   return day && time ? `${String(day).slice(0, 10)} ${time}` : null;
 };
 
-const shiftOptionLabel = (s) => s?.code || `S${s?.id || "?"}`;
+const shiftOptionLabel = (s) => {
+  const code = s?.code || `S${s?.id || "?"}`;
+  const a = toHm(s?.start_time);
+  const b = toHm(s?.end_time);
+  if (a && b) return `${code} · ${a}–${b}${s?.overnight ? " +1" : ""}`;
+  return code;
+};
+
+/** Date + start/end clocks from Shift Master for a given plan date. */
+const timesFromShift = (s, docdt) => {
+  const startDt = String(docdt || today()).slice(0, 10);
+  const isOn = !!s?.overnight || isOvernightHm(s?.start_time, s?.end_time);
+  return {
+    start_time: toHm(s?.start_time) || "",
+    end_time: toHm(s?.end_time) || "",
+    start_dt: startDt,
+    end_dt: clampEndYmd(startDt, isOn ? addDaysYmd(startDt, 1) : startDt),
+    overnight: isOn,
+  };
+};
 
 function mapJc(r) {
   const pjobcardno = String(r.pjobcardno || "").trim();
-  const item_code = String(r.item_code || "").trim();
-  const item_desc = String(r.item_desc || "").trim();
+  const item_code = String(r.item_code || r.prime_item_code || "").trim();
+  const item_desc = String(r.item_desc || r.prime_item_desc || "").trim();
   const items = (Array.isArray(r.items) ? r.items : []).map(mapItem).filter((x) => x.itemdcode);
-  if (!items.length && num(r.itemdcode)) items.push(mapItem({ itemdcode: r.itemdcode, item_code, item_desc }));
+  if (!items.length && num(r.itemdcode)) {
+    items.push(mapItem({ itemdcode: r.itemdcode, item_code, item_desc, gweight: r.gweight }));
+  }
+  const gw = Number(r.gweight ?? items[0]?.gweight);
   return {
     pjobcardno,
     itemdcode: num(r.itemdcode),
     item_code,
     item_desc,
+    gweight: Number.isFinite(gw) && gw > 0 ? gw : null,
     items,
     label: item_code ? `${pjobcardno} (${item_code})` : pjobcardno,
     item_label: [item_code, item_desc].filter(Boolean).join(" - "),
@@ -400,17 +569,25 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [shifts, setShifts] = useState([]);
   const [jcMachines, setJcMachines] = useState([]);
   const [jcItems, setJcItems] = useState([]);
+  /** Machine-scoped JC options: [{ pjobcardno, is_last_completed }]. */
   const [machineJcList, setMachineJcList] = useState([]);
+  /** JC nos marked last-completed (green) from API — create mode only. */
+  const completedJcRef = useRef(new Set());
   const [manpowerOps, setManpowerOps] = useState([]);
   const [overnight, setOvernight] = useState(false);
   const [runProcDept, setRunProcDept] = useState("");
   const [runProcLabel, setRunProcLabel] = useState("");
   const [nextProcLabel, setNextProcLabel] = useState("");
+  /** Last step on Eng route (Connecting/Finish End) → show "End". */
+  const [nextIsEnd, setNextIsEnd] = useState(false);
   const [qcEmpCode, setQcEmpCode] = useState(null);
   const [prodNo, setProdNo] = useState("");
   const [loadingProdNo, setLoadingProdNo] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [scanningMachine, setScanningMachine] = useState(false);
+  const [loadingI4Qty, setLoadingI4Qty] = useState(false);
+  const [i4FromApi, setI4FromApi] = useState(false);
+  const [lockI4Qty, setLockI4Qty] = useState(false);
   const [machineLabel, setMachineLabel] = useState("");
   const [procStage, setProcStage] = useState(PROCESS_STAGE.MID);
   /** Input = start_bin · Output = end_bin (multi allowed). */
@@ -427,6 +604,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [snackbar, setSnackbar] = useState(INITIAL_SNACK);
   const jcCacheRef = useRef(null);
   const jcPlanRef = useRef([]);
+  const jcRouteRef = useRef([]);
   const sopAckRef = useRef(null);
   const formRef = useRef(null);
   const lastProdNoRef = useRef("");
@@ -440,8 +618,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
   const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
   const showLaser = laserScan || isLaserScanEnabled();
-  /** Create bins after machine+JC. Laptop: Machine ↔ JC either order. Phone: machine first. */
-  const needsBinFlow = !isExisting;
+  /** Create + edit: live bins. View: read-only bin block. */
+  const needsBinFlow = !isView;
   const hasMachine = Number(form.machine) > 0;
   const hasJc = Boolean(String(form.jc || "").trim());
   const showAfterMachine = hasMachine; // cavity / cycle only after machine
@@ -453,17 +631,38 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     !needsBinFlow ||
     (binMode === "assign" && outputBins.length > 0) ||
     (binMode === "relieve" && inputBins.length > 0) ||
-    (binMode === "transfer" && inputBins.length > 0 && outputBins.length === inputBins.length);
-  const showAfterBins = isExisting || binsReady;
+    (binMode === "transfer" && inputBins.length > 0 && outputBins.length > 0);
+  /** START = out only · MID = both · END = in only (hide unused). */
+  const inputEnabled = binMode === "relieve" || binMode === "transfer";
+  const outputEnabled = binMode === "assign" || binMode === "transfer";
+  /** START: qty after JC/machine. MID/END: qty + Output only after Input bin selected. */
+  const inputBinSelected = !inputEnabled || inputBins.length > 0;
+  const showQtyRow = isView || (showAfterJc && hasMachine && inputBinSelected);
   const entryOkQty = Math.max(0, (qtyOrZero(form.prd_qty) ?? 0) - (qtyOrZero(form.rej_qty) ?? 0));
+  const prdLocked = !isView && lockI4Qty && i4FromApi && Number(form.i4qty) > 0;
+  /** MID/END: stage-1 stock on Input bin(s) — Total Production / OK cannot exceed this. */
+  const inputStockQty =
+    (binMode === "transfer" || binMode === "relieve") && inputBins.length
+      ? inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0)
+      : null;
   const binOkSum = primaryBinOkSum(binMode, inputBins, outputBins);
   const binOkMismatch =
     needsBinFlow && binsReady && entryBinQtyMismatch(binMode, inputBins, outputBins, entryOkQty);
-  const showBinQtyInputs = showAfterBins && entryOkQty > 0;
-  const viewBinRows = useMemo(
-    () => (isView ? binQtyDisplayRows(editData?.bin, viewBinLines) : []),
-    [isView, editData?.bin, viewBinLines]
-  );
+  const showBinQtyInputs = binsReady && entryOkQty > 0;
+  const viewBinGroups = useMemo(() => {
+    if (!isView) return { inputs: [], outputs: [], other: [] };
+    let rows = binQtyDisplayRows(editData?.bin, viewBinLines);
+    if (!rows.length) {
+      rows = [
+        ...binPairsFieldToRows(editData?.inbin, "in"),
+        ...binPairsFieldToRows(editData?.outbin, "out"),
+      ];
+    }
+    return groupBinQtyDisplayRows(rows);
+  }, [isView, editData?.bin, editData?.inbin, editData?.outbin, viewBinLines]);
+  const hasViewBins =
+    viewBinGroups.inputs.length > 0 || viewBinGroups.outputs.length > 0 || viewBinGroups.other.length > 0;
+  /** Input (if needed) before Target; Output just after Target — full rows, hide unused. */
   const canShowBinSection = needsBinFlow && hasMachine && hasJc;
   /** Laptop always types bin code; phone follows device scan settings. */
   const showBinTypeInput = !isPhone || keyboardType;
@@ -475,19 +674,30 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     outputBinsRef.current = outputBins;
   }, [outputBins]);
 
-  /** Equal-split OK qty across bins when produce/reject or bin count changes. */
+  /** Scale/keep bin OK shares when produce / reject / bin count changes. */
   useEffect(() => {
     if (!needsBinFlow) return;
     const prd = qtyOrZero(form.prd_qty);
-    const rej = qtyOrZero(form.rej_qty);
-    if (prd == null || rej == null) return;
+    if (prd == null) return;
+    const rej = qtyOrZero(form.rej_qty) ?? 0;
     const ok = Math.max(0, prd - rej);
     if (!(ok > 0)) return;
+    const keepOrSplit = (prev) => {
+      if (!prev.length) return prev;
+      // 1 bin on this side → always the full OK qty (input & output both show same OK on 1↔1 transfer).
+      if (prev.length === 1) {
+        const only = prev[0];
+        if (Number(only.ok_qty) === ok) return prev;
+        return [{ ...only, ok_qty: ok }];
+      }
+      if (sumBinOkQty(prev) === ok && prev.every((b) => Number(b.ok_qty) > 0)) return prev;
+      return applySplitQtyToBins(prev, ok);
+    };
     if (binMode === "assign" || binMode === "transfer") {
-      setOutputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+      setOutputBins(keepOrSplit);
     }
     if (binMode === "relieve" || binMode === "transfer") {
-      setInputBins((prev) => (prev.length ? applySplitQtyToBins(prev, ok) : prev));
+      setInputBins(keepOrSplit);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsBinFlow, binMode, form.prd_qty, form.rej_qty, inputBins.length, outputBins.length]);
@@ -507,7 +717,18 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return h > 0 ? h : 0;
   }, [shifts, form.shift]);
 
-  const breakdownLabel = useMemo(() => fmtBreakdown(breakdownSec(form)), [form.cavity, form.cycle, form.loose_qty]);
+  const breakdownSecVal = useMemo(() => breakdownSec(form), [form.cavity, form.cycle, form.lose_qty]);
+  const breakdownLabel = useMemo(() => fmtBreakdown(breakdownSecVal), [breakdownSecVal]);
+  const breakdownTip = useMemo(() => {
+    const cav = Number(String(form.cavity ?? "").replace(/,/g, ""));
+    const cyc = Number(form.cycle);
+    const lose = Number(form.lose_qty) || 0;
+    const hasLive = cav > 0 && cyc > 0;
+    const liveLine = hasLive
+      ? `(${lose} ÷ ${cav}) × ${cyc} = ${fmtBreakdown(breakdownSecVal)}`
+      : "Enter cavity & cycle to see live values.";
+    return { cav, cyc, lose, hasLive, liveLine };
+  }, [form.cavity, form.cycle, form.lose_qty, breakdownSecVal]);
 
   const cls = (err) => `${err ? ERR_INPUT : OK_INPUT} ${INP}`;
   const clearErr = (key) => errors[key] && setErrors((e) => ({ ...e, [key]: "" }));
@@ -523,6 +744,9 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (!SHOW_DEPT_FIELD) next = { ...next, dept: DEFAULT_DEPT };
     setForm(next);
     setErrors({});
+    setLoadingI4Qty(false);
+    setI4FromApi(false);
+    setLockI4Qty(false);
     setJcMachines([]);
     setJcItems([]);
     setMachineJcList([]);
@@ -548,8 +772,24 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setPhoneScanTarget("machine");
     lastProdNoRef.current = "";
     jcCacheRef.current = null;
+    completedJcRef.current = new Set();
     jcPlanRef.current = [];
+    jcRouteRef.current = [];
+    setNextIsEnd(false);
+    setNextProcLabel("");
+    setRunProcLabel("");
     let alive = true;
+    if (!isExisting) {
+      appConfigService
+        .list("production")
+        .then((res) => {
+          if (!alive) return;
+          const rows = Array.isArray(res?.data) ? res.data : [];
+          const hit = rows.find((r) => String(r?.config_key ?? "") === PRODUCTION_APP_CONFIG_KEYS.PE_LOCK_I4_QTY);
+          setLockI4Qty(String(hit?.config_value ?? "").toLowerCase() === "true");
+        })
+        .catch(() => alive && setLockI4Qty(false));
+    }
     entryService
       .getShifts()
       .then((res) => {
@@ -564,20 +804,23 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             setForm((f) => ({ ...f, shift: null }));
             return;
           }
-          setOvernight(!!s.overnight);
+          const t = timesFromShift(s, today());
+          setOvernight(t.overnight);
           setForm((f) => {
-            const startDt = f.start_dt || f.docdt || today();
+            const startDt = f.docdt || f.start_dt || t.start_dt;
+            const times = timesFromShift(s, startDt);
             return {
               ...f,
               shift: Number(s.id) >= 1 ? Number(s.id) : null,
-              start_time: toHm(s.start_time) || f.start_time,
-              end_time: toHm(s.end_time) || f.end_time,
-              start_dt: startDt,
-              end_dt: s.overnight ? addDaysYmd(startDt, 1) : startDt,
+              start_time: times.start_time,
+              end_time: times.end_time,
+              start_dt: times.start_dt,
+              end_dt: times.end_dt,
             };
           });
         } else if (editData?.shift != null) {
-          setOvernight(!!list.find((x) => Number(x.id) === Number(editData.shift))?.overnight);
+          const es = list.find((x) => Number(x.id) === Number(editData.shift));
+          setOvernight(!!es?.overnight || isOvernightHm(es?.start_time, es?.end_time));
         }
       })
       .catch(() => alive && setShifts([]));
@@ -586,13 +829,85 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     };
   }, [open, isExisting, editData?.docno, dateRange.min, dateRange.max, isPhone]);
 
+  // Recompute target / clamp. MID/END: process from input-bin stock only.
   useEffect(() => {
     if (!open || isView) return;
+    const maxIn = inputStockQty != null && inputStockQty > 0 ? inputStockQty : null;
     setForm((f) => {
-      const n = applyQty(f, shiftHours);
-      return ["target_qty", "prd_qty", "loose_qty", "rej_qty", "ok_qty"].every((k) => String(f[k]) === String(n[k])) ? f : n;
+      const n = applyQty(f, isEdit ? 0 : shiftHours, maxIn);
+      return ["target_qty", "prd_qty", "lose_qty", "rej_qty", "ok_qty"].every((k) => String(f[k]) === String(n[k])) ? f : n;
     });
-  }, [open, isView, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours]);
+  }, [open, isView, isEdit, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours, inputStockQty]);
+
+  // MID/END: after Input bin select → Total Production = bin stock (process that qty).
+  useEffect(() => {
+    if (!open || isView || isEdit) return;
+    if (!(binMode === "transfer" || binMode === "relieve")) return;
+    if (!(inputStockQty > 0)) return;
+    setForm((f) => {
+      if (Number(f.prd_qty) === inputStockQty) return f;
+      return applyQty({ ...f, prd_qty: inputStockQty }, shiftHours, inputStockQty);
+    });
+  }, [open, isView, isEdit, binMode, inputStockQty, shiftHours]);
+
+  /**
+   * Add only: fetch I4 qty → fill Total Production.
+   * No API qty → user types Total Production. I4 field is info-only.
+   */
+  useEffect(() => {
+    if (!open || isExisting || isView) return;
+    const mac = String(form.maci40 || "").trim();
+    const start = toTsSql(form.start_dt, form.start_time);
+    const end = toTsSql(form.end_dt, form.end_time);
+    if (!mac || !start || !end) {
+      setLoadingI4Qty(false);
+      setI4FromApi(false);
+      return;
+    }
+    let alive = true;
+    setLoadingI4Qty(true);
+    entryService
+      .getI4Qty({ mac, start, end })
+      .then((res) => {
+        if (!alive) return;
+        const fromApi = Boolean(res?.data?.from_api);
+        const n = Number(res?.data?.i4qty);
+        if (fromApi && Number.isFinite(n) && n > 0) {
+          setI4FromApi(true);
+          setForm((f) => {
+            const maxIn =
+              (binMode === "transfer" || binMode === "relieve") && (inputBinsRef.current || []).length
+                ? (inputBinsRef.current || []).reduce((s, b) => s + (Number(b.qty) || 0), 0)
+                : null;
+            return applyQty({ ...f, i4qty: n, prd_qty: n }, shiftHours, maxIn > 0 ? maxIn : null);
+          });
+        } else {
+          setI4FromApi(false);
+          setForm((f) => (f.i4qty === "" || f.i4qty == null ? f : { ...f, i4qty: "" }));
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setI4FromApi(false);
+        setForm((f) => (f.i4qty === "" || f.i4qty == null ? f : { ...f, i4qty: "" }));
+      })
+      .finally(() => {
+        if (alive) setLoadingI4Qty(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [
+    open,
+    isExisting,
+    isView,
+    form.maci40,
+    form.start_dt,
+    form.start_time,
+    form.end_dt,
+    form.end_time,
+    shiftHours,
+  ]);
 
   useEffect(() => {
     if (!open || !isExisting || !editData?.jc) return;
@@ -625,14 +940,177 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     };
   }, [open, isView, editData?.docno]);
 
+  /**
+   * Edit: load Input/Output ok_qty from prod_entry.inbin/outbin (source of truth).
+   * live = tray stock for display; qty = live (+ ok credit on input) for MID/END validation only.
+   */
+  useEffect(() => {
+    if (!open || !isEdit || !(Number(editData?.docno) > 0)) return;
+    let alive = true;
+    (async () => {
+      try {
+        const jc = String(editData?.jc || editData?.pjobcardno || "").trim();
+        const formOk = Math.max(
+          0,
+          Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0)
+        );
+
+        // Prefer saved entry fields — not equal-split guesswork.
+        let inPairs = parseIdQtyPairs(editData?.inbin);
+        let outPairs = parseIdQtyPairs(editData?.outbin);
+
+        if (!inPairs.length && !outPairs.length) {
+          const res = await entryService.getBins(editData.docno);
+          if (!alive) return;
+          const lines = Array.isArray(res?.data) ? res.data : [];
+          for (const line of lines) {
+            const side = String(line.type || "").toLowerCase();
+            const q = Math.max(0, Math.floor(Number(line.qty) || 0));
+            if (side === "in" || side === "relieve") {
+              const id = Number(line.inbin || line.start_bin || line.id) || 0;
+              if (id > 0 && q > 0) inPairs.push({ id, ok_qty: q, code: line.label || line.start_code });
+            } else if (side === "out" || side === "assign") {
+              const id = Number(line.outbin || line.end_bin || line.id) || 0;
+              if (id > 0 && q > 0) outPairs.push({ id, ok_qty: q, code: line.label || line.end_code });
+            } else if (side === "transfer") {
+              const inId = Number(line.inbin || line.start_bin) || 0;
+              const outId = Number(line.outbin || line.end_bin) || 0;
+              if (inId > 0 && q > 0) inPairs.push({ id: inId, ok_qty: q, code: line.start_code || line.label });
+              if (outId > 0 && q > 0) outPairs.push({ id: outId, ok_qty: q, code: line.end_code || line.label });
+            }
+          }
+        }
+
+        const hydrate = async (pair, { credit = false } = {}) => {
+          const id = Number(pair.id) || 0;
+          const ok_qty = Math.max(0, Math.floor(Number(pair.ok_qty) || 0));
+          let code = String(pair.code || "").trim() || (id ? `#${id}` : "");
+          let live = 0;
+          let pjobcardno = jc || null;
+          try {
+            const scanned = await entryService.scanBin(code.startsWith("#") ? id : code || id);
+            const b = scanned?.data || scanned || {};
+            live = Math.max(0, Number(b.qty) || 0);
+            if (b.code) code = String(b.code).trim();
+            if (b.pjobcardno) pjobcardno = String(b.pjobcardno).trim();
+          } catch {
+            /* keep */
+          }
+          return {
+            id,
+            code,
+            ok_qty,
+            live,
+            // Validation stock: input can use this entry's ok again (stock already moved out).
+            qty: credit ? live + ok_qty : live,
+            pjobcardno,
+          };
+        };
+
+        const ins = [];
+        for (const p of inPairs) ins.push(await hydrate(p, { credit: true }));
+        const outs = [];
+        for (const p of outPairs) outs.push(await hydrate(p, { credit: false }));
+        if (!alive) return;
+
+        // 1↔1 transfer: both sides must show the same OK qty.
+        if (ins.length === 1 && outs.length === 1 && formOk > 0) {
+          ins[0] = { ...ins[0], ok_qty: formOk, qty: (ins[0].live || 0) + formOk };
+          outs[0] = { ...outs[0], ok_qty: formOk };
+        }
+
+        if (ins.length) {
+          inputBinsRef.current = ins;
+          setInputBins(ins);
+        }
+        if (outs.length) {
+          outputBinsRef.current = outs;
+          setOutputBins(outs);
+        }
+
+        const mac = Number(editData?.machine) || null;
+        if (jc && mac > 0) {
+          try {
+            const link = await entryService.getLinkedBins({
+              jc,
+              machine: mac,
+              stage: Number(procStage) || null,
+            });
+            if (!alive) return;
+            const data = link?.data || {};
+            setLinkedStarts(Array.isArray(data.starts) ? data.starts : []);
+            setLinkedEnds(Array.isArray(data.ends) ? data.ends : []);
+            setLinkedPairs(Array.isArray(data.pairs) ? data.pairs : []);
+          } catch {
+            /* keep */
+          }
+        }
+      } catch {
+        /* keep empty — user can re-pick */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isEdit, editData?.docno]);
+
   useEffect(() => {
     if (!open || !isExisting) return;
     const mac = num(editData?.machine);
     const docdt = String(editData?.docdt || "").slice(0, 10);
     const shift = Number(editData?.shift) || 1;
+    const jc = String(editData?.jc || editData?.pjobcardno || "").trim();
     let alive = true;
     (async () => {
-      if (editData?.run_proc) await loadProcessDept(editData.run_proc);
+      // Same as Add: process stage drives bin UI (START/MID/END), not default MID.
+      let run = num(editData?.run_proc);
+      let next = num(editData?.next_proc);
+      let atEnd = false;
+      if (jc) {
+        try {
+          const loaded = await loadPlan(jc, {
+            run_proc: run || undefined,
+            maccode: mac || undefined,
+            itemdcode: num(editData?.itemdcode) || undefined,
+          });
+          if (!alive) return;
+          const resolved = resolveNextFromPlan(loaded.plan || [], {
+            runProc: run,
+            maccode: mac,
+            route: loaded.route || jcRouteRef.current,
+          });
+          if (!(run > 0) && resolved.run_proc) run = resolved.run_proc;
+          // Prefer Eng route next (Connecting / Finish End) when missing on row
+          if (loaded.next_proc > 0 || loaded.at_end) {
+            next = loaded.next_proc || null;
+            atEnd = !!loaded.at_end;
+            if (loaded.next_name) setNextProcLabel(loaded.next_name);
+          } else if (!(next > 0) && resolved.next_proc) {
+            next = resolved.next_proc;
+            atEnd = !!resolved.at_end;
+          } else if (!(next > 0) && resolved.at_end) {
+            atEnd = true;
+          }
+        } catch {
+          /* keep stored */
+        }
+      }
+      if (run > 0) {
+        await loadProcessDept(run);
+        await loadProcStage(run);
+      }
+      if (!alive) return;
+      setNextIsEnd(atEnd && !(next > 0));
+      if (atEnd && !(next > 0)) setNextProcLabel("End");
+      if (run > 0 || next > 0 || atEnd) {
+        setForm((f) => ({
+          ...f,
+          ...(run > 0 ? { run_proc: run } : {}),
+          next_proc: next > 0 ? next : null,
+        }));
+      }
+
       const qcId = String(editData?.qc_person_id || "").trim();
       if (qcId) {
         if (alive) setQcEmpCode(qcId);
@@ -662,7 +1140,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         if (!alive) return;
         setForm((f) => ({
           ...f,
-          industry_4_0: String(m.industry_4_0 || f.industry_4_0 || "").trim(),
+          maci40: String(m.industry_4_0 || m.macno || "").trim(),
           cavity: f.cavity !== "" && f.cavity != null ? f.cavity : m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
           cycle: f.cycle !== "" && f.cycle != null ? f.cycle : num(m.maccycletime) || "",
         }));
@@ -673,35 +1151,99 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isExisting, editData?.docno]);
 
   const set = (key, val) => {
     if (isView) return;
+    const maxIn = inputStockQty != null && inputStockQty > 0 ? inputStockQty : null;
     setForm((f) => {
       const next = { ...f, [key]: val };
-      return ["prd_qty", "rej_qty", "cavity", "cycle", "target_qty"].includes(key) ? applyQty(next, shiftHours) : next;
+      return ["prd_qty", "rej_qty", "cavity", "cycle", "target_qty"].includes(key)
+        ? applyQty(next, shiftHours, maxIn)
+        : next;
     });
     clearErr(key);
   };
 
+  /** Create: running (+ last completed if permitted). Edit/view: full register. */
   const loadJc = async () => {
-    if (jcCacheRef.current) return jcCacheRef.current;
+    const mac = Number(form.machine) > 0 ? Number(form.machine) : null;
+    const cacheKey = isExisting ? "all" : `m:${mac || "all"}`;
+    if (jcCacheRef.current?.key === cacheKey) return jcCacheRef.current.rows;
     const res = await jobCardService.getRegister({ ...helper, approved: true, simple: true });
-    jcCacheRef.current = (Array.isArray(res?.data) ? res.data : []).map(mapJc).filter((r) => r.pjobcardno);
-    return jcCacheRef.current;
+    let rows = (Array.isArray(res?.data) ? res.data : []).map(mapJc).filter((r) => r.pjobcardno);
+    if (!isExisting) {
+      try {
+        const run = await entryService.getRunningJcs(mac ? { maccode: mac } : {});
+        const apiRows = Array.isArray(run?.data) ? run.data : [];
+        const allow = new Set();
+        const completed = new Set();
+        for (const r of apiRows) {
+          const no = String(r?.pjobcardno || "").trim();
+          if (!no) continue;
+          allow.add(no);
+          if (r?.is_last_completed || String(r?.status || "").toLowerCase() === "complete") {
+            completed.add(no);
+          }
+        }
+        completedJcRef.current = completed;
+        const apiByJc = new Map(
+          apiRows
+            .map((r) => [String(r?.pjobcardno || "").trim(), r])
+            .filter(([no]) => no)
+        );
+        rows = rows
+          .filter((r) => allow.has(String(r.pjobcardno)))
+          .map((r) => {
+            const done = completed.has(String(r.pjobcardno));
+            return done
+              ? { ...r, is_last_completed: true, status: "complete" }
+              : { ...r, is_last_completed: false, status: "running" };
+          });
+        // Completed JC missing from register — still show (prime item from API).
+        for (const no of completed) {
+          if (rows.some((r) => String(r.pjobcardno) === no)) continue;
+          const api = apiByJc.get(no) || {};
+          rows.push({
+            ...mapJc({
+              pjobcardno: no,
+              itemdcode: api.itemdcode,
+              item_code: api.item_code,
+              item_desc: api.item_desc,
+              gweight: api.gweight,
+            }),
+            is_last_completed: true,
+            status: "complete",
+          });
+        }
+      } catch {
+        rows = [];
+        completedJcRef.current = new Set();
+      }
+    }
+    jcCacheRef.current = { key: cacheKey, rows };
+    return rows;
   };
 
-  const loadPlan = async (jc) => {
+  const loadPlan = async (jc, extra = {}) => {
     try {
-      const res = await entryService.getJcPlan(jc);
+      const res = await entryService.getJcPlan({
+        jc,
+        itemdcode: extra.itemdcode ?? form.itemdcode ?? undefined,
+        run_proc: extra.run_proc ?? undefined,
+        maccode: extra.maccode ?? undefined,
+      });
       const plan = Array.isArray(res?.data) ? res.data : [];
       jcPlanRef.current = plan;
+      jcRouteRef.current = Array.isArray(res?.route) ? res.route : [];
       setJcMachines([...new Set(plan.map((r) => Number(r.maccode)).filter((n) => n > 0))]);
-      return plan;
+      return { plan, route: jcRouteRef.current, next_proc: res?.next_proc ?? null, next_name: res?.next_name ?? null, at_end: !!res?.at_end };
     } catch {
       jcPlanRef.current = [];
+      jcRouteRef.current = [];
       setJcMachines([]);
-      return [];
+      return { plan: [], route: [], next_proc: null, next_name: null, at_end: false };
     }
   };
 
@@ -711,6 +1253,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       setJcItems([]);
       setJcMachines([]);
       jcPlanRef.current = [];
+      jcRouteRef.current = [];
+      setNextIsEnd(false);
       if (!keepMachine) setRunProcDept("");
       setInputBins([]);
       setOutputBins([]);
@@ -720,7 +1264,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         jc: "",
         itemdcode: null,
         item_label: "",
-        ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", industry_4_0: "", run_proc: null, next_proc: null }),
+        gweight: null,
+        ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null }),
       }));
       clearErr("jc");
       return;
@@ -728,20 +1273,24 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const hit = Array.isArray(row?.items) ? row : (await loadJc()).find((r) => r.pjobcardno === jc) || row;
     const items = Array.isArray(hit?.items) ? hit.items : [];
     const prime = items.find((x) => Number(x.itemdcode) === Number(hit?.itemdcode)) || items[0] || null;
+    const gw = Number(prime?.gweight ?? hit?.gweight);
     setJcItems(items);
     setForm((f) => ({
       ...f,
       jc,
       itemdcode: num(prime?.itemdcode) || num(hit?.itemdcode),
       item_label: prime?.label || hit?.item_label || "",
-      ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", industry_4_0: "", run_proc: null, next_proc: null }),
+      gweight: Number.isFinite(gw) && gw > 0 ? gw : null,
+      ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null }),
     }));
     if (!keepMachine) {
       setRunProcDept("");
       setMachineJcList([]);
     }
     clearErr("jc");
-    const plan = await loadPlan(jc);
+    const itemdcode = num(prime?.itemdcode) || num(hit?.itemdcode) || null;
+    const loaded = await loadPlan(jc, { itemdcode });
+    const plan = loaded.plan || [];
     // Machine→JC path: parent onMachine finishes process/stage sync (form.machine may not be set yet)
     if (keepMachine) {
       const mac = Number(form.machine) > 0 ? Number(form.machine) : null;
@@ -749,7 +1298,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       return;
     }
     // JC-first: 1 plan machine → auto; multiple → pick (dropdown filtered by jcMachines)
-    const macs = [...new Set((plan || []).map((r) => Number(r.maccode)).filter((n) => n > 0))];
+    const macs = [...new Set(plan.map((r) => Number(r.maccode)).filter((n) => n > 0))];
     if (macs.length === 1) await onMachine(macs[0], null, { preferJc: jc });
     else if (macs.length > 1) toast.info("Multiple machines — pick one");
     else toast.info("No machine on this job card plan.");
@@ -863,24 +1412,33 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     };
   };
 
-  /** Keep start/end dates on the same calendar day as docdt (plan_date). */
+  /**
+   * Manpower ops only — keep the user's selected Shift Master clocks.
+   * If form has no shift yet, adopt manpower's anchor shift + its times.
+   */
   const applyManpowerShiftPatch = (f, { ops, shift, shiftMeta }) => {
     const startDt = String(f.docdt || f.start_dt || today()).slice(0, 10);
-    const isOn = !!shiftMeta?.overnight;
+    const keepId = Number(f.shift) >= 1 ? Number(f.shift) : null;
+    const meta = keepId
+      ? shifts.find((x) => Number(x.id) === keepId) || null
+      : shiftMeta || null;
+    const shiftId = keepId || (Number(shift) >= 1 ? Number(shift) : null);
+    const t = meta ? timesFromShift(meta, startDt) : null;
     return {
       ...f,
       docdt: startDt,
       start_dt: startDt,
-      end_dt: clampEndYmd(startDt, isOn ? addDaysYmd(startDt, 1) : startDt),
-      ...(shiftMeta
-        ? {
-            shift: Number(shift),
-            start_time: toHm(shiftMeta.start_time) || f.start_time,
-            end_time: toHm(shiftMeta.end_time) || f.end_time,
-          }
-        : {}),
+      end_dt: t ? t.end_dt : clampEndYmd(startDt, f.end_dt || startDt),
+      ...(shiftId != null ? { shift: shiftId } : {}),
+      ...(t ? { start_time: t.start_time, end_time: t.end_time } : {}),
       ...opsToFields(ops),
     };
+  };
+
+  const overnightFromShiftId = (shiftId, fallbackMeta = null) => {
+    const s =
+      (Number(shiftId) >= 1 ? shifts.find((x) => Number(x.id) === Number(shiftId)) : null) || fallbackMeta;
+    return !!s?.overnight || isOvernightHm(s?.start_time, s?.end_time);
   };
 
   const onOperators = (ids, rows) => {
@@ -993,28 +1551,40 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     }
   };
 
-  /** After JC + machine: resolve run/next from plan, then process stage for bins. */
+  /** After JC + machine: resolve run/next from plan+Eng route, then process stage for bins. */
   const syncPhoneAfterJc = async (jc, maccode) => {
-    const plan = await loadPlan(jc);
     const mac = Number(maccode);
-    const line = plan.find((r) => Number(r.maccode) === mac) || null;
-    let run_proc = num(line?.proccode);
-    let next_proc = null;
-    const stageNo = Number(line?.stage_no);
-    if (Number.isFinite(stageNo)) next_proc = num(plan.find((r) => Number(r.stage_no) === stageNo + 1)?.proccode);
+    const loaded = await loadPlan(jc, { maccode: mac, itemdcode: form.itemdcode });
+    const plan = loaded.plan || [];
+    let resolved = resolveNextFromPlan(plan, { maccode: mac, route: loaded.route || jcRouteRef.current });
+    let run_proc = resolved.run_proc;
+    let next_proc = resolved.next_proc;
+    let at_end = !!resolved.at_end;
     if (!(run_proc > 0)) {
       try {
         const m = (await machineMasterService.getViewById(mac, helper))?.data || {};
         run_proc = num(m.macproccode) || null;
+        if (run_proc > 0) {
+          resolved = resolveNextFromPlan(plan, { runProc: run_proc, maccode: mac, route: loaded.route || jcRouteRef.current });
+          next_proc = resolved.next_proc;
+          at_end = !!resolved.at_end;
+        }
       } catch {
         /* keep */
       }
     }
-    setForm((f) => ({ ...f, run_proc, next_proc }));
+    // Prefer server-resolved next when loadPlan was asked with run/mac
+    if (loaded.next_proc > 0 || loaded.at_end) {
+      next_proc = loaded.next_proc || null;
+      at_end = !!loaded.at_end;
+      if (loaded.next_name) setNextProcLabel(loaded.next_name);
+    }
+    setNextIsEnd(at_end && !(next_proc > 0));
+    setForm((f) => ({ ...f, run_proc, next_proc: next_proc || null }));
     await loadProcessDept(run_proc);
     const stage = await loadProcStage(run_proc);
-    resetPhoneBins(stage);
-    if (needsBinFlow) await applyLinkedSetupBins(jc, mac, stage);
+    if (!isEdit) resetPhoneBins(stage);
+    if (needsBinFlow && !isEdit) await applyLinkedSetupBins(jc, mac, stage);
     return stage;
   };
 
@@ -1032,15 +1602,24 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       }
     };
     (async () => {
-      const [run, next] = await Promise.all([labelOf(form.run_proc), labelOf(form.next_proc)]);
+      const run = await labelOf(form.run_proc);
       if (!alive) return;
       setRunProcLabel(run);
-      setNextProcLabel(next);
+      if (nextIsEnd && !(num(form.next_proc) > 0)) {
+        setNextProcLabel("End");
+        return;
+      }
+      const fromRoute = (jcRouteRef.current || []).find((r) => Number(r.proccode) === num(form.next_proc));
+      if (fromRoute?.procname) {
+        setNextProcLabel(String(fromRoute.procname).trim());
+        return;
+      }
+      setNextProcLabel(await labelOf(form.next_proc));
     })();
     return () => {
       alive = false;
     };
-  }, [form.run_proc, form.next_proc, helper]);
+  }, [form.run_proc, form.next_proc, nextIsEnd, helper]);
 
   const fetchEmployees = async (p = {}, preferredDept) => {
     const res = await entryService.getEmployees({ ...p, deptname: preferredDept || undefined });
@@ -1093,7 +1672,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         machine: null,
         cavity: "",
         cycle: "",
-        industry_4_0: "",
+        maci40: "",
         run_proc: null,
         next_proc: null,
         operator_id: "",
@@ -1101,6 +1680,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         jc: "",
         itemdcode: null,
         item_label: "",
+        gweight: null,
       }));
       setJcItems([]);
       return;
@@ -1123,57 +1703,87 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     // preferJc = JC-first auto-machine (form.jc may not have flushed yet)
     let linkedJc = String(preferJc || form.jc || "").trim();
     try {
-      const nos = ((await entryService.getJcsByMachine(maccode))?.data || [])
-        .map((r) => String(r.pjobcardno || "").trim())
-        .filter(Boolean);
-      setMachineJcList(nos);
+      jcCacheRef.current = null;
+      const apiRows = (await entryService.getJcsByMachine(maccode))?.data || [];
+      const opts = [];
+      const completed = new Set();
+      for (const r of apiRows) {
+        const no = String(r?.pjobcardno || "").trim();
+        if (!no) continue;
+        const st = String(r?.status || "").toLowerCase();
+        const done = !!(r?.is_last_completed || st === "complete");
+        if (done) completed.add(no);
+        opts.push({
+          pjobcardno: no,
+          is_last_completed: done,
+          status: done ? "complete" : "running",
+        });
+      }
+      completedJcRef.current = completed;
+      setMachineJcList(opts);
+      const nos = opts.map((o) => o.pjobcardno);
       if (!linkedJc) {
-        if (!nos.length) toast.info("No job card linked to this machine.");
-        else if (nos.length === 1) {
+        if (!nos.length) {
+          toast.info("No running job card on this machine.");
+        } else if (nos.length === 1) {
           linkedJc = nos[0];
           await onJc(nos[0], null, { keepMachine: true });
-        } else toast.info("Multiple job cards — pick one");
+        } else {
+          toast.info("Select a job card.");
+        }
       } else if (nos.length && !nos.includes(linkedJc)) {
-        toast.info("This JC is not linked to the machine — pick again.");
+        toast.info("Job card not on this machine.");
       }
     } catch {
       setMachineJcList([]);
-      if (!linkedJc) toast.info("No job card linked to this machine.");
+      if (!linkedJc) toast.info("No running job card on this machine.");
     }
 
-    // Same process resolve either path: plan line for this mac → run_proc / next_proc / stage
+    // Same process resolve either path: plan + Eng route → run_proc / next_proc / stage
     const plan = jcPlanRef.current || [];
-    const line = plan.find((r) => Number(r.maccode) === Number(maccode));
-    let run_proc = num(line?.proccode) || num(m.macproccode);
-    let next_proc = null;
-    const stage = Number(line?.stage_no);
-    if (Number.isFinite(stage)) next_proc = num(plan.find((r) => Number(r.stage_no) === stage + 1)?.proccode);
+    const route = jcRouteRef.current || [];
+    let resolved = resolveNextFromPlan(plan, { maccode, route });
+    let run_proc = resolved.run_proc;
+    let next_proc = resolved.next_proc;
+    let at_end = !!resolved.at_end;
+    if (!(run_proc > 0)) {
+      run_proc = num(m.macproccode) || null;
+      if (run_proc > 0) {
+        resolved = resolveNextFromPlan(plan, { runProc: run_proc, maccode, route });
+        next_proc = resolved.next_proc;
+        at_end = !!resolved.at_end;
+      }
+    }
 
-    const mp = await loadManpowerOps(maccode, docdt, form.shift, { tryAllShifts: true });
-    if (mp.shiftMeta) setOvernight(!!mp.shiftMeta.overnight);
+    const mp = await loadManpowerOps(maccode, docdt, form.shift, { tryAllShifts: false });
+    setOvernight(overnightFromShiftId(form.shift, mp.shiftMeta));
 
     setMachineLabel(macLabel(m, maccode));
+    setNextIsEnd(at_end && !(next_proc > 0));
+    if (at_end && !(next_proc > 0)) setNextProcLabel("End");
     setForm((f) => ({
       ...applyManpowerShiftPatch({ ...f, docdt }, mp),
       machine: Number(maccode),
       cavity: m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
       cycle: num(m.maccycletime) || "",
-      industry_4_0: String(m.industry_4_0 || "").trim(),
+      maci40: String(m.industry_4_0 || m.macno || "").trim(),
       run_proc,
-      next_proc,
+      next_proc: next_proc || null,
       ...(linkedJc ? { jc: linkedJc } : {}),
     }));
     clearErr("machine");
     await loadProcessDept(run_proc);
+    await loadProcStage(run_proc);
     // One place for stage + bin mode (Machine→JC and JC→Machine)
     if (needsBinFlow && linkedJc) await syncPhoneAfterJc(linkedJc, maccode);
   };
 
   const processPhoneScan = useCallback(
-    async (rawInput) => {
+    async (rawInput, opts = {}) => {
       if (!rawInput || scanBusyRef.current || saving) return;
+      const forceTarget = opts?.forceTarget || null;
       // Phone: machine QR first. Laptop: machine is dropdown — only bin codes here.
-      const wantMachine = isPhone && (phoneScanTarget === "machine" || !Number(form.machine));
+      const wantMachine = isPhone && !forceTarget && (phoneScanTarget === "machine" || !Number(form.machine));
       if (!wantMachine && !needsBinFlow) return;
       if (!wantMachine && (!Number(form.machine) || !String(form.jc || "").trim())) {
         toast.info("Select machine and job card first.");
@@ -1226,12 +1836,18 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           pushUnique(inputBinsRef, setInputBins, bin, "Input");
           return;
         }
-        // MID: append Input or Output based on scan target (multi)
-        if (phoneScanTarget !== "end_bin") {
+        // MID: Input first, then Output (progressive). Desktop can force side via field Enter.
+        const midTarget = forceTarget || phoneScanTarget;
+        if (midTarget !== "end_bin") {
           assertBinFreeForJc(bin, jcNo, "input");
           assertStartBinHasQty(bin);
           pushUnique(inputBinsRef, setInputBins, bin, "Input");
           setPhoneScanTarget("end_bin");
+          return;
+        }
+        if (!(inputBinsRef.current || []).length) {
+          showScanToast("error", "need-in", "Scan Input bin first.", 2000);
+          setPhoneScanTarget("start_bin");
           return;
         }
         if ((inputBinsRef.current || []).some((b) => Number(b.id) === Number(bin.id))) {
@@ -1296,7 +1912,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const clearOutputBins = () => {
     setOutputBins([]);
     outputBinsRef.current = [];
-    setPhoneScanTarget(binMode === "assign" ? "end_bin" : "end_bin");
+    setPhoneScanTarget("end_bin");
   };
   const removeInputBin = (id) => {
     const next = (inputBinsRef.current || []).filter((b) => Number(b.id) !== Number(id));
@@ -1308,14 +1924,115 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     outputBinsRef.current = next;
     setOutputBins(next);
   };
+  /** 2 bins → type one, other = OK − typed. 3+ → manual (Split equal still available). */
   const setBinQty = (side, id, qty) => {
-    const n = Math.max(0, Math.floor(Number(qty) || 0));
-    if (side === "in") {
-      setInputBins((prev) => prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b)));
-    } else {
-      setOutputBins((prev) => prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b)));
+    const raw = String(qty ?? "").trim();
+    const n = raw === "" ? "" : Math.max(0, Math.floor(Number(raw) || 0));
+    const need = Math.max(0, Math.floor(Number(entryOkQty) || 0));
+    const patch = (prev) => {
+      if (prev.length !== 2) {
+        return prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b));
+      }
+      const typed = n === "" ? 0 : n;
+      const rest = n === "" ? "" : Math.max(0, need - typed);
+      return prev.map((b) => {
+        if (Number(b.id) === Number(id)) return { ...b, ok_qty: n };
+        return { ...b, ok_qty: rest };
+      });
+    };
+    if (side === "in") setInputBins(patch);
+    else setOutputBins(patch);
+    if (errors.bin) clearErr("bin");
+  };
+
+  /** Re-apply equal split (after manual edits). */
+  const equalSplitBins = () => {
+    if (!(entryOkQty > 0)) return;
+    if (binMode === "assign" || binMode === "transfer") {
+      setOutputBins((prev) => (prev.length ? applySplitQtyToBins(prev, entryOkQty) : prev));
+    }
+    if (binMode === "relieve" || binMode === "transfer") {
+      setInputBins((prev) => (prev.length ? applySplitQtyToBins(prev, entryOkQty) : prev));
     }
     if (errors.bin) clearErr("bin");
+  };
+
+  const addInputBin = useCallback((bin) => {
+    const cur = inputBinsRef.current || [];
+    if (cur.some((x) => Number(x.id) === Number(bin.id))) return;
+    const next = [...cur, bin];
+    inputBinsRef.current = next;
+    setInputBins(next);
+  }, []);
+
+  const addOutputBin = useCallback((bin) => {
+    const cur = outputBinsRef.current || [];
+    if (cur.some((x) => Number(x.id) === Number(bin.id))) return;
+    const next = [...cur, bin];
+    outputBinsRef.current = next;
+    setOutputBins(next);
+  }, []);
+
+  const setBinCameraOn = useCallback(
+    (on) => {
+      if (!on) {
+        setCameraOn(false);
+        return;
+      }
+      void (async () => {
+        const prep = await prepareQrScanSession();
+        if (!prep.cameraOk) {
+          showScanToast(
+            "error",
+            "cam",
+            prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA,
+            4000
+          );
+          return;
+        }
+        setCameraOn(true);
+      })();
+    },
+    [showScanToast]
+  );
+
+  const binPanelProps = {
+    open,
+    isPhone,
+    saving,
+    scanning: scanningMachine,
+    showLaser,
+    showBinTypeInput,
+    showPhoneQr,
+    cameraOn,
+    setCameraOn: setBinCameraOn,
+    binMode,
+    processLabel,
+    binNeedLabel: binModeLabel(binMode),
+    binScanLabel,
+    phoneScanHint,
+    phoneScanTarget,
+    setPhoneScanTarget,
+    inputBins,
+    outputBins,
+    showBinQtyInputs,
+    binOkMismatch,
+    entryOkQty,
+    binOkSum,
+    setBinQty,
+    onEqualSplit: equalSplitBins,
+    removeInputBin,
+    removeOutputBin,
+    clearInputBins,
+    clearOutputBins,
+    onScanEnter: (v, opts) => void processPhoneScan(v, opts),
+    jc: form.jc,
+    machine: form.machine,
+    inputEnabled,
+    outputEnabled,
+    onAddInput: addInputBin,
+    onAddOutput: addOutputBin,
+    gweight: form.gweight,
   };
 
   const hasLinkedPick =
@@ -1349,10 +2066,17 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       setJcItems(items);
       const itemHit = items.find((x) => Number(x.itemdcode) === Number(row.itemdcode)) || items[0];
 
-      const { line, next_proc, mac: planMac } = planLineForRunProc(await loadPlan(jc), {
+      const loaded = await loadPlan(jc, {
+        run_proc,
+        itemdcode: num(itemHit?.itemdcode) || num(row.itemdcode) || undefined,
+      });
+      const { line, next_proc, at_end, mac: planMac } = planLineForRunProc(loaded.plan || [], {
         prevRunProc: row.run_proc,
         runProc: run_proc,
+        route: loaded.route || jcRouteRef.current,
       });
+      setNextIsEnd(!!at_end && !(next_proc > 0));
+      if (at_end && !(next_proc > 0)) setNextProcLabel("End");
       const mac = planMac || num(row.machine);
       let m = {};
       if (mac > 0) {
@@ -1366,9 +2090,9 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       const docdt = String(form.docdt || today()).slice(0, 10);
       const mp =
         mac > 0
-          ? await loadManpowerOps(mac, docdt, form.shift, { tryAllShifts: true, notifyEmpty: false })
+          ? await loadManpowerOps(mac, docdt, form.shift, { tryAllShifts: false, notifyEmpty: false })
           : { ops: [], shift: form.shift, shiftMeta: null };
-      if (mp.shiftMeta) setOvernight(!!mp.shiftMeta.overnight);
+      setOvernight(overnightFromShiftId(form.shift, mp.shiftMeta));
       if (!(mac > 0)) setManpowerOps([]);
 
       setForm((f) => ({
@@ -1379,17 +2103,22 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             jc,
             itemdcode: num(itemHit?.itemdcode) || num(row.itemdcode),
             item_label: itemHit?.label || hit?.item_label || "",
+            gweight: (() => {
+              const w = Number(itemHit?.gweight ?? hit?.gweight ?? row?.gweight);
+              return Number.isFinite(w) && w > 0 ? w : null;
+            })(),
             machine: mac > 0 ? mac : null,
             cavity: m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
             cycle: num(m.maccycletime) || "",
-            industry_4_0: String(m.industry_4_0 || "").trim(),
+            maci40: String(m.industry_4_0 || m.macno || "").trim(),
             run_proc,
             next_proc,
             // Fresh qty / QC — do not copy from previous entry.
             prd_qty: "",
             rej_qty: "",
-            loose_qty: "",
+            lose_qty: "",
             ok_qty: "",
+            i4qty: "",
             target_qty: "",
             qc_person_id: "",
             qc_person: "",
@@ -1415,22 +2144,22 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const applyShift = async (shiftId) => {
     const s = shifts.find((x) => Number(x.id) === Number(shiftId));
-    const isOn = !!s?.overnight;
-    setOvernight(isOn);
     const mac = form.machine;
-    const docdt = String(form.docdt || "").slice(0, 10);
-    setForm((f) => {
-      const startDt = String(f.docdt || f.start_dt || today()).slice(0, 10);
-      return {
-        ...f,
-        shift: Number(shiftId),
-        start_time: toHm(s?.start_time) || f.start_time,
-        end_time: toHm(s?.end_time) || f.end_time,
-        start_dt: startDt,
-        end_dt: clampEndYmd(startDt, isOn ? addDaysYmd(startDt, 1) : startDt),
-      };
-    });
+    const docdt = String(form.docdt || today()).slice(0, 10);
+    const t = timesFromShift(s, docdt);
+    setOvernight(t.overnight);
+    setForm((f) => ({
+      ...f,
+      shift: Number(shiftId) >= 1 ? Number(shiftId) : null,
+      start_time: t.start_time,
+      end_time: t.end_time,
+      start_dt: t.start_dt,
+      end_dt: t.end_dt,
+      docdt: t.start_dt,
+    }));
     clearErr("shift");
+    clearErr("start_dt");
+    clearErr("end_dt");
     if (Number(mac) > 0 && docdt) {
       const mp = await loadManpowerOps(mac, docdt, shiftId, { tryAllShifts: false });
       setForm((f) => ({ ...f, ...opsToFields(mp.ops) }));
@@ -1510,6 +2239,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const rej = qtyOrZero(form.rej_qty);
     if (prd == null || prd < 0) e.prd_qty = "Enter produce qty (0 or more).";
     else if (Number(form.target_qty) > 0 && prd > Number(form.target_qty)) e.prd_qty = "Produce cannot exceed target.";
+    else if (
+      (binMode === "transfer" || binMode === "relieve") &&
+      inputStockQty != null &&
+      inputStockQty > 0 &&
+      prd > inputStockQty
+    ) {
+      e.prd_qty = `Cannot exceed input bin qty (${inputStockQty}).`;
+    }
     if (rej == null || rej < 0) e.rej_qty = "Enter reject qty (0 or more).";
     else if (rej > (prd ?? 0)) e.rej_qty = "Reject cannot exceed produce.";
     // Bin ledger moves OK qty (produce − reject)
@@ -1520,9 +2257,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (needsBinFlow && binsReady && !e.prd_qty && !e.bin && (binMode === "transfer" || binMode === "relieve")) {
       try {
         for (const b of inputBins) assertStartBinHasQty(b);
-        const stock = inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0);
-        if (okQty > 0 && stock < okQty) {
-          e.bin = `Input bins have only ${stock}; need OK qty ${okQty}.`;
+        if (okQty > 0 && inputStockQty != null && inputStockQty < okQty) {
+          e.bin = `Input bins have only ${inputStockQty}; need OK qty ${okQty}.`;
         }
       } catch (binErr) {
         e.bin = binErr?.message || "Input bin has no qty.";
@@ -1539,7 +2275,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   };
 
   const save = async () => {
-    if (isView) return;
+    if (isView || saving) return;
     const e = validate();
     if (Object.keys(e).length) {
       setErrors(e);
@@ -1553,22 +2289,25 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const target = Number(form.target_qty) || 0;
     setSaving(true);
     try {
-      const startDay = String(form.docdt || "").slice(0, 10);
+      const startDay = String(form.docdt || form.start_dt || "").slice(0, 10);
       const startHm = toHm(form.start_time);
       const endHm = toHm(form.end_time);
       let endDay = String(form.end_dt || startDay).slice(0, 10);
       if (startHm && endHm && endHm <= startHm && endDay === startDay) endDay = addDaysYmd(startDay, 1);
+      const binFields = needsBinFlow
+        ? formatEntryBinFields(binMode, inputBins, outputBins)
+        : { inbin: editData?.inbin || null, outbin: editData?.outbin || null };
       const body = {
         // Dept UI hidden — always Production until SHOW_DEPT_FIELD is on.
         dept: SHOW_DEPT_FIELD ? deptCode(form.dept) : DEFAULT_DEPT,
-        jc: form.jc || null,
+        pjobcardno: form.jc || null,
         itemdcode: form.itemdcode || null,
         docdt: startDay,
         shift: Number(form.shift),
         start_dt: startDay,
         end_dt: endDay,
-        shift_start: toTsSql(startDay, startHm),
-        shift_end: toTsSql(endDay, endHm),
+        starttime: toTsSql(startDay, startHm),
+        endtime: toTsSql(endDay, endHm),
         run_proc: form.run_proc || null,
         next_proc: form.next_proc || null,
         operator_id: form.operator_id || null,
@@ -1580,17 +2319,20 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         cycle: form.cycle === "" ? null : Number(form.cycle),
         target_qty: target,
         prd_qty: prd,
-        loose_qty: Math.max(0, target - prd),
+        // Same lose as form (target−prd, or input-bin stock−prd on MID/END).
+        lose_qty: Math.max(0, qtyOrZero(form.lose_qty) ?? Math.max(0, target - prd)),
         rej_qty: rej,
         ok_qty: Math.max(0, prd - rej),
-        bin: needsBinFlow ? formatEntryBinField(binMode, inputBins, outputBins) : null,
+        i4qty: Math.max(0, qtyOrZero(form.i4qty) ?? 0),
+        inbin: binFields.inbin,
+        outbin: binFields.outbin,
         remark: form.remark || null,
       };
 
-      // Create: bin_flow with entry — validate before save so entry is not orphaned
-      if (!isEdit && needsBinFlow) {
+      // Create + edit: live tray sync via bin_flow (skip on edit when qty/bins unchanged)
+      if (needsBinFlow) {
         try {
-          body.bin_flow = buildProdEntryBinFlow({
+          const flow = buildProdEntryBinFlow({
             okQty: Math.max(0, prd - rej),
             binMode,
             inputBins,
@@ -1599,19 +2341,27 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             machine: form.machine,
             stage: procStage,
           });
+          if (!isEdit) {
+            body.bin_flow = flow;
+          } else {
+            const prevOk = Math.max(0, Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0));
+            const nextOk = Math.max(0, prd - rej);
+            const sameBins =
+              String(binFields.inbin || "") === String(editData?.inbin || "") &&
+              String(binFields.outbin || "") === String(editData?.outbin || "");
+            if (!(nextOk === prevOk && sameBins)) body.bin_flow = flow;
+          }
         } catch (binErr) {
           throw new Error(binErr?.message || "Bin check failed.");
         }
       }
 
       if (isEdit) {
-        await entryService.update(editData.docno, body);
+        const updated = await entryService.update(editData.docno, body);
+        if (updated?.success === false) throw new Error(updated?.message || "Entry update failed.");
       } else {
         const created = await entryService.create(body);
         if (created?.success === false) throw new Error(created?.message || "Entry create failed.");
-        if (created?.bin_ok === false) {
-          throw new Error(created?.message || "Entry saved, but bin failed.");
-        }
       }
 
       toast.success(isEdit ? "Entry updated." : "Entry created.");
@@ -1637,14 +2387,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       onSubmit={isView ? undefined : save}
       title={drawerTitle}
       description={isView ? "Read-only production entry" : "Manual production entry"}
-      maxWidth={isPhone ? "max-w-md" : "max-w-4xl"}
+      maxWidth={isPhone ? "max-w-lg" : "max-w-5xl"}
       footer={
         <div className={IMS_DRAWER_FOOTER_WRAP}>
           <button type="button" className={IMS_DRAWER_BTN_CANCEL} onClick={onClose} disabled={saving}>
             {isView ? "Close" : "Cancel"}
           </button>
           {!isView ? (
-            <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving || (needsBinFlow && !showAfterBins) || binOkMismatch}>
+            <button type="button" className={IMS_DRAWER_BTN_PRIMARY} onClick={save} disabled={saving || (needsBinFlow && !binsReady) || binOkMismatch}>
               {saving ? <Loader2 size={14} className="animate-spin" /> : null}
               {isEdit ? "Update" : "Create"}
             </button>
@@ -1704,8 +2454,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           </div>
         ) : null}
 
-        {/* Laptop: Date · Shift · Start · End one row; phone stacks */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Phone: Date|Shift · Start|End. Wider: all 4 one row. */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
           <div className="space-y-1 min-w-0" data-field="docdt">
             <FormLabel required>Date</FormLabel>
             <input
@@ -1716,18 +2466,20 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               onChange={async (e) => {
                 const docdt = e.target.value;
                 const s = shifts.find((x) => Number(x.id) === Number(form.shift));
-                const isOn = !!s?.overnight;
-                setOvernight(isOn);
+                const t = timesFromShift(s, docdt);
+                setOvernight(t.overnight);
                 setForm((f) => ({
                   ...f,
                   docdt,
-                  start_dt: docdt,
-                  end_dt: clampEndYmd(docdt, isOn ? addDaysYmd(docdt, 1) : docdt),
+                  start_dt: t.start_dt,
+                  end_dt: t.end_dt,
+                  ...(s
+                    ? { start_time: t.start_time || f.start_time, end_time: t.end_time || f.end_time }
+                    : {}),
                 }));
                 clearErr("docdt");
                 if (Number(form.machine) > 0 && docdt) {
-                  const mp = await loadManpowerOps(form.machine, docdt, form.shift, { tryAllShifts: true });
-                  if (mp.shiftMeta) setOvernight(!!mp.shiftMeta.overnight);
+                  const mp = await loadManpowerOps(form.machine, docdt, form.shift, { tryAllShifts: false });
                   setForm((f) => applyManpowerShiftPatch({ ...f, docdt, start_dt: docdt }, mp));
                 }
               }}
@@ -1762,30 +2514,48 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           </div>
           <div className="space-y-1 min-w-0" data-field="start_dt">
             <FormLabel required>Start Time</FormLabel>
-            <DateTimePicker
-              valueYmd={form.docdt || form.start_dt}
-              valueHm={form.start_time}
-              onChange={onStartAt}
-              min={form.docdt ? `${form.docdt}T00:00` : undefined}
-              max={form.docdt ? `${form.docdt}T23:59` : undefined}
-              className={cls(errors.start_dt)}
-            />
+            {isPhone ? (
+              <input
+                type="time"
+                value={toHm(form.start_time)}
+                onChange={(e) => onStartAt(form.docdt || form.start_dt, e.target.value)}
+                className={`${cls(errors.start_dt)} appearance-auto`}
+              />
+            ) : (
+              <DateTimePicker
+                valueYmd={form.docdt || form.start_dt}
+                valueHm={form.start_time}
+                onChange={onStartAt}
+                min={form.docdt ? `${form.docdt}T00:00` : undefined}
+                max={form.docdt ? `${form.docdt}T23:59` : undefined}
+                className={cls(errors.start_dt)}
+              />
+            )}
             <FieldErr msg={errors.start_dt} />
           </div>
           <div className="space-y-1 min-w-0" data-field="end_dt">
             <FormLabel required>End Time</FormLabel>
-            <DateTimePicker
-              valueYmd={form.end_dt || form.docdt || form.start_dt}
-              valueHm={form.end_time}
-              onChange={onEndAt}
-              min={toLocalMin(form.docdt || form.start_dt, form.start_time)}
-              max={
-                form.docdt || form.start_dt
-                  ? `${addDaysYmd(form.docdt || form.start_dt, 1)}T23:59`
-                  : undefined
-              }
-              className={cls(errors.end_dt)}
-            />
+            {isPhone ? (
+              <input
+                type="time"
+                value={toHm(form.end_time)}
+                onChange={(e) => onEndAt(form.end_dt || form.docdt || form.start_dt, e.target.value)}
+                className={`${cls(errors.end_dt)} appearance-auto`}
+              />
+            ) : (
+              <DateTimePicker
+                valueYmd={form.end_dt || form.docdt || form.start_dt}
+                valueHm={form.end_time}
+                onChange={onEndAt}
+                min={toLocalMin(form.docdt || form.start_dt, form.start_time)}
+                max={
+                  form.docdt || form.start_dt
+                    ? `${addDaysYmd(form.docdt || form.start_dt, 1)}T23:59`
+                    : undefined
+                }
+                className={cls(errors.end_dt)}
+              />
+            )}
             <FieldErr msg={errors.end_dt} />
           </div>
         </div>
@@ -1816,28 +2586,29 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                       Machine <span className="text-rose-500">*</span>
                     </span>
                     <div className="flex items-end gap-2">
-                      <div className="flex-1 space-y-1.5">
-                        {showLaser && (
-                          <LaserScanField
-                            active={open && showLaser && !saving}
-                            onScanned={(v) => void processPhoneScan(v)}
-                            requireArmButton={false}
-                          />
-                        )}
-                        {keyboardType && (
-                          <div className="relative">
-                            <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                            <ScanEnterInput
-                              placeholder="Scan or type machine…"
-                              onEnter={(v) => void processPhoneScan(v)}
-                              className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      {(showLaser || keyboardType) ? (
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          {showLaser ? (
+                            <LaserScanField
+                              active={open && showLaser && !saving}
+                              onScanned={(v) => void processPhoneScan(v)}
+                              requireArmButton={false}
                             />
-                          </div>
-                        )}
-                        {!showLaser && !keyboardType && (
-                          <p className="text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
-                        )}
-                      </div>
+                          ) : null}
+                          {keyboardType ? (
+                            <div className="relative">
+                              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                              <ScanEnterInput
+                                placeholder="Scan or type machine…"
+                                onEnter={(v) => void processPhoneScan(v)}
+                                className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : !showPhoneQr ? (
+                        <p className="flex-1 text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
+                      ) : null}
                       {showPhoneQr ? (
                         <button
                           type="button"
@@ -1861,12 +2632,15 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                               setCameraOn(true);
                             })();
                           }}
-                          className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
+                          className={`${keyboardType || showLaser ? "w-12" : "flex-1"} h-11 shrink-0 rounded-xl border flex items-center justify-center gap-2 disabled:opacity-40 ${
                             cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
                           }`}
                           title="Camera QR"
                         >
                           {cameraOn ? <CameraOff size={20} /> : scanningMachine ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
+                          {!keyboardType && !showLaser ? (
+                            <span className="text-xs font-bold uppercase">{cameraOn ? "Close" : "Scan QR"}</span>
+                          ) : null}
                         </button>
                       ) : null}
                     </div>
@@ -1897,7 +2671,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               <FieldErr msg={errors.machine} />
             </div>
             {showAfterMachine ? (
-              <div className="grid grid-cols-3 gap-2 min-w-0">
+              <div className={`grid gap-2 min-w-0 items-end ${isPhone ? "grid-cols-2" : "grid-cols-3"}`}>
                 <div className="space-y-1 min-w-0">
                   <FormLabel>Cavity</FormLabel>
                   <input value={form.cavity} readOnly disabled className={DIS_INP} />
@@ -1906,13 +2680,27 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   <FormLabel>Cycle (sec)</FormLabel>
                   <input type="number" value={form.cycle} readOnly disabled className={DIS_INP} />
                 </div>
-                <div className="space-y-1 min-w-0">
-                  <FormLabel>Industry 4.0</FormLabel>
+                <div className={`space-y-1 min-w-0 ${isPhone ? "col-span-2" : ""}`} data-field="i4qty">
+                  <div className="flex items-baseline gap-1.5">
+                    <FormLabel>Industry 4.0</FormLabel>
+                    <span
+                      className="text-[11px] font-bold tabular-nums text-orange-700"
+                      title={
+                        loadingI4Qty
+                          ? "Fetching…"
+                          : i4FromApi && Number(form.i4qty) > 0
+                            ? `I4 qty ${form.i4qty} — Total Production filled`
+                            : "No I4 qty — type Total Production"
+                      }
+                    >
+                      ({loadingI4Qty ? "…" : i4FromApi && Number(form.i4qty) > 0 ? form.i4qty : 0})
+                    </span>
+                  </div>
                   <input
-                    value={form.industry_4_0 || "—"}
+                    value={form.maci40 || "—"}
                     readOnly
                     disabled
-                    title={form.industry_4_0 || undefined}
+                    title={form.maci40 || undefined}
                     className={DIS_INP}
                   />
                 </div>
@@ -1923,47 +2711,59 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           {showJcField ? (
           <div className="space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="jc">
-              {machineJcList.length > 1 && !form.jc ? (
-                <div className="space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    Job card <span className="text-rose-500">*</span>
-                  </span>
-                  <p className="text-[11px] text-slate-500">Multiple job cards — pick one</p>
-                  {machineJcList.map((no) => (
-                    <button
-                      key={no}
-                      type="button"
-                      onClick={() => void onJc(no, null, { keepMachine: true })}
-                      className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
-                    >
-                      {no}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <SearchableSelect
-                  label="Job Card"
-                  required
-                  placeholder="Search job card..."
-                  value={form.jc || null}
-                  onChange={(val, row) => void onJc(val, row, { keepMachine: Number(form.machine) > 0 })}
-                  dataKey="pjobcardno"
-                  labelKey="label"
-                  subLabelKey="item_desc"
-                  preserveApiOrder
-                  fetchService={async ({ search = "" } = {}) => {
-                    const q = String(search || "").trim().toLowerCase();
-                    let data = await loadJc();
-                    if (machineJcList.length) {
-                      const allow = new Set(machineJcList);
-                      data = data.filter((r) => allow.has(String(r.pjobcardno)));
-                    }
-                    if (q) data = data.filter((r) => [r.pjobcardno, r.item_code, r.item_desc, r.label].some((v) => String(v || "").toLowerCase().includes(q)));
-                    return { data, total: data.length };
-                  }}
-                  getByIdService={async (id) => (await loadJc()).find((r) => r.pjobcardno === String(id)) || { pjobcardno: String(id), label: String(id) }}
-                />
-              )}
+              <SearchableSelect
+                label="Job Card"
+                required
+                placeholder={isExisting ? "Search job card..." : "Search running job card..."}
+                value={form.jc || null}
+                onChange={(val, row) => void onJc(val, row, { keepMachine: Number(form.machine) > 0 })}
+                dataKey="pjobcardno"
+                labelKey="label"
+                subLabelKey="item_desc"
+                preserveApiOrder
+                getOptionStyle={(item) => {
+                  const done =
+                    item?.is_last_completed ||
+                    completedJcRef.current.has(String(item?.pjobcardno || ""));
+                  if (!done) return undefined;
+                  // Same desktop/phone: green tint only for last completed (no PLANNING/COMPLETE text).
+                  return {
+                    backgroundColor: "#ecfdf5",
+                    boxShadow: "inset 3px 0 0 0 #10b981",
+                  };
+                }}
+                getOptionClassName={(item) =>
+                  item?.is_last_completed || completedJcRef.current.has(String(item?.pjobcardno || ""))
+                    ? "[&>div>span:first-child]:!text-emerald-700 [&>div>span:first-child]:font-semibold"
+                    : ""
+                }
+                fetchService={async ({ search = "" } = {}) => {
+                  const q = String(search || "").trim().toLowerCase();
+                  let data = await loadJc();
+                  if (machineJcList.length) {
+                    const allow = new Set(machineJcList.map((o) => String(o.pjobcardno || "")));
+                    data = data.filter((r) => allow.has(String(r.pjobcardno)));
+                  }
+                  if (q) {
+                    data = data.filter((r) =>
+                      [r.pjobcardno, r.item_code, r.item_desc, r.label].some((v) =>
+                        String(v || "").toLowerCase().includes(q)
+                      )
+                    );
+                  }
+                  // Running first; last completed (green) at bottom.
+                  data = [...data].sort(
+                    (a, b) => Number(!!a.is_last_completed) - Number(!!b.is_last_completed)
+                  );
+                  return { data, total: data.length };
+                }}
+                getByIdService={async (id) =>
+                  (await loadJc()).find((r) => r.pjobcardno === String(id)) || {
+                    pjobcardno: String(id),
+                    label: String(id),
+                  }
+                }
+              />
               <FieldErr msg={errors.jc} />
             </div>
             {/* Item only after JC — list comes from that job card's items */}
@@ -1976,10 +2776,12 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   placeholder="Select item..."
                   value={form.itemdcode}
                   onChange={(id, row) => {
+                    const gw = Number(row?.gweight ?? row?.item_weight);
                     setForm((f) => ({
                       ...f,
                       itemdcode: num(id),
                       item_label: row?.label || [row?.item_code, row?.item_desc].filter(Boolean).join(" - "),
+                      gweight: Number.isFinite(gw) && gw > 0 ? gw : null,
                     }));
                     clearErr("itemdcode");
                   }}
@@ -2001,104 +2803,107 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           ) : null}
         </div>
 
-        {/* Process (START/MID/END) separate from which bin to scan */}
+        {/* Cavity / item above → process → then bin scan */}
+        {showAfterJc && hasMachine ? (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1 min-w-0">
+                <FormLabel>Run Process</FormLabel>
+                <input
+                  value={runProcLabel || (form.run_proc ? String(form.run_proc) : "")}
+                  placeholder="—"
+                  readOnly
+                  disabled
+                  className={DIS_INP}
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <FormLabel>Next Process</FormLabel>
+                <input
+                  value={nextProcLabel || (nextIsEnd ? "End" : form.next_proc ? String(form.next_proc) : "")}
+                  placeholder="—"
+                  readOnly
+                  disabled
+                  className={DIS_INP}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1 min-w-0" data-field="operator">
+                <SearchableSelect
+                  label="Operator"
+                  required
+                  multiple
+                  showTags
+                  maxVisibleTags={4}
+                  placeholder={
+                    !form.machine
+                      ? "Select machine first"
+                      : !manpowerOps.length && !canPickAnyOperator
+                        ? "No manpower planned"
+                        : "Search employees…"
+                  }
+                  value={selectedOperatorIds}
+                  onChange={(ids, rows) => {
+                    onOperators(ids, rows);
+                    clearErr("operator");
+                  }}
+                  dataKey="emp_code"
+                  labelKey="emp_code"
+                  selectedLabelKey="emp_name"
+                  subLabelKey="emp_name"
+                  listHintKey="deptname"
+                  listHintLabel="Dept"
+                  preserveApiOrder
+                  disabled={!form.machine || (!manpowerOps.length && !canPickAnyOperator)}
+                  fetchService={fetchOperators}
+                  getByIdService={getOperatorById}
+                  getOptionClassName={(item) => opOptionClassName(item, runProcDept)}
+                />
+                <FieldErr msg={errors.operator} />
+              </div>
+              <div className="space-y-1 min-w-0" data-field="qc_person">
+                <SearchableSelect
+                  label="Quality Inspector"
+                  placeholder="Search employees…"
+                  value={qcEmpCode}
+                  onChange={onQcPerson}
+                  dataKey="emp_code"
+                  labelKey="emp_code"
+                  selectedLabelKey="emp_name"
+                  subLabelKey="emp_name"
+                  listHintKey="deptname"
+                  listHintLabel="Dept"
+                  preserveApiOrder
+                  fetchService={fetchQcEmployees}
+                  getByIdService={getEmployeeById}
+                  getOptionClassName={qcOptionClassName}
+                />
+              </div>
+            </div>
+
+          </>    
+        ) : null}
+
+        {/* View: Input bins before qty (same order as create MID). */}
         {isView ? (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1.5">
-            <p className="text-[10px] font-bold uppercase text-slate-400">Bin</p>
-            {viewBinRows.length ? (
-              viewBinRows.map((row) => (
-                <p key={`bin-${row.n}-${row.label}`} className="text-sm font-mono font-bold text-slate-800">
-                  {row.label}
-                  {row.qty != null ? ` · ${row.qty}` : ""}
-                </p>
-              ))
-            ) : (
-              <p className="text-[11px] text-slate-400">—</p>
-            )}
+          <div className="space-y-2">
+            <ViewBinSection title="Input bin" rows={viewBinGroups.inputs} gweight={form.gweight} />
+            {!viewBinGroups.inputs.length && !viewBinGroups.outputs.length && viewBinGroups.other.length ? (
+              <ViewBinSection title="Bin" rows={viewBinGroups.other} gweight={form.gweight} />
+            ) : null}
+            {!hasViewBins ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-400">Bin</p>
+                <p className="mt-1 text-[11px] text-slate-400">—</p>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
         {canShowBinSection && showAfterJc ? (
           <div className="space-y-2" data-field="bin">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-[11px] text-slate-600">
-                Process <span className="font-bold text-slate-800">{processLabel}</span>
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Need <span className="font-semibold text-slate-700">{binModeLabel(binMode)}</span>
-              </p>
-            </div>
-
-            {(binMode === "transfer" || binMode === "relieve") && inputBins.length ? (
-              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Input bin(s)</p>
-                  <button type="button" disabled={saving} onClick={clearInputBins} className="shrink-0 text-[10px] font-bold uppercase text-rose-500 disabled:opacity-40">
-                    Clear
-                  </button>
-                </div>
-                {inputBins.map((b, idx) => (
-                  <div key={b.id} className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
-                    <p className="flex-1 text-sm font-mono font-bold text-slate-800 truncate">
-                      {b.code}
-                      {Number(b.qty) > 0 ? <span className="ml-1 text-[10px] font-semibold text-slate-400">stock {b.qty}</span> : null}
-                    </p>
-                    {showBinQtyInputs ? (
-                      <input
-                        type="number"
-                        min={0}
-                        value={b.ok_qty ?? ""}
-                        onChange={(e) => setBinQty("in", b.id, e.target.value)}
-                        className={`w-20 h-8 rounded-lg border px-2 text-sm font-mono ${binOkMismatch ? "border-rose-400" : "border-slate-200"}`}
-                        title="OK qty for this bin"
-                      />
-                    ) : null}
-                    <button type="button" disabled={saving} onClick={() => removeInputBin(b.id)} className="text-[10px] font-bold uppercase text-rose-400">
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {(binMode === "transfer" || binMode === "assign") && outputBins.length ? (
-              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Output bin(s)</p>
-                  <button type="button" disabled={saving} onClick={clearOutputBins} className="shrink-0 text-[10px] font-bold uppercase text-rose-500 disabled:opacity-40">
-                    Clear
-                  </button>
-                </div>
-                {outputBins.map((b, idx) => (
-                  <div key={b.id} className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 w-12 shrink-0">Bin {idx + 1}</span>
-                    <p className="flex-1 text-sm font-mono font-bold text-slate-800 truncate">{b.code}</p>
-                    {showBinQtyInputs ? (
-                      <input
-                        type="number"
-                        min={0}
-                        value={b.ok_qty ?? ""}
-                        onChange={(e) => setBinQty("out", b.id, e.target.value)}
-                        className={`w-20 h-8 rounded-lg border px-2 text-sm font-mono ${binOkMismatch ? "border-rose-400" : "border-slate-200"}`}
-                        title="OK qty for this bin"
-                      />
-                    ) : null}
-                    <button type="button" disabled={saving} onClick={() => removeOutputBin(b.id)} className="text-[10px] font-bold uppercase text-rose-400">
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {showBinQtyInputs ? (
-              <p className={`text-[11px] font-semibold ${binOkMismatch ? "text-rose-600" : "text-emerald-700"}`}>
-                Bin total {binOkSum} / OK {entryOkQty}
-                {binOkMismatch ? " — must match exactly (not less, not more)" : " ✓"}
-              </p>
-            ) : null}
-
             {/* Already assigned in Bin Manage — pick (no scan) */}
             {hasLinkedPick ? (
               <div className="space-y-1.5">
@@ -2110,7 +2915,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                       <button
                         key={b.id}
                         type="button"
-                        disabled={saving}
+                        disabled={saving || !outputEnabled}
                         onClick={() => {
                           try {
                             assertBinFreeForJc(b, form.jc, "output");
@@ -2124,7 +2929,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                           outputBinsRef.current = next;
                           setOutputBins(next);
                         }}
-                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400 disabled:opacity-40"
                       >
                         {b.code}
                       </button>
@@ -2135,7 +2940,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                       <button
                         key={b.id}
                         type="button"
-                        disabled={saving}
+                        disabled={saving || !inputEnabled}
                         onClick={() => {
                           try {
                             assertBinFreeForJc(b, form.jc, "input");
@@ -2150,10 +2955,15 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                           inputBinsRef.current = next;
                           setInputBins(next);
                         }}
-                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400"
+                        className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-left font-mono font-bold text-slate-800 hover:border-indigo-400 disabled:opacity-40"
                       >
                         {b.code}
-                        {Number(b.qty) > 0 ? ` · qty ${b.qty}` : ""}
+                        {Number(b.qty) > 0
+                          ? ` · qty ${b.qty}${(() => {
+                              const kg = b.kg != null ? Number(b.kg) : qtyKg(form.gweight, b.qty);
+                              return kg != null ? ` · ${kg} kg` : "";
+                            })()}`
+                          : ""}
                       </button>
                     ))
                   : null}
@@ -2197,213 +3007,103 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               </div>
             ) : null}
 
-            <div className="space-y-1">
-              <FormLabel required={!binsReady}>{binScanLabel}</FormLabel>
-              {binMode === "transfer" ? (
-                <div className="flex gap-2 mb-1">
-                  <button
-                    type="button"
-                    onClick={() => setPhoneScanTarget("start_bin")}
-                    className={`h-8 px-3 rounded-lg text-[11px] font-bold ${phoneScanTarget !== "end_bin" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}
-                  >
-                    Scan Input
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPhoneScanTarget("end_bin")}
-                    className={`h-8 px-3 rounded-lg text-[11px] font-bold ${phoneScanTarget === "end_bin" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}
-                  >
-                    Scan Output
-                  </button>
-                </div>
-              ) : null}
-              <div className="flex items-end gap-2">
-                <div className="flex-1 space-y-1.5">
-                  {showLaser && (
-                    <LaserScanField
-                      active={open && showLaser && !saving}
-                      onScanned={(v) => void processPhoneScan(v)}
-                      requireArmButton={false}
-                    />
-                  )}
-                  {showBinTypeInput ? (
-                    <div className="relative">
-                      {scanningMachine ? (
-                        <Loader2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 animate-spin" />
-                      ) : (
-                        <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      )}
-                      <ScanEnterInput
-                        key={`bin-${binScanLabel}-${phoneScanTarget}`}
-                        placeholder={phoneScanHint}
-                        onEnter={(v) => void processPhoneScan(v)}
-                        className="w-full h-11 pl-10 pr-4 bg-white border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-400"
-                      />
-                    </div>
-                  ) : null}
-                  {!showLaser && !showBinTypeInput ? (
-                    <p className="text-xs text-slate-500">Enable scanner in Settings.</p>
-                  ) : null}
-                </div>
-                {isPhone && showPhoneQr ? (
-                  <button
-                    type="button"
-                    disabled={saving || scanningMachine}
-                    onClick={() => {
-                      if (cameraOn) {
-                        setCameraOn(false);
-                        return;
-                      }
-                      setPhoneScanTarget(
-                        binMode === "assign" ? "end_bin" : binMode === "relieve" ? "start_bin" : phoneScanTarget === "end_bin" ? "end_bin" : "start_bin"
-                      );
-                      void (async () => {
-                        const prep = await prepareQrScanSession();
-                        if (!prep.cameraOk) {
-                          showScanToast(
-                            "error",
-                            "cam",
-                            prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA,
-                            4000
-                          );
-                          return;
-                        }
-                        setCameraOn(true);
-                      })();
-                    }}
-                    className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
-                      cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-slate-900 border-slate-900 text-white"
-                    }`}
-                    title="Camera"
-                  >
-                    {cameraOn ? <CameraOff size={20} /> : scanningMachine ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
-                  </button>
-                ) : null}
+            <EntryBinPickPanel part="header" {...binPanelProps} />
+            {inputEnabled ? <EntryBinPickPanel part="input" {...binPanelProps} /> : null}
+            {inputEnabled && isPhone ? <EntryBinPickPanel part="scan" {...binPanelProps} /> : null}
+            {errors.bin ? <FieldErr msg={errors.bin} /> : null}
+          </div>
+        ) : null}
+
+        {/* Target qty — after Input (if any); Output immediately after this row. */}
+        {showQtyRow ? (
+          <div
+            className={`grid items-start ${
+              isPhone ? "grid-cols-2 gap-x-2 gap-y-2" : "grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5"
+            }`}
+          >
+            <div className={`min-w-0 ${isPhone ? "space-y-0.5" : "space-y-1"}`}>
+              <div className={`flex items-end ${isPhone ? "" : "min-h-[2.25rem]"}`}>
+                <FormLabel>Target Qty</FormLabel>
               </div>
-              {errors.bin ? <FieldErr msg={errors.bin} /> : null}
+              <input type="number" value={form.target_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
+              <KgHint gweight={form.gweight} qty={form.target_qty} />
+            </div>
+            <div className={`min-w-0 ${isPhone ? "space-y-0.5" : "space-y-1"}`} data-field="prd_qty">
+              <div className={`flex items-end ${isPhone ? "" : "min-h-[2.25rem]"}`}>
+                <FormLabel required>Total Production</FormLabel>
+              </div>
+              <input
+                type="number"
+                min={0}
+                max={inputStockQty != null && inputStockQty > 0 ? inputStockQty : undefined}
+                value={form.prd_qty}
+                onChange={(e) => set("prd_qty", e.target.value)}
+                readOnly={prdLocked}
+                disabled={prdLocked}
+                className={prdLocked ? DIS_INP : cls(errors.prd_qty)}
+              />
+              {(() => {
+                const kg = qtyKg(form.gweight, form.prd_qty);
+                const fromBin = inputStockQty != null && inputStockQty > 0;
+                if (!fromBin && kg == null) return null;
+                return (
+                  <p className="text-[10px] font-semibold tabular-nums text-slate-500 leading-tight">
+                    {fromBin ? <>From input bin: {inputStockQty}</> : null}
+                    {fromBin && kg != null ? <span className="text-slate-300"> · </span> : null}
+                    {kg != null ? <span className="text-indigo-500/80">{kg} kg</span> : null}
+                  </p>
+                );
+              })()}
+              <FieldErr msg={errors.prd_qty} />
+            </div>
+            <div className={`min-w-0 ${isPhone ? "space-y-0.5" : "space-y-1"}`}>
+              <div className={`flex items-end ${isPhone ? "" : "min-h-[2.25rem]"}`}>
+                <FormLabel>Lose Qty</FormLabel>
+              </div>
+              <input type="number" value={form.lose_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
+              <KgHint gweight={form.gweight} qty={form.lose_qty} />
+            </div>
+            <div className={`min-w-0 ${isPhone ? "space-y-0.5" : "space-y-1"}`} data-field="rej_qty">
+              <div className={`flex items-end ${isPhone ? "" : "min-h-[2.25rem]"}`}>
+                <FormLabel required>Reject Qty</FormLabel>
+              </div>
+              <input
+                type="number"
+                min={0}
+                value={form.rej_qty}
+                onChange={(e) => set("rej_qty", e.target.value)}
+                placeholder=""
+                className={cls(errors.rej_qty)}
+              />
+              <KgHint gweight={form.gweight} qty={form.rej_qty} />
+              <FieldErr msg={errors.rej_qty} />
+            </div>
+            <div className={`min-w-0 ${isPhone ? "space-y-0.5" : "space-y-1"}`}>
+              <div className={`flex items-end ${isPhone ? "" : "min-h-[2.25rem]"}`}>
+                <FormLabel>OK Qty</FormLabel>
+              </div>
+              <input type="number" value={form.ok_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
+              <KgHint gweight={form.gweight} qty={form.ok_qty} />
             </div>
           </div>
         ) : null}
 
-        {showAfterBins ? (
+        {/* Output — just after Target row (START / MID only) */}
+        {showQtyRow && canShowBinSection && outputEnabled ? (
+          <div className="space-y-2" data-field="bin-out">
+            <EntryBinPickPanel part="output" {...binPanelProps} />
+            {!inputEnabled && isPhone ? <EntryBinPickPanel part="scan" {...binPanelProps} /> : null}
+            {errors.bin && !inputEnabled ? <FieldErr msg={errors.bin} /> : null}
+          </div>
+        ) : null}
+
+        {/* View: Output bins after qty (create MID order). */}
+        {isView && viewBinGroups.outputs.length ? (
+          <ViewBinSection title="Output bin" rows={viewBinGroups.outputs} gweight={form.gweight} />
+        ) : null}
+
+        {showQtyRow ? (
         <>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1 min-w-0">
-            <FormLabel>Run Process</FormLabel>
-            <input
-              value={runProcLabel || (form.run_proc ? String(form.run_proc) : "")}
-              placeholder="—"
-              readOnly
-              disabled
-              className={DIS_INP}
-            />
-          </div>
-          <div className="space-y-1 min-w-0">
-            <FormLabel>Next Process</FormLabel>
-            <input
-              value={nextProcLabel || (form.next_proc ? String(form.next_proc) : "")}
-              placeholder="—"
-              readOnly
-              disabled
-              className={DIS_INP}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1 min-w-0" data-field="operator">
-            <SearchableSelect
-              label="Operator"
-              required
-              multiple
-              showTags
-              maxVisibleTags={4}
-              placeholder={
-                !form.machine
-                  ? "Select machine first"
-                  : !manpowerOps.length && !canPickAnyOperator
-                    ? "No manpower planned"
-                    : "Search employees…"
-              }
-              value={selectedOperatorIds}
-              onChange={(ids, rows) => {
-                onOperators(ids, rows);
-                clearErr("operator");
-              }}
-              dataKey="emp_code"
-              labelKey="emp_code"
-              selectedLabelKey="emp_name"
-              subLabelKey="emp_name"
-              listHintKey="deptname"
-              listHintLabel="Dept"
-              preserveApiOrder
-              disabled={!form.machine || (!manpowerOps.length && !canPickAnyOperator)}
-              fetchService={fetchOperators}
-              getByIdService={getOperatorById}
-              getOptionClassName={(item) => opOptionClassName(item, runProcDept)}
-            />
-            <FieldErr msg={errors.operator} />
-          </div>
-          <div className="space-y-1 min-w-0" data-field="qc_person">
-            <SearchableSelect
-              label="Quality Inspector"
-              placeholder="Search employees…"
-              value={qcEmpCode}
-              onChange={onQcPerson}
-              dataKey="emp_code"
-              labelKey="emp_code"
-              selectedLabelKey="emp_name"
-              subLabelKey="emp_name"
-              listHintKey="deptname"
-              listHintLabel="Dept"
-              preserveApiOrder
-              fetchService={fetchQcEmployees}
-              getByIdService={getEmployeeById}
-              getOptionClassName={qcOptionClassName}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <div className="space-y-1">
-            {/* Auto: floor(shiftHours×3600 / cycle) × cavity — see applyQty */}
-            <FormLabel>Target Qty</FormLabel>
-            <input type="number" value={form.target_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
-          </div>
-          <div className="space-y-1" data-field="prd_qty">
-            <FormLabel required>Total Production</FormLabel>
-            <input
-              type="number"
-              min={0}
-              value={form.prd_qty}
-              onChange={(e) => set("prd_qty", e.target.value)}
-              placeholder=""
-              className={cls(errors.prd_qty)}
-            />
-            <FieldErr msg={errors.prd_qty} />
-          </div>
-          <div className="space-y-1">
-            <FormLabel>Loose Qty</FormLabel>
-            <input type="number" value={form.loose_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
-          </div>
-          <div className="space-y-1" data-field="rej_qty">
-            <FormLabel required>Reject Qty</FormLabel>
-            <input
-              type="number"
-              min={0}
-              value={form.rej_qty}
-              onChange={(e) => set("rej_qty", e.target.value)}
-              placeholder=""
-              className={cls(errors.rej_qty)}
-            />
-            <FieldErr msg={errors.rej_qty} />
-          </div>
-          <div className="space-y-1 col-span-2 sm:col-span-1">
-            <FormLabel>OK Qty</FormLabel>
-            <input type="number" value={form.ok_qty} readOnly disabled tabIndex={-1} className={DIS_INP} />
-          </div>
-        </div>
-
         <FormTextarea
           label="Remarks"
           labelIcon={<MessageSquareQuote size={12} className="text-indigo-500" />}
@@ -2413,13 +3113,47 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           placeholder="Optional notes"
         />
 
-        {/* Breakdown = reverse target: (loose/cavity)×cycle */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <FormLabel>Breakdown: <span className="font-semibold text-indigo-600">{breakdownLabel}</span></FormLabel>
-          {/* <div className="space-y-1"> */}
-            {/* <FormLabel>Breakdown</FormLabel> */}
-            {/* <input value={breakdownLabel} readOnly tabIndex={-1} className={DIS_INP} title="(loose ÷ cavity) × cycle" /> */}
-          {/* </div> */}
+        {/* Breakdown = reverse target: (loose/cavity)×cycle — hover shows formula + example */}
+        <div className="relative inline-flex items-center gap-1.5 group/bd">
+          <FormLabel>
+            <span className="cursor-help">
+              Breakdown:{" "}
+              <span className="font-semibold text-indigo-600 border-b border-dotted border-indigo-300">{breakdownLabel}</span>
+            </span>
+          </FormLabel>
+          <Info size={13} className="text-indigo-400 group-hover/bd:text-indigo-600" aria-hidden />
+          <div
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-[18.5rem] rounded-xl border border-slate-200 bg-white p-3 text-left shadow-lg opacity-0 transition-opacity duration-150 group-hover/bd:opacity-100"
+          >
+            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Formula</p>
+            <p className="mt-1 font-mono text-[12px] font-semibold text-slate-800">
+              (lose ÷ cavity) × cycle
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Lost time for shortfall (lose) pcs vs target.</p>
+
+            <div className="mt-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+              <p className="text-[10px] font-bold uppercase text-slate-400">This entry</p>
+              <p className="mt-1 font-mono text-[11px] text-slate-700">{breakdownTip.liveLine}</p>
+              {breakdownTip.hasLive ? (
+                <p className="mt-0.5 text-[10px] text-slate-500">
+                  lose {breakdownTip.lose} · cavity {breakdownTip.cav} · cycle {breakdownTip.cyc}s
+                </p>
+              ) : null}
+            </div>
+
+            <div className="mt-2 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-2">
+              <p className="text-[10px] font-bold uppercase text-indigo-500">Example</p>
+              <p className="mt-1 text-[11px] text-slate-700">
+                lose <span className="font-mono font-semibold">30</span>, cavity{" "}
+                <span className="font-mono font-semibold">150</span>, cycle{" "}
+                <span className="font-mono font-semibold">60</span>s
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] font-semibold text-indigo-700">
+                (30 ÷ 150) × 60 = 12 sec
+              </p>
+            </div>
+          </div>
         </div>
         </>
         ) : null}

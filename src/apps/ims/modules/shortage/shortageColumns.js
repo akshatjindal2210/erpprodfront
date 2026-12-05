@@ -1,5 +1,6 @@
 import { Layers, List } from "lucide-react";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
+import { latestShortageRemark, shortageStatusLabel, shortageStatusOf, SHORTAGE_STATUS } from "@/apps/ims/modules/shortage/shortageStatus";
 
 /** Calendar YYYY-MM (date prefix, no TZ shift). */
 export function shortageYearMonthKey(value) {
@@ -111,10 +112,11 @@ export function shortageItemWiseSearchParts(row) {
     row.remarks,
     row.created_by_name,
     row.created_by,
+    row.job_card_no, // quick search by job card (e.g. JC-14322 / 14322)
   ];
 }
 
-export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = false } = {}) {
+export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = false, showRejectAudit = false } = {}) {
   const cols = [
     [
       "Item Code",
@@ -177,11 +179,14 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
 
   if (showPendingAudit) {
     cols.push(
-      ["Remarks", "remarks", (v) => (
-        <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={v || ""}>
-          {v || "—"}
-        </span>
-      ), { width: "200px" }],
+      ["Remarks", "remarks", (v) => {
+        const text = latestShortageRemark(v);
+        return (
+          <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={text || ""}>
+            {text || "—"}
+          </span>
+        );
+      }, { width: "200px", copyValue: (row) => latestShortageRemark(row.remarks) || "—" }],
       ["Created By", "created_by_name", (v, row) => (
         <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>
       ), { width: "110px" }],
@@ -191,7 +196,36 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
     );
   }
 
+  // Action Pending → Rejected: why / who / when Production rejected it.
+  if (showRejectAudit) {
+    cols.push(
+      ["Reject Remark", "reject_remark", (v) => (
+        <span className="text-[10px] text-rose-700 font-semibold whitespace-pre-line block max-h-28 overflow-auto" title={v || ""}>
+          {v || "—"}
+        </span>
+      ), { width: "220px" }],
+      ["Rejected By", "rejected_by", (v) => <span className="text-[10px] text-slate-600 font-semibold">{v || "—"}</span>, { width: "120px" }],
+      ["Rejected At", "rejected_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
+    );
+  }
+
   return cols;
+}
+
+/** Item-wise status badge. */
+function entryStatus(row) {
+  const code = shortageStatusOf(row);
+  const label = shortageStatusLabel(code);
+  if (code === SHORTAGE_STATUS.CANCELLED) {
+    return [label, "bg-slate-100 text-slate-500 border-slate-200"];
+  }
+  if (code === SHORTAGE_STATUS.REJECTED) {
+    return [label, "bg-rose-50 text-rose-600 border-rose-100"];
+  }
+  if (code === SHORTAGE_STATUS.APPROVED || code === SHORTAGE_STATUS.ACCEPTED) {
+    return [label, "bg-emerald-50 text-emerald-600 border-emerald-100"];
+  }
+  return [label, "bg-amber-50 text-amber-600 border-amber-100"];
 }
 
 export function buildShortageItemWiseHeaders() {
@@ -213,16 +247,29 @@ export function buildShortageItemWiseHeaders() {
     ), { width: "110px" }],
     weightCol("qty"),
     ["Qty", "qty", (v) => <span className="font-black text-slate-700 text-[11px]">{v}</span>, { width: "80px", align: "center" }],
-    ["Remarks", "remarks", (v) => (
-      <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={v || ""}>
-        {v || "—"}
-      </span>
-    ), { width: "240px" }],
-    ["Status", "approved", (v) => (
-      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
-        {v ? "● AUTHORIZED" : "○ PENDING"}
-      </span>
-    ), { width: "120px" }],
+    ["Remarks", "remarks", (v) => {
+      const text = latestShortageRemark(v);
+      return (
+        <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={text || ""}>
+          {text || "—"}
+        </span>
+      );
+    }, { width: "240px", copyValue: (row) => latestShortageRemark(row.remarks) || "—" }],
+    // Status = numeric status (0–3); badge Rejected (2) or Cancelled (3). Job card chip when linked.
+    ["Status", "approved", (_, row) => {
+      const [label, tone] = entryStatus(row);
+      return (
+        <span className="inline-flex flex-col gap-0.5 whitespace-nowrap">
+          {/* same fixed width → status badge and job card chip (below it) line up */}
+          <span className={`w-[88px] py-0.5 text-center text-[9px] font-black uppercase border ${tone}`}>{label}</span>
+          {row.job_card_no ? (
+            <span className="w-[88px] py-0.5 text-center text-[9px] font-black uppercase border bg-indigo-50 text-indigo-600 border-indigo-100">
+              {row.job_card_no}
+            </span>
+          ) : null}
+        </span>
+      );
+    }, { width: "120px", copyValue: (row) => [entryStatus(row)[0], row.job_card_no].filter(Boolean).join(" · ") }],
     ["Created By", "created_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>, { width: "110px" }],
     ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
     ["Updated By", "updated_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.updated_by || "—"}</span>, { width: "110px" }],

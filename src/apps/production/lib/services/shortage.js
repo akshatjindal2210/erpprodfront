@@ -17,16 +17,37 @@ shortageService.bulkCreate = (records, month, type = "PPC") =>
     body: { data: records, month, type },
   });
 
-/** Prime Item tab — all statuses in one call (screen filters Pending / Approved / Rejected). */
-shortageService.getPrimeItems = () =>
-  api(ENDPOINTS.SHORTAGE.PRIME_ITEMS, { method: "POST", body: {} });
+/**
+ * Prime Item list.
+ * Optional body: `statuses` (e.g. ["pending","rejected"] for Maintain JC New Shortage),
+ * `wire_list: false` — skip RM name map (Yes/No + Required/Available only).
+ */
+shortageService.getPrimeItems = (body = {}) =>
+  api(ENDPOINTS.SHORTAGE.PRIME_ITEMS, { method: "POST", body });
 
 shortageService.getPrimeItemEntries = (prime_key, status) =>
   api(ENDPOINTS.SHORTAGE.PRIME_ENTRIES, { method: "POST", body: { prime_key, status } });
 
-shortageService.approvePrimeItems = (primeItems, remark = "") =>
-  api(ENDPOINTS.SHORTAGE.PRIME_APPROVE, { method: "POST", body: { prime_items: primeItems, remark } });
+/** Existing JC this prime item can merge into (+ qty / stage-shift breakdown), or data: null. */
+shortageService.getPrimeMergeTarget = (prime_key) =>
+  api(ENDPOINTS.SHORTAGE.PRIME_MERGE_TARGET, { method: "POST", body: { prime_key } });
 
+/**
+ * `mergeDocno` → Merge into that JC.
+ * Else Accept as a new stub. Optional `planqty` = JC qty override (shortage qty unchanged).
+ * `forceNew` (SA / JC Force New) → Accept a separate stub even when a merge target exists.
+ */
+shortageService.approvePrimeItems = (primeItems, remark = "", mergeDocno = null, planqty = null, forceNew = false) =>
+  api(ENDPOINTS.SHORTAGE.PRIME_APPROVE, {
+    method: "POST",
+    body: {
+      prime_items: primeItems,
+      remark,
+      ...(mergeDocno ? { merge_docno: mergeDocno } : {}),
+      ...(planqty != null && planqty !== "" ? { planqty } : {}),
+      ...(forceNew ? { force_new: true } : {}),
+    },
+  });
 shortageService.rejectPrimeItems = (primeItems, remark = "") =>
   api(ENDPOINTS.SHORTAGE.PRIME_REJECT, { method: "POST", body: { prime_items: primeItems, remark } });
 

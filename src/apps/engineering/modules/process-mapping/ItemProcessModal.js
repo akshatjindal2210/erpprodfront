@@ -12,33 +12,13 @@ import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { primeItemMasterService, primeItemMasterHelpers } from "@/apps/engineering/lib/services/primeItemMaster";
 import { finishProcessMasterService, finishProcessMasterHelpers } from "@/apps/engineering/lib/services/finishProcessMaster";
-import ProcessStagesBlock, {
-  SELECT_H,
-  asList,
-  createNewStage,
-  stagesFromJson,
-  normalizeRmItems,
-  stampItemRmOnStages,
-  fetchRmSelectable,
-} from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
+import ProcessStagesBlock, { SELECT_H, asList, createNewStage, stagesFromJson, normalizeRmItems, stampItemRmOnStages, fetchRmSelectable, processFlags, allMcOption, hasEndProcess } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
 import ProcessMappingView from "@/apps/engineering/modules/process-mapping/ProcessMappingView";
 import ProcessItemHeader from "@/apps/engineering/modules/process-mapping/ProcessItemHeader";
-import {
-  ItemProcessApprovalPanel,
-  ItemProcessDrawerFooter,
-  ItemProcessEditBanner,
-  ItemProcessViewMeta,
-  itemProcessDrawerTitle,
-  persistItemProcessPlan,
-  useItemProcessDrawerMode,
-} from "@/apps/engineering/modules/process-mapping/itemProcessDrawerHelpers";
+import { ItemProcessApprovalPanel, ItemProcessDrawerFooter, ItemProcessEditBanner, ItemProcessViewMeta, itemProcessDrawerTitle, persistItemProcessPlan, useItemProcessDrawerMode } from "@/apps/engineering/modules/process-mapping/itemProcessDrawerHelpers";
 import { PROCESS_STAGE } from "@/apps/engineering/modules/process-master/processStages";
+import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
 
-/**
- * Prime → stages + last Connecting (CONNECTIVITY).
- * FG → stages (START/MID/END). If stages already have END (e.g. Packing in Stage 1) → no End block.
- * Else after a process is picked → End Stage (END) required, same pattern as Connecting.
- */
 const CFG = {
   prime: {
     module: ENG_MODULES.PRIME_ITEM_MASTER,
@@ -64,7 +44,7 @@ const CFG = {
     helpers: finishProcessMasterHelpers,
     itemLabel: "Finish Item",
     accent: "emerald",
-    processFilters: { fg: true, stages: [PROCESS_STAGE.START, PROCESS_STAGE.MID, PROCESS_STAGE.END] },
+    processFilters: { fg: true, stages: [PROCESS_STAGE.START, PROCESS_STAGE.MID] },
     trailingStage: PROCESS_STAGE.END,
     trailingLabel: "End Stage",
     trailingBadge: "E",
@@ -80,7 +60,6 @@ const CFG = {
   },
 };
 
-/** Prime / Finish process drawer — IMS approval + save (eng_item_process). */
 export default function ItemProcessModal({ kind, open, onClose, onSuccess, editData = null, mode = "add" }) {
   const c = CFG[kind] || CFG.prime;
   const isFg = kind === "fg";
@@ -94,6 +73,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
 
   const sopAckRef = useRef(null);
   const cloneStagesRef = useRef(null);
+  const applyGenRef = useRef(0);
   const [itemDcode, setItemDcode] = useState(null);
   const [primeItemCode, setPrimeItemCode] = useState(null);
   const [primeStages, setPrimeStages] = useState([]);
@@ -107,11 +87,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
-  /** Add/clone: plan id if the picked item already has a row (update needs edit). */
   const [existingPlanId, setExistingPlanId] = useState(null);
   const [existingApproved, setExistingApproved] = useState(false);
 
-  // Finish: prime (+ connecting) reserved — cannot pick again.
   const reservedIds = useMemo(() => {
     if (!isFg) return [];
     const ids = primeStages.flatMap((s) => asList(s.processIds));
@@ -125,25 +103,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     setConnectingName(plan?.connecting_process_name || "");
   };
 
-  const stagesHaveEnd = useMemo(
-    () => asList(stages).some((s) => asList(s.processes).some((p) => Number(p?.stage) === PROCESS_STAGE.END)),
-    [stages]
-  );
-  const stagesHaveProcess = useMemo(
-    () => asList(stages).some((s) => asList(s.processes).length > 0),
-    [stages]
-  );
-  // Prime: always Connecting. FG: End Stage only when stages have a process but no END yet.
-  const hasTrailing = isFg ? stagesHaveProcess && !stagesHaveEnd : c.trailingStage != null;
+  const hasTrailing = !isFg && c.trailingStage != null;
 
-  // FG: Stage 1 itself is END → drop End Stage pick.
-  useEffect(() => {
-    if (!isFg || !stagesHaveEnd) return;
-    setConnectingProcessId(null);
-    setConnectingName("");
-  }, [isFg, stagesHaveEnd]);
-
-  /** View = DB stages as returned (process/machine names from Eng masters). Edit/add may stamp Item RM defaults. */
   const applyPrimeMeta = (row, rm, { stampRm = true } = {}) => {
     setPrimeItemCode(row?.prime_item_code || null);
     const plan = row?.[c.primeKey];
@@ -153,20 +114,59 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     setPrimeConnectingName(plan?.connecting_process_name || "");
   };
 
-  const applyRow = (row) => {
+  const applyRow = async (row) => {
+    const gen = ++applyGenRef.current;
+    const still = () => gen === applyGenRef.current;
     const rm = normalizeRmItems(row?.rm_items);
+    if (!still()) return;
     setDefaultRm(rm);
-    /** View must not fill empty process RM from Item RM defaults — show DB as saved. */
     const stampRm = !isView;
     if (isFg) {
       applyPrimeMeta(row, rm, { stampRm });
-      setStages(
-        asList(row?.[c.planKey]?.stages).length
-          ? stagesFromJson(row[c.planKey], stampRm ? rm : null)
-          : [createNewStage()]
-      );
-      applyTrailing(row?.[c.planKey]);
+      if (!still()) return;
+      const plan = row?.[c.planKey];
+      const hadConnectingOnly =
+        Number(plan?.connecting_process_id) > 0 &&
+        !hasEndProcess(asList(plan?.stages).map((st) => ({ processes: asList(st.processes) })));
+      let nextStages = asList(plan?.stages).length || hadConnectingOnly
+        ? stagesFromJson(plan, stampRm ? rm : null, { absorbConnectingAsEnd: true })
+        : [createNewStage()];
+      const cid = Number(plan?.connecting_process_id);
+      if (hadConnectingOnly && cid > 0) {
+        try {
+          const res = await processMasterService.getViewById(cid, PERMS);
+          if (!still()) return;
+          const master = res?.data;
+          if (master && nextStages.length) {
+            const last = nextStages[nextStages.length - 1];
+            const flags = processFlags(master);
+            const defaultMc = flags.default_mc === true;
+            const procs = asList(last.processes).map((p) => {
+              if (String(p.process_id) !== String(cid)) return p;
+              return {
+                ...p,
+                process_name: master.procname || p.process_name,
+                stage: Number(master.stage) || PROCESS_STAGE.END,
+                ...flags,
+                all_mc: defaultMc || p.all_mc,
+                machines: defaultMc ? [allMcOption()] : p.machines,
+              };
+            });
+            nextStages = [
+              ...nextStages.slice(0, -1),
+              { ...last, processIds: procs.map((p) => p.process_id), processes: procs },
+            ];
+          }
+        } catch {
+          /* keep absorbed stub */
+        }
+      }
+      if (!still()) return;
+      setStages(nextStages);
+      setConnectingProcessId(null);
+      setConnectingName("");
     } else {
+      if (!still()) return;
       setStages(
         asList(row?.[c.planKey]?.stages).length
           ? stagesFromJson(row[c.planKey], stampRm ? rm : null)
@@ -192,6 +192,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
 
   useEffect(() => {
     if (!open) {
+      applyGenRef.current += 1;
       setItemDcode(null);
       setDefaultRm([]);
       setPrimeItemCode(null);
@@ -209,16 +210,16 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     }
     if ((isEdit || isView || isApprove) && editData?.item_dcode != null) {
       setItemDcode(editData.item_dcode);
-      setExistingPlanId(editData.id || null);
+      setExistingPlanId(Number(editData.id) || Number(editData.item_dcode) || null);
       setExistingApproved(editData.is_approved === true);
-      applyRow(editData);
+      void applyRow(editData);
       return;
     }
     if (isClone && editData) {
       setItemDcode(null);
       setExistingPlanId(null);
       setExistingApproved(false);
-      applyRow(editData);
+      void applyRow(editData);
       cloneStagesRef.current = asList(editData?.[c.planKey]?.stages);
       setDraftApproved(false);
     }
@@ -263,18 +264,34 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         const res = await c.service.getByItem(itemDcode);
         const row = res?.data;
         if (!alive) return;
-        const planId = Number(row?.id) > 0 ? Number(row.id) : null;
-        setExistingPlanId(planId);
-        setExistingApproved(planId ? row?.is_approved === true : false);
+        const hasPlan = asList(row?.[c.planKey]?.stages).length > 0;
+        const planId = hasPlan ? Number(row?.id) || Number(row?.item_dcode) || null : null;
+        setExistingPlanId(planId > 0 ? planId : null);
+        setExistingApproved(planId > 0 ? row?.is_approved === true : false);
 
         if (seeded) {
-          // Clone: keep stages/machines; RM wire from the *target* item (force replace source RM).
           const rm = normalizeRmItems(row?.rm_items);
           setDefaultRm(rm);
-          if (isFg) applyPrimeMeta(row, rm);
-          const mapped = seeded.length ? stagesFromJson({ stages: seeded }) : [createNewStage()];
-          setStages(stampItemRmOnStages(mapped, rm, { force: true }));
-          applyTrailing(editData?.[c.planKey]);
+          if (isFg) {
+            applyPrimeMeta(row, rm);
+            const src = editData?.[c.planKey] || {};
+            const mapped = stagesFromJson(
+              {
+                stages: seeded,
+                connecting_process_id: src.connecting_process_id,
+                connecting_process_name: src.connecting_process_name,
+              },
+              null,
+              { absorbConnectingAsEnd: true }
+            );
+            setStages(stampItemRmOnStages(mapped, rm, { force: true }));
+            setConnectingProcessId(null);
+            setConnectingName("");
+          } else {
+            const mapped = seeded.length ? stagesFromJson({ stages: seeded }) : [createNewStage()];
+            setStages(stampItemRmOnStages(mapped, rm, { force: true }));
+            applyTrailing(editData?.[c.planKey]);
+          }
           notifyExistingPlan(planId);
           return;
         }
@@ -282,14 +299,17 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         if (!row) return;
         const rm = normalizeRmItems(row.rm_items);
         setDefaultRm(rm);
-        if (isFg) applyRow(row);
-        else if (asList(row[c.planKey]?.stages).length) {
+        if (isFg) {
+          await applyRow(row);
+          if (!alive) return;
+        } else if (asList(row[c.planKey]?.stages).length) {
           setStages(stagesFromJson(row[c.planKey], rm));
           applyTrailing(row[c.planKey]);
         } else {
           setStages((prev) => stampItemRmOnStages(prev, rm));
         }
-        if (planId && (isFg || asList(row[c.planKey]?.stages).length)) notifyExistingPlan(planId);
+        if (!alive) return;
+        if (hasPlan && planId) notifyExistingPlan(planId);
       } catch (err) {
         if (alive && isFg) toast.error(err?.message || "Could not load the prime process of this item.");
       }
@@ -301,7 +321,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     if (!itemDcode) return toast.info(c.pickMsg);
     if (isFg && !primeStages.length) return toast.info(c.primeMissingMsg);
     const isAddLike = isClone || mode === "add";
-    // Permission: add → create · existing item → edit · edit/authorize → update · authorize → approve
     if (isAddLike) {
       if (!canAdd) return toast.error("You do not have add permission.");
       if (existingPlanId && !canEdit && !canApprove) return toast.error(c.existsNoEditToast);
@@ -322,12 +341,14 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         stages,
         defaultRm,
         requireRm: !isFg,
+        requireEndSingle: isFg,
         ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
         existingPlanId: isAddLike && existingPlanId && (canEdit || canApprove) ? existingPlanId : null,
         statusOverride,
         draftApproved: canApprove ? draftApproved : false,
         wasAuthorized: isAddLike ? existingApproved : editData?.is_approved === true,
         canApprove,
+        canEdit,
       });
       toast.success(res?.message || c.saveMsg);
       onSuccess?.();
@@ -376,14 +397,25 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             <ProcessItemHeader label={c.itemLabel} itemCode={editData?.item_code} itemDesc={editData?.item_desc} accent={c.accent} />
             {isFg ? (
               <>
-                <ProcessMappingView title={primeTitle} stages={primeStages} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
+                <ProcessMappingView
+                  key={`prime-view-${editData?.id || itemDcode || "x"}`}
+                  title={primeTitle}
+                  stages={primeStages}
+                  accent="indigo"
+                  emptyHint="No prime process mapped yet."
+                  connectingName={primeConnectingName}
+                  collapsible
+                  defaultCollapsed
+                />
                 <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
                 <ProcessMappingView
                   title="Finish process"
                   stages={stages}
                   accent="emerald"
                   emptyHint="No finish process saved."
-                  connectingName={connectingName || undefined}
+                  connectingName={
+                    connectingName && !hasEndProcess(stages) ? connectingName : undefined
+                  }
                   connectingLabel={c.trailingLabel}
                   connectingBadge={c.trailingBadge}
                 />
@@ -419,20 +451,27 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
               preserveApiOrder
               usePortal={false}
             />
-            {!isFg && itemDcode ? (
+            {isClone && !itemDcode ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-[11px] font-medium text-amber-800">
+                  Clone preview (read-only). Select a {c.itemLabel.toLowerCase()} below to apply — then you can edit RM / stages / machines.
+                </p>
+              </div>
+            ) : null}
+            {!isFg && (itemDcode || (isClone && stages.length > 0)) ? (
               <SearchableSelect
                 multiple
                 showTags
                 maxVisibleTags={4}
                 label="RM Items (Raw Material)"
-                required
+                required={!!itemDcode}
                 value={defaultRm.map((r) => r.rm_item_dcode)}
                 onChange={(ids, rows) => {
                   const next = normalizeRmItems(asList(rows).length ? rows : ids);
                   setDefaultRm(next);
                   setStages((prev) => stampItemRmOnStages(prev, next, { force: true }));
                 }}
-                disabled={loading}
+                disabled={loading || !itemDcode}
                 heightClass={SELECT_H}
                 fetchService={(params) => c.helpers.getRmItemsViews({ ...params, ...PERMS })}
                 getByIdService={(id) => c.helpers.getRmItemViewById(id, PERMS)}
@@ -442,20 +481,34 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                 showDuplicateSubLabel
                 preserveApiOrder
                 usePortal={false}
-                helperText="Select one or more raw materials for this prime item."
+                helperText={
+                  !itemDcode
+                    ? "Source RM (locked until you pick a prime item)."
+                    : "Select one or more raw materials for this prime item."
+                }
               />
             ) : null}
-            {itemDcode && (
+            {(itemDcode || (isClone && (stages.length > 0 || connectingProcessId))) && (
               <>
-                {isFg ? (
+                {isFg && (itemDcode ? primeStages.length > 0 : isClone) ? (
                   <>
-                    <ProcessMappingView title={`${primeTitle} (locked)`} stages={primeStages} accent="indigo" emptyHint="No prime process mapped yet." connectingName={primeConnectingName} />
+                    <ProcessMappingView
+                      key={`prime-form-${itemDcode || "clone"}`}
+                      title={itemDcode ? `${primeTitle} (locked)` : "Prime process (source — locked)"}
+                      stages={primeStages}
+                      accent="indigo"
+                      emptyHint={itemDcode ? "No prime process mapped yet." : "Pick a finish item to load its prime process."}
+                      connectingName={primeConnectingName}
+                      collapsible
+                      defaultCollapsed
+                    />
                     <div className="flex justify-center py-1 text-slate-400"><ArrowDown size={16} strokeWidth={2.25} /></div>
                   </>
                 ) : null}
                 <div className="space-y-1">
                   <p className={`text-[10px] font-black uppercase tracking-wide ${isFg ? "text-emerald-700" : "text-indigo-700"}`}>
                     {isFg ? "Finish process" : "Prime process"}
+                    {isClone && !itemDcode ? " · clone preview" : ""}
                   </p>
                   <ProcessStagesBlock
                     stages={stages}
@@ -468,6 +521,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                     processSelectMode="tags"
                     processFilters={c.processFilters}
                     reservedIds={reservedIds}
+                    readOnly={!itemDcode}
                     {...(hasTrailing
                       ? {
                           connectingId: connectingProcessId,

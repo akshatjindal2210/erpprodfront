@@ -11,7 +11,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { Loader2 } from "lucide-react";
+import { Loader2, Printer } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
@@ -21,11 +21,11 @@ import { planFifoQueue, planCardOnMachine, toDateKey, SHIFT_HOURS, jcNeedHours, 
   shiftsForDate } from "@/apps/production/modules/job-card-board/board";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { DrawerSection } from "@/apps/production/modules/shortage/primeItem";
-import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY } from "@/apps/ims/lib/helpers/masterListUi";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
 import { canEditCalendarMpToday, canMutateCalendarMpDate, isProductionSuperAdmin } from "@/apps/production/lib/utils/productionSpecialPermissions";
+import { manpowerShiftLabelSizeText, printManpowerShiftStickers } from "@/apps/production/lib/helpers/manpowerShiftLabel";
 
 const slotKey = (date, shift) => `${date}:${Number(shift)}`;
 
@@ -88,6 +88,7 @@ export default function ShiftOpDrawer({
   const fromMachineHeader = Boolean(slot?.fromMachineHeader);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [printing, setPrinting] = useState(false);
   /** Operators for this cell — [{ emp_code, emp_name }, ...] */
   const [operators, setOperators] = useState([]);
   /** Selected cell keys: one day:shift on cell; many on machine heading. */
@@ -280,7 +281,12 @@ export default function ShiftOpDrawer({
   }, [occupiedMap, cards, machineKey, shiftList, weekDates, slot?.date, slot?.shift, slot?.fromWasteNext, slotFifo.card, fifoJc]);
   const selectedJc = editMode ? plannedCard || slotFifo.card || fifoJc : activeJcForAdd;
 
-  const minDate = cardPlanStartDate(selectedJc);
+  /**
+   * Lock floor = JC date only (matches toast “before JC date”).
+   * Do not use sys_start here — it can be after a day already used (e.g. setup on 03/12 A
+   * then block 03/12 B if sys moved). Stage/sys floor still checked on Save below.
+   */
+  const minDate = toDateKey(selectedJc?.jobcarddt) || null;
 
   const needForJcNo = (jcNo) => {
     if (!jcNo) return 0;
@@ -418,9 +424,9 @@ export default function ShiftOpDrawer({
     if (!(remain > 0.05)) return 0;
     return Math.round(Math.min(focusSlotFree, remain) * 100) / 100;
   };
-  /** Past=SA · today=special/SA · future=ok; also block before JC date. */
+  /** Past=SA · today=special/SA · future=ok; block only before jobcarddt (not sys_start). */
   const dateLocked = (d) => {
-    const day = String(d || "").slice(0, 10);
+    const day = String(toDateKey(d) || d || "").slice(0, 10);
     if (todayKey && day && !canMutateCalendarMpDate(user, role, day, todayKey)) return true;
     if (minDate && day && day < minDate) return true;
     return false;
@@ -696,7 +702,16 @@ export default function ShiftOpDrawer({
       const earliest = sorted[0];
       const day = toDateKey(earliest?.date);
       const stageMin = cardPlanStartDate(selectedJc);
-      if (day && stageMin && day < stageMin) {
+      // Setting already on earlier shift/day (e.g. 03/12 A blue) → allow continue (03/12 B).
+      // Only block true first booking before stage/sys floor.
+      const continuing = jcHasPriorManpower(
+        occupiedMap,
+        machineKey,
+        selectedJc?.job_card_no,
+        day,
+        Number(earliest?.shift) || 1
+      );
+      if (day && stageMin && day < stageMin && !continuing) {
         setSaving(false);
         return toast.error(`Cannot schedule before ${stageMin} (previous stage start).`);
       }
@@ -756,6 +771,58 @@ export default function ShiftOpDrawer({
   const footerDisabled = editMode
     ? !operators.length
     : !operators.length || !selected.size || (fromMachineHeader && !pickedShifts.size);
+
+  /** Slots to print: selected week cells, or locked/edit focus cell. */
+  const printSlotKeys = (() => {
+    if (selected.size) return [...selected];
+    if (focusKey) return [focusKey];
+    return [];
+  })();
+  const canPrintSlots = printSlotKeys.length > 0;
+
+  const printSelected = async () => {
+    if (printing || !canPrintSlots) return;
+    setPrinting(true);
+    try {
+      const jcNo =
+        String(selectedJc?.job_card_no || paintedJcOnFocus || "").trim() || null;
+      const slots = printSlotKeys
+        .map((sk) => {
+          const [d, shRaw] = String(sk).split(":");
+          const sh = Number(shRaw);
+          if (!d || !Number.isFinite(sh)) return null;
+          const meta = shiftList.find((s) => Number(s.id) === sh);
+          return {
+            machineLabel,
+            maccode,
+            date: d,
+            shiftCode: meta?.code || meta?.short || slot?.shiftCode || null,
+            shift: sh,
+            jc: jcNo,
+            operators,
+            hours: shiftHrs(sh),
+          };
+        })
+        .filter(Boolean);
+      if (!slots.length) {
+        toast.error("No valid slots to print.");
+        return;
+      }
+      const ok = await printManpowerShiftStickers(slots);
+      if (!ok) {
+        toast.error("Could not print stickers. Allow popups or try again.");
+        return;
+      }
+      toast.success(
+        `Printing ${slots.length} sticker${slots.length === 1 ? "" : "s"} (${manpowerShiftLabelSizeText()})…`
+      );
+    } catch (err) {
+      toast.error(err?.message || "Could not print stickers.");
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const drawerDesc = fromMachineHeader
     ? `${machineLabel} · ${rangeLabel} · ${selected.size} slot${selected.size === 1 ? "" : "s"}`
     : manpowerOnlyFocus
@@ -837,8 +904,18 @@ export default function ShiftOpDrawer({
         footer={
           showWriteFooter ? (
             <div className={IMS_DRAWER_FOOTER_WRAP}>
-              <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
+              <button type="button" onClick={() => !saving && !printing && onClose?.()} disabled={saving || printing} className={IMS_DRAWER_BTN_CANCEL}>
                 Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void printSelected()}
+                disabled={saving || printing || !canPrintSlots}
+                title={`Print stickers (${manpowerShiftLabelSizeText()}) — same as RM Store`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-[12px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {printing ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />}
+                Print
               </button>
               {canDeleteHere && editMode ? (
                 <button
@@ -846,7 +923,7 @@ export default function ShiftOpDrawer({
                   onClick={() =>
                     setRemoveItem({ id: focusSegs[0]?.id ?? 1, name: removeSlotLabel })
                   }
-                  disabled={saving}
+                  disabled={saving || printing}
                   className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                 >
                   Delete
@@ -855,7 +932,7 @@ export default function ShiftOpDrawer({
               <button
                 type="button"
                 onClick={() => void save()}
-                disabled={saving || footerDisabled}
+                disabled={saving || printing || footerDisabled}
                 className={IMS_DRAWER_BTN_PRIMARY}
               >
                 {saving ? (editMode ? "Updating…" : "Saving…") : editMode ? "Update" : "Save"}
@@ -863,22 +940,51 @@ export default function ShiftOpDrawer({
             </div>
           ) : showDeleteOnly ? (
             <div className={IMS_DRAWER_FOOTER_WRAP}>
-              <button type="button" onClick={() => !saving && onClose?.()} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
+              <button type="button" onClick={() => !saving && !printing && onClose?.()} disabled={saving || printing} className={IMS_DRAWER_BTN_CANCEL}>
                 Close
+              </button>
+              <button
+                type="button"
+                onClick={() => void printSelected()}
+                disabled={saving || printing || !canPrintSlots}
+                title={`Print stickers (${manpowerShiftLabelSizeText()})`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-[12px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {printing ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />}
+                Print
               </button>
               <button
                 type="button"
                 onClick={() =>
                   setRemoveItem({ id: focusSegs[0]?.id ?? 1, name: removeSlotLabel })
                 }
-                disabled={saving}
+                disabled={saving || printing}
                 className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
               >
                 Delete
               </button>
             </div>
           ) : (
-            <RmStoreDrawerFooter onClose={() => !saving && onClose?.()} loading={false} readOnly canApprove={false} />
+            <div className={IMS_DRAWER_FOOTER_WRAP}>
+              <button
+                type="button"
+                onClick={() => !printing && onClose?.()}
+                disabled={printing}
+                className={IMS_DRAWER_BTN_CANCEL}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => void printSelected()}
+                disabled={printing || !canPrintSlots}
+                title={`Print stickers (${manpowerShiftLabelSizeText()})`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-[12px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {printing ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />}
+                Print
+              </button>
+            </div>
           )
         }
       >
@@ -915,6 +1021,8 @@ export default function ShiftOpDrawer({
                   </div>
                   <p className="text-[11px] text-slate-500">
                     One shift · fills free slots this {rangeLabel.toLowerCase()} ({selected.size} open).
+                    {" · "}
+                    Print = RM sticker {manpowerShiftLabelSizeText()}.
                   </p>
                 </div>
               </DrawerSection>

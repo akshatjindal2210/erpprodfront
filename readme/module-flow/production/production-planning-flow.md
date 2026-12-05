@@ -37,20 +37,22 @@ Users with type/role `super_admin` receive full module access through `useCanAcc
 
 ### 2.1 Module flags
 
-| Permission | Board | Calendar / Manpower | Plan Table | Pending (Hold / Extend) |
-|------------|-------|---------------------|------------|-------------------------|
-| **view** | Open page; see cards and columns | See calendar grid | See table | See pending list |
-| **add** | Start, Hold request, Extend request (first open card only) | Occupy manpower; waste “+ next JC” | — | Create request (with add/edit) |
-| **edit** | Drag reorder; move machine (same process) | Open occupied cell; update operators (today / future) | Edit line where allowed | — |
-| **delete** | — | Clear cell (×) today / future | — | — |
-| **authorize** | **Complete** | — | — | **Accept / Reject** Hold and Extend |
+| Permission | Board | Calendar / Manpower | Plan Table | Pending + Register (Hold / Extend) |
+|------------|-------|---------------------|------------|--------------------------------------|
+| **view** | Open page; see cards and columns | See calendar grid | See table | See pending list / Register |
+| **add** | Start, Hold request, Extend request (first open card only) | Occupy manpower; waste “+ next JC” | — | Create request; **Edit** pending (with edit/authorize) |
+| **edit** | Drag reorder; move machine (same process) | Open occupied cell; update operators (today / future) | Edit line where allowed | **Edit** pending hours / remark |
+| **delete** | — | Clear cell (×) today / future | — | **Delete** pending request (Register) |
+| **authorize** | — | — | — | **Accept / Reject** Hold and Extend (Pending + Register) |
+| **super_admin** | **Complete** (+ all of the above) | Past MP mutate | — | Same as authorize + full |
 
 Rules:
 
 - Start / Hold / Extend / Complete appear only on the column’s **first open** card (FIFO).
-- Complete requires **authorize**, not add.
-- Pending Accept / Reject requires **authorize** (or super_admin).
-- Backend: Complete → `can_authorize`; machine move → `can_edit`; Start / Hold request → `can_add` or `can_edit`.
+- **Complete** = **Super Admin only** (not authorize). Previous stage must still be Complete for everyone incl. SA.
+- Pending / Register Accept / Reject requires **authorize** (or super_admin).
+- Register **Edit** / **Delete** only on pending `hold_request` / `extend_request` rows.
+- Backend: Complete → SA; machine move → `can_edit`; Start / Hold request → `can_add` or `can_edit`; extend update → add/edit/authorize; extend delete → delete/authorize.
 
 ### 2.2 Calendar manpower date gates
 
@@ -101,7 +103,8 @@ Order of checks:
 | **add** | Start, Hold request, Extend request, occupy manpower (first open card, stage gates) |
 | **edit** | Drag reorder, move machine (same process), update operators (today / future) |
 | **delete** | Clear calendar cell × (today / future; past only if super_admin) |
-| **authorize** | Complete; **Accept / Reject** Hold and Extend in Pending |
+| **authorize** | **Accept / Reject** Hold and Extend (Pending + Register) |
+| **super_admin** | **Complete** + full actions |
 
 Examples:
 
@@ -109,10 +112,10 @@ Examples:
 |-------|---------|
 | Scope ON (Forging) + view only | Sees Forging machines only; cannot Start / Hold / approve |
 | Scope ON + view + **add** | Sees Forging machines; can Start / Hold request / Extend / add manpower |
-| Scope ON + view + add + **authorize** | Same as above, plus Complete and Pending **Approve / Reject** |
-| Scope ON + view + add + edit + delete + authorize | Full actions on Forging machines only |
+| Scope ON + view + add + **authorize** | Same as above, plus Pending/Register **Approve / Reject** (not Complete) |
+| Scope ON + view + add + edit + delete + authorize | Full Hold/Extend actions on Forging; still no Complete |
 | Scope OFF + same flags | Same actions on **all** machines |
-| super_admin | All machines + full actions + past manpower edit / delete |
+| super_admin | All machines + Complete + past manpower edit / delete |
 
 Helpers: `useCanAccess("production_planning", …)`, `isProductionSuperAdmin`, `filterMachinesByUserAttributes`.
 
@@ -128,7 +131,7 @@ Board / Calendar / Plan Table   ← production_planning
         ↓
 Manpower (prod_plan_mp) + plan_log (Start / Hold / Complete)
         ↓
-Done / past calendar paint = log sessions on manpower cells
+Done / past calendar paint = log **timestamp** sessions ∩ MP cells (stored `min` = Extend + Activity Log only)
         ↓
 (Production Entry — separate; not written from Plan)
 ```
@@ -203,11 +206,14 @@ No shift-end cron: duration is only logged on Start / Hold / Complete.
 |------|-----------|
 | Start | Anytime (no MP gate). If current day/night `prod_plan_mp` exists → log `mpdocno`; else `mpdocno` null (run = waste until MP booked) |
 | Board Start button | First open Planning/Hold; manpower optional |
-| Hold request | Log `hold_request` + session `min` (Start → now; with MP → ∩ paint, without MP → wall-clock) |
-| Hold approve | Status → Hold; action → `hold` (same `min`); **no `prod_entry`** |
+| Hold request | Confirm popup (amber) → log `hold_request` + session `min` (Start → now; with MP → ∩ paint, without MP → wall-clock) |
+| Hold approve | Pending **or Register** → Accept → status Hold; action → `hold`; **no `prod_entry`** |
+| Extend request | Extend drawer (violet) → `extend_request`; run_min unchanged until Approve |
+| Extend approve | Pending **or Register** → Accept → add hours to `runmin`; action → `extend` |
+| Register pending | Edit hours/remark · Approve (Ctrl+A) · Delete pending row |
 | Board “On hold” | Live pause from `hold_since` + `hold_count` |
 | Register MIN | Ledger `min` shown as `Nm (H.MMh)` clock-style (`90m (1.30h)`); do not overwrite stored `min` on list |
-| Complete | Log `complete`; set `act_end`; renumber open queue |
+| Complete | SA only; confirm popup (slate) → log `complete`; set `act_end`; renumber open queue |
 
 `ts` = event time. `datec` = row save time. Readers use `COALESCE(ts, datec)`.
 
@@ -235,7 +241,7 @@ Prefix: `/production/plan`.
 | Reorder | `POST /reorder` |
 | Manpower get / save / update / delete | `POST /shift-op/*` |
 | Shifts | `POST /shifts` |
-| Hold / Extend pending | Extend routes + Pending tab |
+| Hold / Extend pending | `POST /extend` · `/extend/pending` · `/extend/approve` · `/extend/reject` · `/extend/update` · `/extend/delete` |
 
 Module permission: `production_planning`.
 
@@ -249,10 +255,12 @@ Module permission: `production_planning`.
 | `plan/utils/occupancy/planOccupancy.js` | Sessions; FIFO paint |
 | `plan/services/planLog.service.js` | Log write; Done minutes; Register |
 | `plan/services/planMp.service.js` | Manpower; past super_admin gate |
-| `plan/services/planExtend.service.js` | Hold / Extend request and approve |
+| `plan/services/planExtend.service.js` | Hold / Extend request · approve · edit · delete |
 | `plan/models/plan.model.js` | Plan CRUD; queue; no entry write |
-| `job-card-board/Page.js` | Board UI; FIFO buttons; date display |
+| `job-card-board/Page.js` | Board UI; FIFO buttons; confirm tones |
 | `job-card-board/board.js` | FIFO helpers; attributes; `minToHours` |
+| `job-card-board/ExtendPendingPanel.js` | Pending tray + shared Approve/Edit drawers |
+| `job-card-board/PlanHistoryRegister.js` | Register; pending Edit / Approve / Delete |
 
 ---
 
@@ -260,7 +268,8 @@ Module permission: `production_planning`.
 
 1. Attribute-scoped user sees only tagged machines.  
 2. Only the first open card shows Start / Hold / Extend / Complete.  
-3. Hold → Pending → Accept → status Hold; Register shows Hold + minutes; no new `prod_entry`.  
-4. Past calendar cell: non–super-admin view only; super_admin can add / clear / update (same mp + mp_log).  
-5. Board / table Done ≈ calendar painted hours (`done_min / 60`).  
-6. Pl. Dt colours match legend (system / manpower / actual).
+3. Hold → Pending **or Register** → Accept → status Hold; Register shows Hold + minutes; no new `prod_entry`.  
+4. Register: select pending Hold/Extend → Edit hours/remark · Approve · Delete works; other rows keep buttons disabled.  
+5. Past calendar cell: non–super-admin view only; super_admin can add / clear / update (same mp + mp_log).  
+6. Board / table Done ≈ calendar painted hours (`done_min / 60`).  
+7. Pl. Dt colours match legend (system / manpower / actual).

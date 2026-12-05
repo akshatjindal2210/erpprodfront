@@ -48,13 +48,15 @@ hours  = max(0.5, round(mins / 60, 1))
 
 ```
 schedule_balance = max(0, schedule_qty − dispatch_qty)
-base             = approved shortage qty (item + month)
+base             = shortage qty where status IN (1 Approved, 4 Accepted) for item + month
 tolerance        = floor(base × tolerance%)
 allowed          = base + tolerance
 projected        = month_packing_used + current_packing
 excess           = max(0, projected − allowed)
 ok               = projected ≤ allowed
 ```
+
+Rejected (2) and Cancelled (3) are excluded. Helper: `shortageApprovedQtySql` in `shortageStatus.js`.
 
 **Example:** shortage `1000`, tol `10%` → allowed `1100`. Used `900` + pack `250` → excess `50`.
 

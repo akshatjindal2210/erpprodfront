@@ -10,6 +10,7 @@ import { persistor } from "@/platform/store/index";
 import { userService } from "@/common/auth/services/userService";
 import { applyListViewSpanFromSession } from "@/platform/utils/global";
 import { linkPushSubscriptionToUser } from "@/common/pwa/webPushSubscribe";
+import { buildCredentialsFromMe } from "@/platform/utils/auth/authProfile";
 
 const loginFont = {
   fontFamily: "'Montserrat', 'Poppins', ui-sans-serif, sans-serif",
@@ -89,23 +90,7 @@ export default function UserLogin() {
           /* login payload is enough to continue */
         }
         applyListViewSpanFromSession(profile);
-        dispatch(
-          setCredentials({
-            id: profile.id,
-            name: profile.name,
-            email: profile.email,
-            role: profile.role ?? profile.type ?? "user",
-            type: profile.type ?? profile.role ?? "user",
-            designation: profile.designation ?? null,
-            designation_name:
-              profile.designation_name ?? profile.designation?.name ?? null,
-            department: profile.department ?? null,
-            department_id:
-              profile.department_id ?? profile.department?.id ?? null,
-            permissions: profile.permissions,
-            app_access: profile.app_access,
-          })
-        );
+        dispatch(setCredentials(buildCredentialsFromMe(profile)));
         try {
           await persistor.flush();
         } catch {}

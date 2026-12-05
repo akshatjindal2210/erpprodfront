@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, MessageSquareQuote } from "lucide-react";
+import { Loader2, MessageSquareQuote, Timer } from "lucide-react";
 import { toast } from "react-toastify";
 
 import Drawer from "@/ui/primitives/Drawer";
@@ -61,12 +61,13 @@ function qtyLabel(d) {
   return line.toLocaleString();
 }
 
-export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
+export default function ExtendPlanDrawer({ card, open, onClose, onSaved, canApprove = false }) {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState(null);
   const [hours, setHours] = useState("");
   const [remarks, setRemarks] = useState("");
+  const [approveOnSave, setApproveOnSave] = useState(false);
   const [errors, setErrors] = useState({});
   const formRef = useRef(null);
 
@@ -75,6 +76,7 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
       setDetail(null);
       setHours("");
       setRemarks("");
+      setApproveOnSave(false);
       setErrors({});
       return undefined;
     }
@@ -143,11 +145,17 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
     try {
       const res = await planService.extendRequest(docno, {
         extend_hours: Math.round(h * 10) / 10,
-        remark: String(remarks || "").trim() || undefined,
+        remark: String(remarks || "").trim(),
+        ...(canApprove && approveOnSave ? { approve: true } : {}),
       });
       if (res?.success === false) throw new Error(res?.message || "Extend request failed.");
-      toast.success(res?.message || `Extend ${fmtH(h)} sent for approval.`);
-      onSaved?.(res?.data);
+      toast.success(
+        res?.message ||
+          (canApprove && approveOnSave
+            ? `Extend ${fmtH(h)} approved.`
+            : `Extend ${fmtH(h)} sent for approval.`)
+      );
+      onSaved?.(res?.data ?? { pending: !(canApprove && approveOnSave), status: canApprove && approveOnSave ? "approved" : "pending" });
       onClose?.();
     } catch (err) {
       toast.error(err?.message || "Extend request failed.");
@@ -163,14 +171,19 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
 
   const footer = (
     <div className="flex w-full items-center justify-end gap-3">
-      <button type="button" onClick={close} disabled={saving} className="px-5 py-2.5 text-sm font-bold text-slate-500">
-        Cancel
+      <button
+        type="button"
+        onClick={close}
+        disabled={saving}
+        className="min-w-[88px] px-5 py-2.5 text-sm font-bold text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-50"
+      >
+        No
       </button>
       <button
         type="button"
         onClick={() => void submit()}
         disabled={saving || loading || !detail}
-        className="flex min-w-[140px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-100 transition-all hover:bg-indigo-700 disabled:opacity-50"
+        className="flex min-w-[88px] items-center justify-center gap-2 rounded-xl bg-violet-600 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-violet-100 transition-all hover:bg-violet-700 disabled:opacity-50"
       >
         {saving ? (
           <>
@@ -178,7 +191,7 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
           </>
         ) : (
           <>
-            <Check size={18} /> Submit
+            <Timer size={18} /> Yes
           </>
         )}
       </button>
@@ -212,11 +225,11 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
             void submit();
           }}
         >
-          <DrawerSection title="Plan Line" bar="bg-indigo-500">
+          <DrawerSection title="Plan Line" bar="bg-violet-500">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
               <DrawerDetailField
                 label="Job Card No"
-                value={<span className="font-mono font-bold text-indigo-700">{detail.pjobcardno || "—"}</span>}
+                value={<span className="font-mono font-bold text-violet-700">{detail.pjobcardno || "—"}</span>}
               />
               <DrawerDetailField
                 label="Prime Item"
@@ -324,12 +337,33 @@ export default function ExtendPlanDrawer({ card, open, onClose, onSaved }) {
                     setRemarks(e.target.value);
                     if (errors.remarks) setErrors((p) => ({ ...p, remarks: "" }));
                   }}
-                  placeholder="Why extra time is needed..."
+                  placeholder="Why extra time is needed... (optional)"
                   disabled={saving}
                   error={errors.remarks}
                   rows={3}
                 />
               </div>
+              {canApprove ? (
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                  <span className="text-[11px] font-semibold text-slate-700">Approve on save</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={approveOnSave}
+                    disabled={saving}
+                    onClick={() => setApproveOnSave((v) => !v)}
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+                      approveOnSave ? "bg-emerald-500" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                        approveOnSave ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </label>
+              ) : null}
             </div>
           </DrawerSection>
         </form>

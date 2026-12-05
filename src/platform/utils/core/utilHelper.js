@@ -86,9 +86,9 @@ export function filterDateToDisplay(ymd) {
   return f && /^\d{2}\/\d{2}\/\d{4}$/.test(f) ? f : "";
 }
 
-/** Sane year window for list/report filters (blocks typos like 0265 that explode ranges). */
+/** Sane year window. Max is 100 years ahead so it does not stick on 2100. */
 export const FILTER_DATE_YEAR_MIN = 1990;
-export const FILTER_DATE_YEAR_MAX = 2100;
+export const FILTER_DATE_YEAR_MAX = new Date().getFullYear() + 100;
 /**
  * Change this single value to raise/lower the allowed From–To span (e.g. 20, 30, 40).
  * Multi-year history is allowed; only absurd ranges are blocked.

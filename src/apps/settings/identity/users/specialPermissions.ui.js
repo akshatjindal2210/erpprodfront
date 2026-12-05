@@ -64,4 +64,9 @@ export const PRODUCTION_SPECIAL_PERMS = [
     label: "Calendar MP — Today + Future",
     desc: "Unlocks today (and running shift) for calendar manpower. Still needs module Add / Edit / Delete for each action. Without this, only future days. Past needs super admin.",
   },
+  {
+    key: "pe_completed_jc",
+    label: "PE — Completed JC",
+    desc: "Show last completed JC in Production Entry (green). Enter qty into bin after Complete. Super admin always allowed.",
+  },
 ];

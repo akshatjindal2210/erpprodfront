@@ -540,7 +540,7 @@ export default function ReportPage({ reportPage }) {
 
   const isSelectedOwner = useMemo(() => {
     if (!selectedRecord || !currentUser?.id) return false;
-    if (role === "super_admin" || role === "admin") return true;
+    if (role === "super_admin") return true;
     return selectedRecord.task_type === "self"
       ? String(selectedRecord.created_by_id) === String(currentUser.id)
       : String(selectedRecord.assigned_by_id) === String(currentUser.id);
@@ -562,7 +562,7 @@ export default function ReportPage({ reportPage }) {
       const isOwner = row.task_type === "self"
         ? String(row.created_by_id) === String(currentUser?.id)
         : String(row.assigned_by_id) === String(currentUser?.id);
-      if (!isOwner && role !== "super_admin" && role !== "admin") {
+      if (!isOwner && role !== "super_admin") {
         toast.info("Only the task owner can edit");
         return;
       }
@@ -579,7 +579,7 @@ export default function ReportPage({ reportPage }) {
       }
       setDeleteTask(row);
     }, [currentUser?.id, role]),
-    canDeleteSelection: useCallback(() => !!selected && isSelectedOwner, [selected, isSelectedOwner]),
+    canDeleteSelection: useCallback(() => !!selected && (isSelectedOwner || role === "admin"), [selected, isSelectedOwner, role]),
     canEditSelection: useCallback(() => !!selected && isSelectedOwner, [selected, isSelectedOwner]),
     editBlockedMessage: "Select a task you own to edit",
     deleteBlockedMessage: "Select a task you own to delete",
@@ -686,7 +686,7 @@ export default function ReportPage({ reportPage }) {
                 )}
                 <button
                   type="button"
-                  disabled={!selectedRecord || !isSelectedOwner}
+                  disabled={!selectedRecord || !(isSelectedOwner || role === "admin")}
                   onClick={() => setDeleteTask(selectedRecord)}
                   title="Delete (Ctrl+Alt+D / Ctrl+D in app, Delete)"
                   className="h-9 shrink-0 px-3 rounded-none border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-50 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider shadow-none"

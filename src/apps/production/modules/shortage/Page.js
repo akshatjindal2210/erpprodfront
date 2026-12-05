@@ -59,7 +59,7 @@ const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => 
 
 export default function ShortagePage() {
   const canAccess = useCanAccess();
-  const viewAccess = useMemo(() => canAccess("production_shortage", "view"), [canAccess]);
+  const viewAccess = useMemo(() => canAccess("production_job_card", "view"), [canAccess]);
   const dateFilterDefaults = useViewDateFilterDefaults(viewAccess);
   const [viewMode, handleViewMode] = useViewMode();
   const [pageTab, setPageTab] = useState(DEFAULT_PAGE_TAB);
@@ -378,19 +378,20 @@ export default function ShortagePage() {
                 {/* Prime Item tab — select a pending row → one button → drawer: details, Approve / Reject, remark, Save. Hidden without authorize. */}
                 {isPrimeTab && primeSelection.status === "pending" ? (
                   <ActionButton
-                    module="production_shortage"
+                    module="production_job_card"
                     action="authorize"
                     variant="outline"
-                    label="Accept / Reject"
+                    label="Approve"
                     icon={CheckCircle}
                     disabled={!primeSelection.row}
                     onClick={() => primeTabRef.current?.openAction("decide")}
+                    title="Approve (Ctrl+A)"
                     className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
                   />
                 ) : null}
                 {isPrimeTab && primeSelection.status === "rejected" ? (
                   <ActionButton
-                    module="production_shortage"
+                    module="production_job_card"
                     action="authorize"
                     variant="outline"
                     label="Move to Pending"

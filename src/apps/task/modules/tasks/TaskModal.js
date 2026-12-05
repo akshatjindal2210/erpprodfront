@@ -541,7 +541,7 @@ export default function TaskModal({open, onClose, onSuccess, editTask, prefillTa
   const [fetchingDetail, setFetchingDetail] = useState(false);
 
   // Only assigned_by for assigned tasks; creator for self tasks; Super Admin / Admin always
-  const isStaffFullAccess = currentUser?.type === "super_admin" || currentUser?.type === "admin";
+  const isStaffFullAccess = currentUser?.type === "super_admin";
   const canEditAssignment = !isEdit || (() => {
     if (!taskDetail || !currentUser) return false;
     if (isStaffFullAccess) return true;

@@ -1,14 +1,11 @@
 import { api } from "@/platform/api/apiClient";
 import { ENDPOINTS } from "@/apps/rmstore/lib/config/endpoints";
 
-/** Same API shape for any mount of the production table (RM Store Item RM Master, Engineering Prime Item Master). */
+/** Item RM Master — view-only against Engineering `eng_item_process`. */
 export function createProductionService(EP) {
   return {
     getAll: (params) => api(EP.LIST, { method: "POST", body: params }),
-    getById: (production_id) => api(EP.GET, { method: "POST", body: { production_id } }),
-    create: (data) => api(EP.CREATE, { method: "POST", body: data }),
-    update: (production_id, data) => api(EP.UPDATE, { method: "POST", body: { production_id, ...data } }),
-    delete: (production_id) => api(EP.DELETE, { method: "POST", body: { production_id } }),
+    getById: (item_dcode) => api(EP.GET, { method: "POST", body: { item_dcode } }),
   };
 }
 

@@ -53,8 +53,8 @@ export default function BinManageViewDrawer({ open, row, kind = "register", onCl
       isOpen={open}
       onClose={onClose}
       title={title}
-      description={isLive ? "Live bin" : d?.pjobcardno ? `JC ${d.pjobcardno}` : "Register"}
-      maxWidth="max-w-lg"
+      description={isLive ? (d?.pjobcardno ? `Live bin · JC ${d.pjobcardno}` : "Live bin") : d?.pjobcardno ? `JC ${d.pjobcardno}` : "Register"}
+      maxWidth="max-w-xl"
       headerVariant="form"
       footer={
         <button

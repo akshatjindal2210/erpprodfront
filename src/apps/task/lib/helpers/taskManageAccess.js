@@ -25,7 +25,7 @@ export function getTaskRowManageFlags({ row, currentUserId, userRole }) {
   return {
     isStaff,
     isOwner,
-    showEdit: isStaff || isOwner,
+    showEdit: String(userRole || "").toLowerCase().trim() === "super_admin" || isOwner,
     showDelete: isStaff || isOwner,
   };
 }

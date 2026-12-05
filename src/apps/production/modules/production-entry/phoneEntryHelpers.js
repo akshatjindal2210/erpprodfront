@@ -4,7 +4,7 @@ import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 
 /**
- * Bin scan from Process Master stage → DB columns on prod_bin_manage:
+ * Bin scan from process stage → prod_bin_transaction columns:
  * - START → Output bin(s)  → end_bin (+OK assign)
  * - MID   → Input + Output → start_bin + end_bin (transfer)
  * - END   → Input bin(s)   → start_bin (−OK relieve)
@@ -94,7 +94,7 @@ export function deriveQtyFields({ target_qty, prd_qty, rej_qty }) {
   return {
     target_qty: target || "",
     prd_qty: prdBlank ? "" : produce,
-    loose_qty: prdBlank ? "" : Math.max(0, target - produce),
+    lose_qty: prdBlank ? "" : Math.max(0, target - produce),
     rej_qty: rejBlank ? "" : reject,
     ok_qty: prdBlank && rejBlank ? "" : Math.max(0, produce - reject),
   };

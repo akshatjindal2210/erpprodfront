@@ -73,16 +73,58 @@ Choice is stored in `localStorage` (`production.jobCardBoard.mode`).
 
 ### FIFO actions
 
-- Only the **first open** card in a machine column can **Start** / **Hold** / **Complete**.
-- **Start:** previous stage Running \| Hold \| Complete. **Complete:** previous stage all Complete.
+- Only the **first open** card in a machine column can **Start** / **Hold** / **Extend** / **Complete**.
+- **Start:** previous stage Running \| Hold \| Complete. **Complete:** all earlier stages Complete (anyone incl. SA).
+- **Complete** = module **Add** (same as Start). SA may skip PE qty gate only. Stage Complete order still applies to everyone. See [module-crud-meaning.md](./module-crud-meaning.md).
 - **Running** card itself cannot be dragged until Hold; other open cards may still reorder (Running must remain the top prefix).
 - **Complete** cannot be moved.
 - Drag to another machine only within the card’s process machines.
 - View drawer: **RM Wire** = IMS `item_code` from `prod_plan.rm_itemdcode` (fallback to first JC stage that has wire); **RM Qty (KG)** = `rm_qty`.
 
+### Confirm popups (Start / Hold / Complete / Extend)
+
+Reuse shared `DeleteModal` (Yes / No + optional remark). Visual **tone** matches the action:
+
+| Action | Tone | Board effect |
+|--------|------|--------------|
+| **Start** | Emerald + Play | Status → Running immediately |
+| **Hold** | Amber + Pause | Sends `hold_request` — board stays Running until Approve |
+| **Complete** | Slate + check | Status → Complete (SA) |
+| **Extend** | Violet + Timer | `ExtendPlanDrawer` (hours + remark) → `extend_request` pending |
+
+Remark is **optional**. Ctrl+S confirms when the modal is open.
+
 ### Load numbers on a column header
 
 `N JC · S (Hh)` = sum of **estimated** shifts/hours for plan lines on that machine (full need), not only what is visible in the current week.
+
+---
+
+## 3b. Pending + Register (Hold / Extend)
+
+Tabs on the same Board page: **Pending** (default) · **Register**.
+
+### Pending tray
+
+- Lists `hold_request` / `extend_request` with `approved IS NULL`.
+- Toolbar **Approve** (Ctrl+A) → Accept / Reject drawer.
+- **Hold** drawer = amber; **Extend** drawer = violet. Accept applies board change; Reject leaves board unchanged.
+
+### Register (Board plan log)
+
+- Full note text (wrap, no `…` truncate).
+- Pending Hold / Extend rows enable toolbar: **Edit** · **Approve** · **Delete**.
+- Other actions (Start / Complete / approved Hold / etc.) → buttons stay disabled.
+- **Approve** needs `authorize` (same as Pending). **Edit** = add/edit/authorize. **Delete** = delete/authorize.
+- Edit: change Extend hours and/or remark before approve. Delete: Yes/No confirm → remove pending log row (board unchanged).
+
+| API | Role |
+|-----|------|
+| `POST /plan/extend` | Create Hold or Extend request |
+| `POST /plan/extend/pending` | Pending list |
+| `POST /plan/extend/approve` · `/reject` | Accept / Reject |
+| `POST /plan/extend/update` | Edit pending hours / remark |
+| `POST /plan/extend/delete` | Delete pending request |
 
 ---
 
@@ -179,8 +221,14 @@ Manual Production Entry form is unchanged (separate product).
 | FIFO / remain / manpower helpers | `frontend/.../job-card-board/board.js` |
 | Calendar UI | `frontend/.../job-card-board/JobCardReportCalendar.js` |
 | Manpower drawer | `frontend/.../job-card-board/ShiftOpDrawer.js` |
+| Extend request drawer | `frontend/.../job-card-board/ExtendPlanDrawer.js` |
+| Pending Hold / Extend | `frontend/.../job-card-board/ExtendPendingPanel.js` |
+| Register (plan / MP log) | `frontend/.../job-card-board/PlanHistoryRegister.js` |
+| Confirm popup tones | `frontend/.../ui/common/modals/DeleteModal.js` (`tone`: start \| hold \| complete \| extend \| danger) |
 | Plan list + `logged_hours` | `backend/.../plan/controllers/plan.controller.helpers.js` |
 | Plan log / Done minutes | `backend/.../plan/services/planLog.service.js` |
+| Hold / Extend request · approve · edit · delete | `backend/.../plan/services/planExtend.service.js` |
+| Stage Complete order | `backend/.../plan/utils/schedule/planSchedule.js` (`assertStageCompleteOrder`) |
 | Shift net hours | `backend/.../core/lib/utils/shift/shiftHours.util.js` |
 | Manual entry form | `frontend/.../production-entry/EntryModal.js` |
 
@@ -188,7 +236,8 @@ Manual Production Entry form is unchanged (separate product).
 
 ## 9. Ops checklist
 
-1. Restart **backend** after plan-log / manpower / `logged_hours` changes.  
-2. Hard-refresh **frontend** (Board + Calendar).  
+1. Restart **backend** after plan-log / manpower / `logged_hours` / extend routes changes.  
+2. Hard-refresh **frontend** (Board + Calendar + Pending + Register).  
 3. Confirm Settings → Shifts: `hours`, `end_time`, `setting_allow`, `active_days`.  
-4. Manpower must exist for the date/shift before Calendar can paint a JC on that cell.
+4. Manpower must exist for the date/shift before Calendar can paint a JC on that cell.  
+5. Hold → Pending or Register → Approve → board shows Hold; Register Edit/Delete only on pending rows.

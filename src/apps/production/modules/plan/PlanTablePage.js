@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Production Planning → Table View — listing / row control (CRUD without Create).
+ * Production Planning → Table — listing / row control (CRUD without Create).
  * Create comes from Authorize / Board; here: View / Edit / Delete selected plan line only.
  * Shop-floor Start / Hold / Complete stays on Job Card Board.
  */
@@ -28,13 +28,13 @@ import DataTable from "@/ui/primitives/DataTable";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 import ProductionFilters, { FILTER_NONE, useProductionFilterIds } from "@/apps/production/modules/job-card-board/ProductionFilters";
 import PlanLineDrawer from "@/apps/production/modules/plan/PlanLineDrawer";
-import { PLANNING_MODULE, STATUS_FILTER_OPTIONS, cardMatchesStatusFilter, minToHours, minToClockHours, formatMinHours } from "@/apps/production/modules/job-card-board/board";
+import { STATUS_FILTER_OPTIONS, cardMatchesStatusFilter, minToHours, minToClockHours, formatMinHours } from "@/apps/production/modules/job-card-board/board";
 import { fetchPlanTable } from "@/apps/production/modules/plan/planTable";
 import { planService } from "@/apps/production/lib/services/plan";
 import { PROCESS_STATUS_BADGE } from "@/apps/production/lib/constants/processStatus";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 
-const MODULE = PLANNING_MODULE;
+const MODULE = "production_table";
 const PAGE_CHUNK = 100;
 const btn = `${LIST_PAGE_ACTION_CLASS} px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 flex items-center justify-center`;
 
@@ -112,7 +112,7 @@ export default function PlanTablePage() {
   const [lineDrawer, setLineDrawer] = useState(null); // { row, mode: view|edit }
   const [deleteRow, setDeleteRow] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [sort, setSort] = useState({ sortKey: "created_at", sortDir: "desc" });
+  const [sort, setSort] = useState({ sortKey: "updated_at", sortDir: "desc" });
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const [viewMode, handleViewMode] = useViewMode();
 
@@ -312,8 +312,6 @@ export default function PlanTablePage() {
         ),
         { width: "100px", align: "center", copyValue: (row) => row.status || "—" },
       ],
-      ["Created By", "created_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
-      ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400">{formatDateTime(v)}</span>, { width: "140px" }],
       ["Updated By", "updated_by_name", (v) => <span className="text-[10px] text-slate-500">{v || "—"}</span>, { width: "110px" }],
       ["Updated At", "updated_at", (v, row) => <span className="text-[10px] text-slate-400">{row?.updated_by_name ? formatDateTime(v) : "—"}</span>, { width: "140px" }],
     ],

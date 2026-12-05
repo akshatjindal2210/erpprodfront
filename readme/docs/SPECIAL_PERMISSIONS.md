@@ -353,6 +353,7 @@ These are often confused with special permissions:
 | Feature | Where | Notes |
 |---------|--------|-------|
 | Module CRUD / authorize | User → module matrix | Base access to screens |
+| **Remapped CRUD** (e.g. Sequence Add = Start·Complete) | Admin Console → **Permission Dictionary** (SA) · [module-crud-meaning.md](../module-flow/production/module-crud-meaning.md) | Same View/Add/Edit/Delete/Approve flags; meaning is screen-specific — `moduleCrudMeaning.js` |
 | `can_edit_days` | Module permission days | Time window to edit old records |
 | Gate entry approve lock on bills | Gate + FN bill assign | Business lock after gate approve, not a user flag |
 | Device scan settings (laser / phone QR) | Browser local storage | Per-device UX, not a user permission |

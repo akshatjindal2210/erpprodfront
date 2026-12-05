@@ -8,8 +8,8 @@ export const STICKY_SIZE = {
   snoWidthPx: 36,
   /** Process / machine label column (px) — user-resizable between min and max. */
   labelWidthPx: { default: 200, min: 140, max: 400 },
-  /** Sticky top header band (px). */
-  headerHeightPx: 56,
+  /** Sticky top header band (px) — day+date + shift A/hrs + start–end. */
+  headerHeightPx: 64,
   /** Body row height (px) — 1 JC; multi adds rowStackBandPx per extra JC. */
   rowHeightPx: 92,
   /** Extra height per additional JC stacked in the same slot. */
@@ -17,7 +17,7 @@ export const STICKY_SIZE = {
   /** Process group header row (px). */
   groupHeightPx: 24,
   /** Horizontal scroll — one shift cell (px) by breakpoint (mobile wide enough for tap + ×). */
-  shiftCellWidthPx: { desktop: 148, tablet: 128, mobile: 118 },
+  shiftCellWidthPx: { desktop: 156, tablet: 136, mobile: 124 },
   zIndex: {
     stickyHeader: 20,
     stickyCorner: 30,

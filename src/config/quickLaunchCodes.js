@@ -14,6 +14,7 @@
  *   - app    : app key from PORTAL_APP_KEYS (ims / rmstore / task / hrms /
  *              purchase / production / engineering / core). Used with userHasAppAccess so
  *              a user without app access can't jump into it.
+ *   - roles  : optional — if set, only those roles see/navigate the code (e.g. super_admin).
  *
  * The dialog filters this list at runtime via useCanAccess + userHasAppAccess
  * so users never see (or can navigate to) codes they lack permission for.
@@ -98,15 +99,15 @@ export const QUICK_LAUNCH_CODES = [
   { code: "PRM", label: "Production Product Master",  route: ROUTES.PRODUCTION_MASTER,       module: "production_master",         app: "production" },
   { code: "PLM", label: "Production Location Master", route: ROUTES.PRODUCTION_LOCATION_MASTER, module: "production_location_master", app: "production" },
   { code: "PBM", label: "Production Bin Master",      route: ROUTES.PRODUCTION_BIN_MASTER,      module: "production_bin_master",        app: "production" },
-  { code: "PRS", label: "Production Shortage",        route: ROUTES.PRODUCTION_SHORTAGE,     module: "production_shortage",       app: "production" },
   { code: "PRT", label: "Production Tooling",         route: ROUTES.PRODUCTION_TOOLING,      module: "production_tooling",        app: "production" },
   { code: "PRJ", label: "Maintain Job Card",          route: ROUTES.PRODUCTION_JOB_CARD,     module: "production_job_card",       app: "production" },
-  { code: "PRB", label: "Job Card Board",             route: ROUTES.PRODUCTION_JOB_CARD_BOARD, module: "production_planning",     app: "production" },
-  { code: "PRC", label: "Job Card Calendar",          route: ROUTES.PRODUCTION_JOB_CARD_CALENDAR, module: "production_planning",  app: "production" },
+  { code: "PRS", label: "Sequence",                   route: ROUTES.PRODUCTION_JOB_CARD_BOARD, module: "production_sequence",     app: "production" },
+  { code: "PMP", label: "Manpower",                   route: ROUTES.PRODUCTION_JOB_CARD_CALENDAR, module: "production_manpower", app: "production" },
+  { code: "PTT", label: "Table",                      route: ROUTES.PRODUCTION_PLANNING_TABLE, module: "production_table",         app: "production" },
   { code: "PRE", label: "Production Entry",           route: ROUTES.PRODUCTION_ENTRY,        module: "production_entry",          app: "production" },
   { code: "PBG", label: "Bin Management",             route: ROUTES.PRODUCTION_BIN_MANAGE,   module: "production_bin_manage",     app: "production" },
-  { code: "MPW", label: "Manpower",                   route: ROUTES.PRODUCTION_MANPOWER,     module: "production_manpower",       app: "production" },
-  { code: "PRL", label: "Production Activity Logs",   route: ROUTES.PRODUCTION_ACTIVITY_LOGS,module: "production_activity_logs",  app: "production" },
+  { code: "PRA", label: "Production Activity Logs",   route: ROUTES.PRODUCTION_ACTIVITY_LOGS,module: "production_activity_logs",  app: "production" },
+  { code: "PRL", label: "Production Log",             route: ROUTES.PRODUCTION_ENTRY_LOGS,   module: "production_entry",          app: "production" },
 
   // ── Engineering (E…) ────────────────────────────────────────────
   { code: "ENG",  label: "Engineering Dashboard",      route: ROUTES.ENGINEERING_DASHBOARD,           module: null,                           app: "engineering" },
@@ -132,6 +133,7 @@ export const QUICK_LAUNCH_CODES = [
   // ── Admin Console (Settings) ────────────────────────────────────
   { code: "AC",  label: "Admin Console",              route: ROUTES.SETTINGS_DASHBOARD,      module: null,                        app: "core" },
   { code: "US",  label: "User Management",            route: ROUTES.SETTINGS_USERS,          module: "users",                     app: "core" },
+  { code: "PD",  label: "Permission Dictionary",      route: ROUTES.SETTINGS_PD, module: null, app: null, roles: ["super_admin"] },
   { code: "DP",  label: "Departments",                route: ROUTES.SETTINGS_DEPARTMENTS,    module: "departments",               app: "core" },
   { code: "DG",  label: "Designations",               route: ROUTES.SETTINGS_DESIGNATIONS,   module: "designations",              app: "core" },
   { code: "AT",  label: "Attributes",                 route: ROUTES.SETTINGS_ATTRIBUTES,     module: "users",                     app: "core" },

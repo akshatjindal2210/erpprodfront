@@ -21,4 +21,5 @@ export const ROUTES = {
   NOTIFICATIONS: "/settings/notifications",
   SETTINGS_SHIFTS: "/settings/shifts",
   SHIFTS: "/settings/shifts",
+  SETTINGS_PD: "/settings/permission-dictionary",
 };

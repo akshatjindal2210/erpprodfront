@@ -170,13 +170,12 @@ export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved })
             </div>
           </DrawerSection>
 
-          {(detail?.updated_at || detail?.created_at) && (
+          {detail?.updated_at ? (
             <p className="px-1 text-[10px] text-slate-400">
-              {detail.updated_at
-                ? `Updated ${formatDateTime(detail.updated_at)}`
-                : `Created ${formatDateTime(detail.created_at)}`}
+              Updated {formatDateTime(detail.updated_at)}
+              {detail.updated_by_name ? ` · ${detail.updated_by_name}` : ""}
             </p>
-          )}
+          ) : null}
         </div>
       )}
     </Drawer>

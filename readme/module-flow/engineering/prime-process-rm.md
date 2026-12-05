@@ -1,13 +1,15 @@
 # Prime Process RM
 
-Plan RM on Prime Process Master (not inside process JSON).  
-BE detail: [engItemProcessRm.md](../../../../backend/src/migrations/v5.2.9/engItemProcessRm.md)
+Plan RM on Prime Process Master (not inside process JSON).
+
+**Full table / approve / JC / boot flow:** [eng-item-process.md](./eng-item-process.md)  
+Older BE note: [engItemProcessRm.md](../../../../backend/src/migrations/v5.2.9/engItemProcessRm.md)
 
 | | |
 |--|--|
 | UI | Engineering → Prime Process Master |
 | Permission | `eng_prime_item_master` |
-| Table | `eng_item_process` — column order `process` then `rm_items` (JSONB) |
+| Table | `eng_item_process` — `item_dcode` PK · `rm_items` · `prime_process` · `finish_process` |
 | Form prefill | eng, else Item RM Master (when selecting prime item) |
 | Maintain JC | eng `rm_items` only (`loadPrimeProcesses`) |
 

@@ -19,22 +19,19 @@ import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
+import { PROCESS_STAGE } from "@/apps/engineering/modules/process-master/processStages";
 
-const DEFAULT_PARAMS = { pageSize: 1000, sortKey: "id", sortDir: "desc" };
+const DEFAULT_PARAMS = { pageSize: 1000, sortKey: "item_dcode", sortDir: "asc" };
 
-/** "S1: FG 0  →  S2: TP 5  →  Connecting: WIP Store" (trailing End/Connecting included). */
 const stageSummary = (plan, trailNoun = "Connecting") => {
   const stages = (plan?.stages || [])
     .map((st) => `S${st.stage_no}: ${(st.processes || []).map((p) => p.process_name).join(", ")}`)
     .filter(Boolean);
-  const trail = plan?.connecting_process_name ? `${trailNoun}: ${plan.connecting_process_name}` : null;
+  const hasEnd = (plan?.stages || []).some((st) => (st.processes || []).some((p) => Number(p.stage) === PROCESS_STAGE.END));
+  const trail = !hasEnd && plan?.connecting_process_name ? `${trailNoun}: ${plan.connecting_process_name}` : null;
   return [...stages, trail].filter(Boolean).join("  →  ");
 };
 
-/**
- * Prime / Finish Process Master list — eng_item_process rows of one type (`type` = "prime" | "fg").
- * Rows: { id, type, item_dcode, item_code, item_desc, prime_item_code, process, prime_process, fg_process, audit }.
- */
 export default function ItemProcessPage({ type, module: MODULE, service, title, Modal }) {
   const isFg = type === "fg";
   const [loading, setLoading] = useState(true);
@@ -57,11 +54,16 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
         return { data: body.data ?? [], total: body.total ?? 0 };
       }, params.pageSize);
       setAllRows(
-        (data ?? []).map((row) => ({
-          ...row,
-          process_summary: stageSummary(isFg ? row.fg_process : row.prime_process, isFg ? "End" : "Connecting"),
-          prime_summary: isFg ? stageSummary(row.prime_process, "Connecting") : "",
-        }))
+        (data ?? []).map((row) => {
+          const id = Number(row.id) || Number(row.item_dcode) || null;
+          return {
+            ...row,
+            id,
+            item_dcode: Number(row.item_dcode) || id,
+            process_summary: stageSummary(isFg ? row.fg_process : row.prime_process, isFg ? "End" : "Connecting"),
+            prime_summary: isFg ? stageSummary(row.prime_process, "Connecting") : "",
+          };
+        })
       );
       setDisplayLimit(100);
     } catch (err) {
@@ -91,6 +93,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
   const totalItems = filteredRows.length;
   const selectedRecord = useMemo(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
   const getSelectedRow = useCallback(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
+  const selectedHasProcess = Boolean(selectedRecord?.process_summary);
 
   const openModal = useCallback((mode, row = null) => {
     setEditItem(row);
@@ -100,6 +103,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
 
   const openApproveDrawer = useCallback(
     (row) => {
+      if (!row?.process_summary) return toast.info("Save a process first, then approve.");
       if (row?.is_approved) return toast.info("Already approved. Edit before approving again.");
       if (row) openModal("approve", row);
     },
@@ -114,11 +118,15 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
     openAdd: useCallback(() => openModal("add"), [openModal]),
     openEdit: useCallback((row) => openModal("edit", row), [openModal]),
     openApprove: openApproveDrawer,
-    canApproveSelection: useCallback(() => Boolean(selected && selectedRecord && !selectedRecord.is_approved), [selected, selectedRecord]),
+    canApproveSelection: useCallback(
+      () => Boolean(selected && selectedRecord && selectedHasProcess && !selectedRecord.is_approved),
+      [selected, selectedRecord, selectedHasProcess]
+    ),
     onApproveBlocked: useCallback(() => {
-      if (selectedRecord?.is_approved) toast.info("Already approved. Edit before approving again.");
+      if (!selectedHasProcess) toast.info("Save a process first, then approve.");
+      else if (selectedRecord?.is_approved) toast.info("Already approved. Edit before approving again.");
       else toast.info("Select a pending row to open approve (Ctrl+A).");
-    }, [selectedRecord]),
+    }, [selectedRecord, selectedHasProcess]),
     openDelete: useCallback((row) => setDeleteItem(row), []),
     canDeleteSelection: useCallback(() => !!selected, [selected]),
   });
@@ -130,13 +138,31 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
         {v || "—"}
       </span>
     );
+    const rmCode = (v) => {
+      const t = v != null && String(v).trim() !== "" ? String(v) : "—";
+      return (
+        <span className="font-semibold text-slate-800 uppercase text-[11px] tracking-tight block leading-tight" title={t}>
+          {t}
+        </span>
+      );
+    };
+    const rmDesc = (v) => {
+      const t = v != null && String(v).trim() !== "" ? String(v) : "—";
+      return (
+        <span className="text-[10px] text-slate-500 italic block leading-tight" title={t}>
+          {t}
+        </span>
+      );
+    };
     return [
-      ["ID", "id", (v) => <span className="font-mono text-indigo-600 font-bold text-[10px]">{v}</span>, { fixed: true, width: "70px" }],
+      ["Item Dcode", "item_dcode", (v) => <span className="font-mono text-indigo-600 font-bold text-[10px]">{v}</span>, { fixed: true, width: "90px" }],
       [isFg ? "Finish Item" : "Prime Item", "item_code", code("text-slate-800"), { width: "140px" }],
       ["Item Description", "item_desc", (v) => (
         <span className="text-[10px] text-slate-500 truncate block italic" title={v || ""}>{v || "—"}</span>
       ), { width: "220px" }],
       ...(isFg ? [["Prime Item", "prime_item_code", code("text-indigo-700"), { width: "140px" }]] : []),
+      ["RM Item Code", "rm_item_code", rmCode, { width: "250px" }],
+      ["RM Item Description", "rm_item_desc", rmDesc, { width: "260px" }],
       [isFg ? "Finish Process" : "Prime Process", "process_summary", text, { width: "420px" }],
       ...(isFg ? [["Prime Process", "prime_summary", text, { width: "320px" }]] : []),
       [
@@ -185,7 +211,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
                   variant="outline"
                   label="Approve"
                   icon={CheckCircle}
-                  disabled={!selected || selectedRecord?.is_approved}
+                  disabled={!selected || !selectedHasProcess || selectedRecord?.is_approved}
                   record={selectedRecord}
                   onClick={() => openApproveDrawer(selectedRecord)}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
@@ -218,7 +244,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
             }}
             searchValue={tempSearch}
             onSearchChange={setTempSearch}
-            searchPlaceholder={isFg ? "Search finish item, prime item or process" : "Search prime item or process"}
+            searchPlaceholder={isFg ? "Search finish item, prime item, RM or process" : "Search prime item, RM or process"}
             searchLabel={`Search ${title}`}
             searchVariant="quick"
           />
@@ -251,7 +277,9 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
             totalItems={totalItems}
             cardConfig={{
               titleKey: "item_code",
-              detailKeys: isFg ? ["item_desc", "prime_item_code", "process_summary"] : ["item_desc", "process_summary"],
+              detailKeys: isFg
+                ? ["item_desc", "prime_item_code", "rm_item_code", "rm_item_desc", "process_summary"]
+                : ["item_desc", "rm_item_code", "rm_item_desc", "process_summary"],
               footerKey: "created_at",
             }}
           />

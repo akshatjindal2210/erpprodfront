@@ -43,7 +43,6 @@ const emptyRow = () => ({
   issue_qty: "",
   /** User-typed target while editing Dispatch Qty (FIFO runs on blur). */
   issue_target: "",
-  production_id: null,
   rm_item_code: "",
   rm_item_dcode: null,
   rm_item_desc: "",
@@ -824,7 +823,6 @@ export default function IssueRequestModal({
             issued_count: rowsRef.current[idx]?.issued_count || 0,
           });
 
-      let production_id = baseRow.production_id ?? null;
       let rm_item_code = baseRow.rm_item_code || "";
       let rm_item_dcode = baseRow.rm_item_dcode ?? null;
       let rm_item_desc = baseRow.rm_item_desc || "";
@@ -843,7 +841,6 @@ export default function IssueRequestModal({
             mappingError = reason || "No approved production-to-RM mapping exists for this item.";
           } else {
             mapped_rm_items = normalizeRmItems(prod);
-            production_id = prod.production_id;
             const rmOpts = buildRmOptions(mapped_rm_items, rmSelectionMode, allRmWireItems);
             const presetKey = rmOptionKey({
               rm_item_dcode: resetIssue ? null : baseRow.rm_item_dcode,
@@ -956,7 +953,6 @@ export default function IssueRequestModal({
             ? {
                 ...r,
                 ...baseRow,
-                production_id,
                 rm_item_code,
                 rm_item_dcode,
                 rm_item_desc,
@@ -1169,7 +1165,6 @@ export default function IssueRequestModal({
             rm_weight: Number(jc.rm_weight || 0) || 0,
             issue_qty: jc.issue_qty != null ? String(jc.issue_qty) : "",
             issue_target: jc.issue_qty != null ? String(jc.issue_qty) : "",
-            production_id: jc.production_id ?? null,
             rm_item_code: jc.rm_item_code || "",
             rm_item_dcode: jc.rm_item_dcode ?? null,
             rm_item_desc: jc.rm_item_desc || "",
@@ -1229,7 +1224,7 @@ export default function IssueRequestModal({
           setRows([
             {
               ...emptyRow(),
-              pjobcardno: d.pjobcardno || (d.production_id ? `PROD-${d.production_id}` : ""),
+              pjobcardno: d.pjobcardno || "",
               item_code: d.item_code || "",
               itemdcode: d.item_dcode || "",
               itemdesc: d.item_desc || "",
@@ -1238,7 +1233,6 @@ export default function IssueRequestModal({
               rm_weight: Number(d.rm_weight || 0) || 0,
               issue_qty: d.requested_qty != null ? String(d.requested_qty) : "",
               issue_target: d.requested_qty != null ? String(d.requested_qty) : "",
-              production_id: d.production_id ?? null,
               rm_item_code: d.rm_item_code || "",
               rm_item_dcode: d.rm_item_dcode ?? null,
               rm_item_desc: d.rm_item_desc || "",
@@ -1599,7 +1593,6 @@ export default function IssueRequestModal({
           macname: r.macname,
           part_weight: r.part_weight,
           rm_weight: r.rm_weight,
-          production_id: r.production_id ?? null,
           rm_item_dcode: r.rm_item_dcode ?? null,
           rm_item_code: r.rm_item_code || null,
           rm_item_desc: r.rm_item_desc || null,

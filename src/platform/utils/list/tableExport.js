@@ -120,6 +120,14 @@ function downloadBlob(blob, filename) {
 
 function normalizeXlsxCellValue(value) {
   if (value != null && typeof value === "object" && "value" in value) {
+    /** Respect explicit String cells — never coerce "8.0" / codes into Number (kills textColor). */
+    if (value.type === String) {
+      return {
+        ...value,
+        type: String,
+        value: value.value == null ? "" : String(value.value),
+      };
+    }
     if (typeof value.value === "number" && Number.isFinite(value.value)) {
       return value.type ? value : { ...value, type: Number };
     }
@@ -150,9 +158,13 @@ function applyRowStyles(rows, rowStyles) {
   });
 }
 
-/** Ensure every cell is write-excel-file ready (numbers stay numeric for Excel SUM). */
+/** Ensure every cell is write-excel-file ready (numbers stay numeric for Excel SUM).
+ *  Keep null/undefined so columnSpan / rowSpan merged placeholders stay valid.
+ */
 function normalizeSheetRows(rows) {
-  return (rows || []).map((row) => (row || []).map((cell) => normalizeXlsxCellValue(cell)));
+  return (rows || []).map((row) =>
+    (row || []).map((cell) => (cell == null ? cell : normalizeXlsxCellValue(cell)))
+  );
 }
 
 /** Download a single- or multi-sheet .xlsx file in the browser. */
@@ -161,6 +173,10 @@ export async function downloadXlsxFile({ sheets, filename }) {
     sheet: String(sheet.name || "Sheet").slice(0, 31),
     dateFormat: XLSX_DATE_FORMAT,
     data: normalizeSheetRows(applyRowStyles(sheet.rows || [], sheet.rowStyles)),
+    ...(sheet.columns?.length ? { columns: sheet.columns } : {}),
+    ...(sheet.stickyColumnsCount != null ? { stickyColumnsCount: sheet.stickyColumnsCount } : {}),
+    ...(sheet.orientation ? { orientation: sheet.orientation } : {}),
+    ...(sheet.fontSize != null ? { fontSize: sheet.fontSize } : {}),
   }));
 
   if (!payload.length) throw new Error("No sheet data to export.");
@@ -169,6 +185,10 @@ export async function downloadXlsxFile({ sheets, filename }) {
     ? await writeXlsxFile(payload[0].data, {
       sheet: payload[0].sheet,
       dateFormat: XLSX_DATE_FORMAT,
+      ...(payload[0].columns ? { columns: payload[0].columns } : {}),
+      ...(payload[0].stickyColumnsCount != null ? { stickyColumnsCount: payload[0].stickyColumnsCount } : {}),
+      ...(payload[0].orientation ? { orientation: payload[0].orientation } : {}),
+      ...(payload[0].fontSize != null ? { fontSize: payload[0].fontSize } : {}),
     }).toBlob()
     : await writeXlsxFile(payload, { dateFormat: XLSX_DATE_FORMAT }).toBlob();
 

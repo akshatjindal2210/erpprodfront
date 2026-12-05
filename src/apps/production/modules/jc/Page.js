@@ -3,17 +3,18 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
-import { RefreshCw, ClipboardList, Loader2, Edit3, CheckCircle, CheckCircle2, Check, Shield, XCircle, MessageSquareQuote, History } from "lucide-react";
+import { RefreshCw, ClipboardList, Loader2, Edit3, CheckCircle, CheckCircle2, Check, Shield, XCircle, MessageSquareQuote, History, GitMerge, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { ROUTES } from "@/apps/production/lib/utils/routes";
 import { shortageService } from "@/apps/production/lib/services/shortage";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
+import { canForceNewJc } from "@/apps/production/lib/utils/productionSpecialPermissions";
 import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_TEXT, IMS_TABLE_CELL_NUMBER } from "@/ui/common/list/listPageShellClasses";
 import { FormLabel, OK_INPUT } from "@/ui/common/Constants";
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
-import { ListPageAddButton, ListPageEditButton, ListPageViewButton, ListPageDeleteButton, LIST_PAGE_OUTLINE_ACTION } from "@/ui/common/list/listPageCrud";
+import { ListPageAddButton, ListPageEditButton, ListPageViewButton, ListPageApproveButton, ListPageDeleteButton, LIST_PAGE_OUTLINE_ACTION, LIST_PAGE_DANGER_ACTION } from "@/ui/common/list/listPageCrud";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
@@ -32,15 +33,17 @@ import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
-import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, TOOLING_BADGE, jobCardPlanToolingKey } from "@/apps/production/modules/shortage/primeItem";
+import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
-import { formatProductionDuration, displayDurationSeconds, sumShownTimeSeconds, useJobCardProductionEstimate } from "@/apps/production/modules/jc/jobCardProductionEstimate";
+import { formatProductionDuration, displayDurationSeconds, sumShownTimeSeconds, useJobCardProductionEstimate, useMachineLiveLoad } from "@/apps/production/modules/jc/jobCardProductionEstimate";
 import JobCardActivityDrawer from "@/apps/production/modules/jc/JobCardActivityDrawer";
+import MergeBreakdown, { MergeSummary } from "@/apps/production/modules/jc/MergeBreakdown";
 import { JOB_CARD_DRAWER_MAX_WIDTH, JOB_CARD_PLAN_RM_EMPTY_EDIT, JOB_CARD_PLAN_RM_EMPTY_VIEW, JOB_CARD_PLAN_TH, JOB_CARD_PLAN_TD, jobCardPlanColgroupWidths, jobCardPlanTableMinWidthClass } from "@/apps/production/modules/jc/jobCardUi.config";
-import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS, PROCESS_STATUS_BADGE, ProcessStatusChips, machineStatusRows, parseProcessPlan } from "@/apps/production/lib/constants/processStatus";
+import { issueQtyKg, parsePlanQty, SHIFT_HOURS } from "@/apps/production/modules/jc/jobCard.config";
+import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS, PROCESS_STATUS_BADGE, ProcessStatusChips, machineStatusRows, parseProcessPlan, fmtMachineLoadSub, fmtNextAvailableDate } from "@/apps/production/lib/constants/processStatus";
 import { fetchMaintainJobcardToolingRequired, toolingBlocksMaintainJobCardSave } from "@/apps/production/lib/helpers/maintainJobCardToolingConfig";
 import { issueRmSelectionMode } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
 import { buildRmOptions, fetchRmWireOptions, getRmWireById, getSuperAdminRowRmColor, mapErpRmItems, rmListHasKey, rmOptionKey } from "@/apps/rmstore/lib/utils/issueRmWireSelect";
@@ -52,18 +55,22 @@ import { productionErpHelpers } from "@/apps/rmstore/lib/services/production";
  */
 
 const MODULE = "production_job_card";
-const SHORTAGE_MODULE = "production_shortage"; // same authorize key as Shortage → Prime Item
 const TABS = [
   { id: "register", label: "Register", icon: CheckCircle2 },
   { id: "pending", label: "Pending Shortage", icon: ClipboardList },
 ];
 const btn = LIST_PAGE_ACTION_CLASS;
-const NOT_APPROVED_TIP = "Shortage not accepted yet — Accept first, then click New";
+const NOT_APPROVED_TIP = "This shortage is not accepted yet. Accept it first, then click New.";
+const JOBWORK_TIP = "This shortage is already accepted. Create the job card from Type → Pending Job Work.";
 const EMPTY = { rows: [], headers: [] };
 const JOB_CARD_STATUSES = ["Pending", "Planning", "Running", "Hold", "Complete"];
 const PAGE_CHUNK = 100;
+/** Stable loader — inline arrow would re-fetch every render (usePrimeItemList deps on `load`). */
+const loadNewShortagePrimeItems = () =>
+  shortageService.getPrimeItems({ statuses: ["pending", "rejected"], wire_list: false });
 
 const yesNoLabel = (v) => (v == null ? "—" : v ? "Yes" : "No");
+const asRows = (rows) => (Array.isArray(rows) ? rows : rows ? [rows] : []);
 
 const STATUS_BADGE = {
   Pending: "bg-amber-50 text-amber-700 border-amber-100",
@@ -130,28 +137,45 @@ const REGISTER_HEADERS = [
     </div>
   ), { width: "300px", sortable: false, copyValue: (row) => itemsText(row.items) }],
   ["Total Qty", "qty", (v) => <span className="font-black text-slate-800 text-[11px] tabular-nums">{Number(v ?? 0).toLocaleString()}</span>, { width: "100px", align: "center" }],
+  RM_REQUIRED_COL,
+  RM_AVAILABLE_COL,
   ["Process Plan", "process_plan", (v) => <span className="text-[10px] text-slate-600 truncate block" title={processPlanText(v)}>{processPlanText(v)}</span>, { width: "260px", sortable: false, copyValue: (row) => processPlanText(row.process_plan) }],
-  /** Process status chips — Super Admin only (same gate as plan Status column). */
+  /** SA only — status chips + BE `machine_load_by_id`. */
   ["Process", "process_chips", (_, row) => {
     const plan = row?.process_plan;
     if (!machineStatusRows(plan).length) return <span className="text-[10px] text-slate-400">—</span>;
-    return <ProcessStatusChips list={plan} />;
-  }, { width: "280px", sortable: false, saOnly: true, copyValue: (row) => machineStatusRows(row.process_plan).map((p) => `${p.machineName || p.processName}:${p.status}`).join(", ") || "—" }],
+    return <ProcessStatusChips list={plan} loadById={row.machine_load_by_id} />;
+  }, {
+    width: "320px",
+    sortable: false,
+    saOnly: true,
+    copyValue: (row) => {
+      const loads = row.machine_load_by_id || {};
+      return machineStatusRows(row.process_plan)
+        .map((p) => {
+          const load = loads[String(p.machineId)] || loads[p.machineId];
+          const sub = fmtMachineLoadSub(load);
+          const base = `${p.machineName || p.processName}:${p.status}`;
+          return sub ? `${base} ${sub}` : base;
+        })
+        .join(", ") || "—";
+    },
+  }],
   ["Shortage Approved", "shortage_approved", (v) => (
     <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
       {v ? "True" : "False"}
     </span>
   ), { width: "130px", copyValue: (row) => (row.shortage_approved ? "True" : "False") }],
-  ["Shortage Remark", "shortage_remark", (v) => <span className="text-[10px] text-slate-600 truncate block" title={v || ""}>{v || "—"}</span>, { width: "180px", sortable: false }],
+  ["Shortage Remark", "shortage_remark", (v) => <span className="text-[10px] text-slate-600 block whitespace-pre-wrap break-words">{v || "—"}</span>, { width: "220px", sortable: false }],
   ["Tooling Approved", "tooling_approved", (v) => (
     <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v === true ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
       {v === true ? "True" : "False"}
     </span>
   ), { width: "130px", copyValue: (row) => (row.tooling_approved === true ? "True" : "False") }],
-  ["Tooling Remark", "tooling_remark", (v) => <span className="text-[10px] text-slate-600 truncate block" title={v || ""}>{v || "—"}</span>, { width: "180px", sortable: false }],
+  ["Tooling Remark", "tooling_remark", (v) => <span className="text-[10px] text-slate-600 block whitespace-pre-wrap break-words">{v || "—"}</span>, { width: "220px", sortable: false }],
   ...auditPair("Tooling", "tooling_by_name", "tooling_at", { hideUnlessNameKey: "tooling_by_name" }),
   ["Status", "status", (v) => <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${STATUS_BADGE[v] || STATUS_BADGE.Pending}`}>{v || "—"}</span>, { width: "100px" }],
-  ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-600 truncate block" title={v || ""}>{v || "—"}</span>, { width: "200px", sortable: false }],
+  ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-600 block whitespace-pre-wrap break-words">{v || "—"}</span>, { width: "240px", sortable: false }],
   ...auditHeaders(["created", "updated"]),
 ];
 
@@ -159,7 +183,7 @@ const registerHeaders = (isSa) => REGISTER_HEADERS.filter((h) => isSa || !h[3]?.
 
 const registerRowClassName = (row) => (row.status === "Pending" ? "[&_td]:bg-amber-50/70" : "");
 
-/** Accept creates stub (docno only). Entry is New until job card no is assigned; then Edit. */
+/** Numbered JC (pjobcardno) — Running / Register Edit. Open stub has docno only. */
 function hasJobCardNo(row) {
   return Boolean(String(row?.job_card_no || "").trim());
 }
@@ -168,8 +192,9 @@ function shortageRowHasSavedJobCard(row) {
   return hasJobCardNo(row);
 }
 
+/** Pending Job Work: open stub (docno) or numbered JC — Edit / View / Delete / Activity. */
 function cardFromShortageRow(row) {
-  if (!row?.docno || !shortageRowHasSavedJobCard(row)) return null;
+  if (!row?.docno) return null;
   return {
     docno: row.docno,
     job_card_no: row.job_card_no,
@@ -185,11 +210,15 @@ export default function JobCardPage() {
   const [tab, setTab] = useState("pending");
   const [opened, setOpened] = useState({ pending: true, register: false });
   const [keys, setKeys] = useState({ shortage: 0, register: 0 });
-  const [exportData, setExportData] = useState({ pending: EMPTY, register: EMPTY });
+  const [exportData, setExportData] = useState({ pending: EMPTY, register: EMPTY, running: EMPTY });
+  const [shortageView, setShortageView] = useState("new"); // new | jobwork | running (Pending Shortage tab → Type)
   const [shortageSelected, setShortageSelected] = useState(null);
+  const [shortageSelectedRows, setShortageSelectedRows] = useState([]);
   const [selectedCard, setSelectedCard] = useState(null);
   const [createItem, setCreateItem] = useState(null);
   const [shortageApproveItem, setShortageApproveItem] = useState(null);
+  const [shortageBulkDecide, setShortageBulkDecide] = useState(null); // { items, intent: "approve"|"reject"|null }
+  const [resetCancelled, setResetCancelled] = useState(null); // cancelled rows → Pending
   const [drawerCard, setDrawerCard] = useState(null);
   const [deleteCard, setDeleteCard] = useState(null);
   const [activityCard, setActivityCard] = useState(null);
@@ -198,34 +227,79 @@ export default function JobCardPage() {
   const reloadKey = (id) => setKeys((k) => ({ ...k, [id]: k[id] + 1 }));
   const setPendingExport = useCallback((d) => setExportData((e) => ({ ...e, pending: d })), []);
   const setRegisterData = useCallback((d) => setExportData((e) => ({ ...e, register: d })), []);
+  const setRunningData = useCallback((d) => setExportData((e) => ({ ...e, running: d })), []);
 
+  const exportKey = tab === "pending" && shortageView === "running" ? "running" : tab;
   const { exporting, handleExport, exportDisabled } = useListPageExport({
-    moduleName: tab === "pending" ? "Job Card Pending Shortage" : "Job Card Register",
-    rows: exportData[tab].rows,
-    headers: exportData[tab].headers,
+    moduleName:
+      exportKey === "register"
+        ? "Job Card Register"
+        : exportKey === "running"
+          ? "Running Job Cards"
+          : shortageView === "new"
+            ? "New Shortage"
+            : "Pending Job Work",
+    rows: exportData[exportKey].rows,
+    headers: exportData[exportKey].headers,
   });
+
+  const changeShortageView = useCallback((v) => {
+    setShortageView(v);
+    setShortageSelected(null);
+    setShortageSelectedRows([]);
+    setSelectedCard(null);
+  }, []);
 
   const openCreate = useCallback((row) => {
     if (!row) return toast.info("Select an accepted prime item first.");
     if (row.status !== "accepted") return toast.info(NOT_APPROVED_TIP);
-    if (shortageRowHasSavedJobCard(row)) {
+    // Existing stub / JC → open it (Pending Job Work Delete/Edit use the same card).
+    if (row.docno) {
       const card = cardFromShortageRow(row);
-      if (!card) return toast.error("Job card link missing — refresh the list.");
-      setDrawerCard({ card, mode: "edit" });
+      if (!card) return toast.error("Job card link not found. Please refresh the list.");
+      setDrawerCard({ card, mode: hasJobCardNo(row) ? "edit" : "new" });
       return;
     }
     setCreateItem(row);
   }, []);
 
-  /** Shortage → Prime Item approve (same API / permission), from a gray pending row. */
-  const openShortageApprove = useCallback(
-    (row) => {
-      if (!canAccess(SHORTAGE_MODULE, "authorize").allowed) return;
-      if (!row) return toast.info("Select a prime item first.");
-      if (row.status !== "pending") return toast.info("Already accepted — click New to create the job card.");
-      setShortageApproveItem(row);
+  const pendingShortageRows = useCallback(
+    (rows) => asRows(rows).filter((r) => r?.status === "pending" && !r?.job_card_no),
+    []
+  );
+  const openShortageReset = useCallback(
+    (rowOrRows) => {
+      if (!canAccess(MODULE, "authorize").allowed) return;
+      const rejected = asRows(rowOrRows).filter((r) => r?.status === "rejected");
+      if (!rejected.length) return toast.info("Select a cancelled New Shortage item to delete.");
+      setResetCancelled(rejected);
     },
     [canAccess]
+  );
+
+  const onShortageSelectionChange = useCallback((payload) => {
+    if (payload && typeof payload === "object" && "row" in payload) {
+      setShortageSelected(payload.row || null);
+      setShortageSelectedRows(Array.isArray(payload.rows) ? payload.rows : payload.row ? [payload.row] : []);
+      return;
+    }
+    setShortageSelected(payload || null);
+    setShortageSelectedRows(payload ? [payload] : []);
+  }, []);
+
+  /** Shortage authorize — one toolbar Approve opens Accept / Reject (and Merge when single). */
+  const openShortageApprove = useCallback(
+    (rowOrRows) => {
+      if (!canAccess(MODULE, "authorize").allowed) return;
+      const pending = pendingShortageRows(rowOrRows);
+      if (!pending.length) return toast.info("Select a pending New Shortage item.");
+      if (pending.length === 1) {
+        setShortageApproveItem(pending[0]);
+        return;
+      }
+      setShortageBulkDecide({ items: pending });
+    },
+    [canAccess, pendingShortageRows]
   );
 
   const openCard = useCallback((card, mode) => {
@@ -238,7 +312,10 @@ export default function JobCardPage() {
     setOpened((o) => ({ ...o, [id]: true }));
     if (id === "pending") setSelectedCard(null);
     // Don't reload Register on every tab focus — Refresh button / mutations bump keys.register.
-    if (id === "register") setShortageSelected(null);
+    if (id === "register") {
+      setShortageSelected(null);
+      setShortageSelectedRows([]);
+    }
   };
 
   // Open from Job Card Board: ?docno=1&mode=view|edit  or  ?tab=pending
@@ -251,7 +328,10 @@ export default function JobCardPage() {
 
     if (tabParam === "pending" || tabParam === "register") {
       showTab(tabParam);
-      if (tabParam === "pending") toast.info("Select an approved shortage, then click New.");
+      if (tabParam === "pending") {
+        // Default Type = New Shortage when any pending exists (cascade handles empty).
+        setShortageView("new");
+      }
     } else if (docno) {
       showTab("register");
       openCard({ docno: Number(docno) }, mode);
@@ -260,12 +340,25 @@ export default function JobCardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const modalOpen = Boolean(createItem || shortageApproveItem || drawerCard || deleteCard || activityCard);
+  const modalOpen = Boolean(
+    createItem || shortageApproveItem || shortageBulkDecide || resetCancelled || drawerCard || deleteCard || activityCard
+  );
   const onPending = tab === "pending";
-  const onRegister = tab === "register";
+  const onRunning = onPending && shortageView === "running";
+  const onNewShortage = onPending && shortageView === "new";
+  const onJobwork = onPending && shortageView === "jobwork";
+  /** Register + Running Jobcard share the job-card actions (selectedCard). */
+  const onRegister = tab === "register" || onRunning;
   const pendingCard = cardFromShortageRow(shortageSelected);
   const registerHasJobCardNo = hasJobCardNo(selectedCard);
-  const canShortageApproveSelected = Boolean(shortageSelected?.status === "pending" && !shortageSelected?.job_card_no);
+  const selectedShortage = shortageSelectedRows.length ? shortageSelectedRows : shortageSelected;
+  const shortagePendingSelection = useMemo(() => pendingShortageRows(selectedShortage), [pendingShortageRows, selectedShortage]);
+  const shortageRejectedSelection = useMemo(
+    () => asRows(selectedShortage).filter((r) => r?.status === "rejected"),
+    [selectedShortage]
+  );
+  const canShortageApproveSelected = shortagePendingSelection.length > 0;
+  const canShortageResetSelected = onNewShortage && shortageRejectedSelection.length > 0;
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -275,19 +368,19 @@ export default function JobCardPage() {
             tabs={<ImsSegmentedTabs active={tab} onChange={showTab} tabs={TABS} />}
             actions={
               <>
-                {onPending ? (
+                {onPending && !onRunning ? (
                   <>
                     <ListPageAddButton
                       module={MODULE}
-                      disabled={shortageSelected?.status !== "accepted" || shortageRowHasSavedJobCard(shortageSelected)}
+                      disabled={!onJobwork || shortageSelected?.status !== "accepted" || shortageRowHasSavedJobCard(shortageSelected)}
                       onClick={() => openCreate(shortageSelected)}
                     />
                     <ListPageEditButton
                       module={MODULE}
                       icon={Edit3}
-                      disabled={!pendingCard}
+                      disabled={!pendingCard || !hasJobCardNo(pendingCard)}
                       record={pendingCard}
-                      onClick={() => pendingCard && openCard(pendingCard, "edit")}
+                      onClick={() => pendingCard && hasJobCardNo(pendingCard) && openCard(pendingCard, "edit")}
                     />
                     <ListPageViewButton
                       module={MODULE}
@@ -304,30 +397,37 @@ export default function JobCardPage() {
                       disabled={!pendingCard}
                       record={pendingCard}
                       onClick={() => {
-                        if (!pendingCard) return toast.info("Select a row with a job card first.");
+                        if (!pendingCard) return toast.info("Select a row that has a job card.");
                         setActivityCard(pendingCard);
                       }}
                       className={`${LIST_PAGE_OUTLINE_ACTION} text-slate-600`}
                     />
-                    <ListPageDeleteButton
-                      module={MODULE}
-                      disabled={!pendingCard}
-                      onClick={() => {
-                        if (!pendingCard) return toast.info("Select a row with a job card first.");
-                        setDeleteCard(pendingCard);
-                      }}
-                    />
-                    <ActionButton
-                      module={SHORTAGE_MODULE}
-                      action="authorize"
-                      variant="outline"
-                      label="Accept / Reject"
-                      icon={CheckCircle}
-                      disabled={!canShortageApproveSelected}
-                      record={shortageSelected}
-                      onClick={() => openShortageApprove(shortageSelected)}
-                      className={`${LIST_PAGE_OUTLINE_ACTION} text-emerald-600`}
-                    />
+                    {onNewShortage ? (
+                      <ActionButton
+                        module={MODULE}
+                        action="authorize"
+                        variant="danger"
+                        label="Delete"
+                        icon={Trash2}
+                        disabled={!canShortageResetSelected}
+                        record={shortageRejectedSelection[0] || shortageSelected}
+                        onClick={() => openShortageReset(shortageRejectedSelection)}
+                        title="Delete cancelled item → back to Pending (Accept / Reject again)"
+                        className={LIST_PAGE_DANGER_ACTION}
+                      />
+                    ) : (
+                      <ListPageDeleteButton
+                        module={MODULE}
+                        disabled={!pendingCard}
+                        onClick={() => {
+                          if (!pendingCard) {
+                            return toast.info("Select an accepted row that already has a job card (stub or numbered).");
+                          }
+                          setDeleteCard(pendingCard);
+                        }}
+                        title="Delete job card — frees shortage back to Pending Job Work / New Shortage"
+                      />
+                    )}
                   </>
                 ) : null}
 
@@ -338,7 +438,7 @@ export default function JobCardPage() {
                       disabled={!selectedCard || registerHasJobCardNo}
                       onClick={() => {
                         if (!selectedCard) return toast.info("Select a job card first.");
-                        if (registerHasJobCardNo) return toast.info("Job card already assigned — use Edit.");
+                        if (registerHasJobCardNo) return toast.info("Job card number is already assigned. Use Edit instead.");
                         openCard(selectedCard, "new");
                       }}
                     />
@@ -348,6 +448,26 @@ export default function JobCardPage() {
                       disabled={!selectedCard || !registerHasJobCardNo}
                       record={selectedCard}
                       onClick={() => openCard(selectedCard, "edit")}
+                    />
+                    <ListPageApproveButton
+                      module={MODULE}
+                      variant="outline"
+                      disabled={!selectedCard}
+                      record={selectedCard}
+                      onClick={() => {
+                        if (!selectedCard) return toast.info("Select a job card first.");
+                        openCard(selectedCard, registerHasJobCardNo ? "edit" : "new");
+                      }}
+                      title="Approve / authorize plan (Ctrl+A)"
+                      className={`${LIST_PAGE_OUTLINE_ACTION} text-emerald-600`}
+                    />
+                    <ListPageDeleteButton
+                      module={MODULE}
+                      disabled={!selectedCard}
+                      onClick={() => {
+                        if (!selectedCard) return toast.info("Select a job card first.");
+                        setDeleteCard(selectedCard);
+                      }}
                     />
                     <ListPageViewButton
                       module={MODULE}
@@ -369,15 +489,27 @@ export default function JobCardPage() {
                       }}
                       className={`${LIST_PAGE_OUTLINE_ACTION} text-slate-600`}
                     />
-                    <ListPageDeleteButton
-                      module={MODULE}
-                      disabled={!selectedCard}
-                      onClick={() => {
-                        if (!selectedCard) return toast.info("Select a job card first.");
-                        setDeleteCard(selectedCard);
-                      }}
-                    />
                   </>
+                ) : null}
+
+                {/* Approve — opens Accept / Reject drawer (multi-select supported); Ctrl+A */}
+                {onPending ? (
+                  <ActionButton
+                    module={MODULE}
+                    action="authorize"
+                    variant="outline"
+                    label="Approve"
+                    icon={CheckCircle}
+                    disabled={!onNewShortage || !canShortageApproveSelected}
+                    record={shortagePendingSelection[0] || shortageSelected}
+                    onClick={() => openShortageApprove(shortagePendingSelection)}
+                    title={
+                      shortagePendingSelection.length > 1
+                        ? `Approve ${shortagePendingSelection.length} selected (Ctrl+A)`
+                        : "Approve (Ctrl+A)"
+                    }
+                    className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
+                  />
                 ) : null}
 
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-0.5 shrink-0" />
@@ -395,23 +527,46 @@ export default function JobCardPage() {
           />
         </ListPageToolbar>
 
-        <div className={onPending ? "contents" : "hidden"}>
-          <ShortageTab
-            refreshKey={keys.shortage}
-            active={onPending && !modalOpen}
+        {/* Keep ShortageTab mounted on Pending tab so pending count can force New Shortage default. */}
+        {onPending ? (
+          <div className={onRunning ? "hidden" : "contents"}>
+            <ShortageTab
+              view={shortageView === "running" ? "jobwork" : shortageView}
+              onViewChange={changeShortageView}
+              refreshKey={keys.shortage}
+              // Pause cascade while Running is shown — remapped view stays "jobwork" and would re-toast.
+              active={!modalOpen && !onRunning}
+              viewMode={viewMode}
+              onDataChange={onRunning ? undefined : setPendingExport}
+              onSelectionChange={onShortageSelectionChange}
+              onOpenCreate={openCreate}
+              onOpenShortageApprove={openShortageApprove}
+              onOpenShortageReset={openShortageReset}
+              onDeleteJobCard={setDeleteCard}
+            />
+          </div>
+        ) : null}
+        {onRunning ? (
+          <RegisterTab
+            refreshKey={keys.register}
+            active={!modalOpen}
             viewMode={viewMode}
-            onDataChange={setPendingExport}
-            onSelectionChange={setShortageSelected}
-            onOpenCreate={openCreate}
-            onOpenShortageApprove={openShortageApprove}
+            onDataChange={setRunningData}
+            selectedCard={selectedCard}
+            onSelectCard={setSelectedCard}
+            onOpenCard={openCard}
+            onDeleteCard={setDeleteCard}
+            statusOnly="Running"
+            typeView={shortageView}
+            onViewChange={changeShortageView}
           />
-        </div>
+        ) : null}
 
         {opened.register ? (
-          <div className={onRegister ? "contents" : "hidden"}>
+          <div className={tab === "register" ? "contents" : "hidden"}>
             <RegisterTab
               refreshKey={keys.register}
-              active={onRegister && !modalOpen}
+              active={tab === "register" && !modalOpen}
               viewMode={viewMode}
               onDataChange={setRegisterData}
               selectedCard={selectedCard}
@@ -442,7 +597,23 @@ export default function JobCardPage() {
           onSaved={() => {
             setShortageApproveItem(null);
             setShortageSelected(null);
+            setShortageSelectedRows([]);
             reloadKey("shortage");
+            reloadKey("register"); // Merge changes an existing job card's qty
+          }}
+        />
+      ) : null}
+
+      {shortageBulkDecide?.items?.length ? (
+        <BulkShortageDecideDrawer
+          items={shortageBulkDecide.items}
+          onClose={() => setShortageBulkDecide(null)}
+          onSaved={() => {
+            setShortageBulkDecide(null);
+            setShortageSelected(null);
+            setShortageSelectedRows([]);
+            reloadKey("shortage");
+            reloadKey("register");
           }}
         />
       ) : null}
@@ -459,6 +630,7 @@ export default function JobCardPage() {
           onSaved={() => {
             setDrawerCard(null);
             setSelectedCard(null);
+            setShortageSelected(null);
             reloadKey("register");
             reloadKey("shortage");
           }}
@@ -484,36 +656,212 @@ export default function JobCardPage() {
           warningMessage="Deleting frees the linked shortage entries so they can be used on a new job card."
         />
       ) : null}
+
+      {resetCancelled?.length ? (
+        <DeleteModal
+          item={resetCancelled[0]}
+          onClose={() => setResetCancelled(null)}
+          onSuccess={() => {
+            setResetCancelled(null);
+            setShortageSelected(null);
+            setShortageSelectedRows([]);
+            reloadKey("shortage");
+          }}
+          service={{
+            delete: async () => {
+              const res = await shortageService.resetPrimeItems(resetCancelled.map((r) => r.prime_key).filter(Boolean));
+              if (res?.success === false) throw new Error(res?.message || "Reset failed.");
+            },
+          }}
+          entityLabel="Cancelled shortage"
+          idKey="prime_key"
+          titleKey="prime_item_code"
+          tone="pending"
+          title="Move to Pending"
+          confirmButtonLabel="Move to Pending"
+          confirmPrompt={
+            <>
+              Move <span className="font-semibold text-slate-800">&quot;{resetCancelled[0]?.prime_item_code}&quot;</span> back
+              to Pending?
+            </>
+          }
+          successMessage="Moved to Pending — Accept or Reject again."
+          warningMessage="Puts the item back to Pending so you can Accept or Reject again."
+        />
+      ) : null}
     </div>
   );
 }
 
 /* ───────────── Shortage tab (create source) ───────────── */
 
-const SHORTAGE_DECISION_OPTIONS = [
-  { label: "All", value: "all" },
+/**
+ * Type / Decision filters are **frontend-only** (no API status/type params).
+ *   New Shortage       — only not-yet-accepted (pending / cancelled)
+ *   Pending Job Work   — accepted shortage, no JC no yet
+ *   Running Job Card   — Register filter (Running)
+ * Default Type cascade (ignore search text):
+ *   New Shortage (pending) → if empty → Pending Job Work → if empty → Running Job Card.
+ */
+const SHORTAGE_VIEW_OPTIONS = [
+  { label: "New Shortage", value: "new" },
+  { label: "Pending Job Work", value: "jobwork" },
+  { label: "Running Job Card", value: "running" },
+];
+/** Decision filter options — FE only; native dropdown (server/white like before). */
+const DECISION_FILTER_OPTIONS = [
   { label: "Pending", value: "pending" },
   { label: "Accepted", value: "accepted" },
-  { label: "Rejected", value: "rejected" },
+  { label: "Cancelled", value: "rejected" },
 ];
+/** New Shortage row tint (same as Shortage Prime Item): pending yellow · cancelled red. */
+const NEW_SHORTAGE_ROW_TONE = {
+  pending: "[&_td]:bg-amber-50/70",
+  accepted: "[&_td]:bg-emerald-50/30",
+  rejected: "[&_td]:bg-rose-50/30",
+};
+const shortageTypeFilter = (value) => ({
+  label: "Type",
+  key: "view",
+  value,
+  options: SHORTAGE_VIEW_OPTIONS,
+  preserveOrder: true,
+  variant: "quick", // FE-only Type switch — same indigo box as Search
+});
 
-function ShortageTab({ refreshKey, active, viewMode, onDataChange, onSelectionChange, onOpenCreate, onOpenShortageApprove }) {
+function ShortageTab({
+  view,
+  onViewChange,
+  refreshKey,
+  active,
+  viewMode,
+  onDataChange,
+  onSelectionChange,
+  onOpenCreate,
+  onOpenShortageApprove,
+  onOpenShortageReset,
+  onDeleteJobCard,
+}) {
   const canAccess = useCanAccess();
-  const [approval, setApproval] = useState("all");
-  const list = usePrimeItemList({
-    load: jobCardService.getPendingShortage,
+  const isNew = view === "new";
+  const [approval, setApproval] = useState("pending"); // New Shortage: pending | rejected only
+  /** Last auto Type jump: "" | "jobwork" | "running" — avoids repeat toasts / loops. */
+  const autoCascadeRef = useRef("");
+  // New Shortage never lists accepted — those belong on Pending Job Work.
+  const newListStatus = approval === "rejected" ? "rejected" : "pending";
+
+  // Prefetch both lists so Type switches instantly on the frontend.
+  // New Shortage: pending+rejected · no RM wire / Tooling cols (Status last).
+  const newList = usePrimeItemList({
+    load: loadNewShortagePrimeItems,
     refreshKey,
-    status: approval,
+    status: newListStatus,
     showRemark: false,
+    showRm: false,
+    showTooling: false,
     pendingTip: NOT_APPROVED_TIP,
     jobCard: true,
-    onDataChange,
+    hideNumberedJobCards: false,
+    defaultSort: { sortKey: "latest_id", sortDir: "desc" },
+    multiSelect: true,
+    onDataChange: isNew ? onDataChange : undefined,
   });
-  const { selectedRow } = list;
+  const jobList = usePrimeItemList({
+    load: jobCardService.getPendingShortage,
+    refreshKey,
+    status: "accepted",
+    showRemark: false,
+    showRm: true,
+    showTooling: true,
+    pendingTip: NOT_APPROVED_TIP,
+    jobCard: true,
+    hideNumberedJobCards: true,
+    defaultSort: { sortKey: "prime_item_code", sortDir: "asc" },
+    multiSelect: false, // Pending Job Work — one row at a time
+    onDataChange: !isNew ? onDataChange : undefined,
+  });
+  const list = isNew ? newList : jobList;
+  const { selectedRow, selectedRows } = list;
+
+  const pendingNewCount = useMemo(
+    () => (newList.rows || []).filter((r) => r?.status === "pending").length,
+    [newList.rows]
+  );
+  const jobworkCount = useMemo(
+    () =>
+      (jobList.rows || []).filter(
+        (r) =>
+          r?.status === "accepted" && !String(r?.job_card_no || r?.pjobcardno || "").trim()
+      ).length,
+    [jobList.rows]
+  );
+
+  // Re-entering from Running (active false→true) — allow a fresh cascade from the chosen Type.
+  const wasCascadeActive = useRef(false);
+  useEffect(() => {
+    if (active && !wasCascadeActive.current) autoCascadeRef.current = "";
+    wasCascadeActive.current = active;
+  }, [active]);
+
+  // Default cascade only — never clobber a manual Type/Decision choice.
+  useEffect(() => {
+    if (!active) return;
+    if (newList.loading || newList.error) return;
+
+    // Any pending → keep/return to New Shortage only when we auto-left an empty New list.
+    if (pendingNewCount > 0) {
+      const autoLeftNew =
+        autoCascadeRef.current === "jobwork" || autoCascadeRef.current === "running";
+      autoCascadeRef.current = "";
+      if (autoLeftNew && view !== "new") {
+        setApproval("pending");
+        onViewChange("new");
+      }
+      return;
+    }
+
+    // Empty New Shortage (Pending decision only) → Job Work.
+    if (view === "new" && newListStatus === "pending") {
+      if (autoCascadeRef.current === "jobwork" || autoCascadeRef.current === "running") return;
+      autoCascadeRef.current = "jobwork";
+      toast.info("No new shortage — showing Pending Job Work.");
+      setApproval("accepted");
+      onViewChange("jobwork");
+      return;
+    }
+
+    // Empty Job Work → Running.
+    if (view === "jobwork") {
+      if (jobList.loading || jobList.error) return;
+      if (jobworkCount > 0) return;
+      if (autoCascadeRef.current === "running") return;
+      autoCascadeRef.current = "running";
+      toast.info("No pending job work — showing Running Job Card.");
+      onViewChange("running");
+    }
+  }, [
+    active,
+    view,
+    newListStatus,
+    newList.loading,
+    newList.error,
+    pendingNewCount,
+    jobList.loading,
+    jobList.error,
+    jobworkCount,
+    onViewChange,
+  ]);
 
   useEffect(() => {
-    onSelectionChange(selectedRow);
-  }, [selectedRow, onSelectionChange]);
+    onSelectionChange({ row: selectedRow, rows: selectedRows });
+  }, [selectedRow, selectedRows, onSelectionChange]);
+
+  const pendingSelected = useMemo(
+    () => (selectedRows || []).filter((r) => r?.status === "pending" && !r?.job_card_no),
+    [selectedRows]
+  );
+  const rejectedSelected = useMemo(() => (selectedRows || []).filter((r) => r?.status === "rejected"), [selectedRows]);
+  const canAuth = () => canAccess(MODULE, "authorize").allowed;
 
   const { tableHotkeyProps } = useListDrawerHotkeys({
     module: MODULE,
@@ -521,36 +869,105 @@ function ShortageTab({ refreshKey, active, viewMode, onDataChange, onSelectionCh
     selectedId: list.selected,
     getSelectedRow: () => selectedRow,
     openAdd: () => onOpenCreate(selectedRow),
-    canOpenNew: () => selectedRow?.status === "accepted" && !shortageRowHasSavedJobCard(selectedRow),
-    newBlockedMessage: NOT_APPROVED_TIP,
+    canOpenNew: () => !isNew && selectedRow?.status === "accepted" && !shortageRowHasSavedJobCard(selectedRow),
+    newBlockedMessage: isNew ? JOBWORK_TIP : NOT_APPROVED_TIP,
     openEdit: (row) => {
       const c = cardFromShortageRow(row);
       if (c) onOpenCreate(row);
     },
-    canEditSelection: () => Boolean(cardFromShortageRow(selectedRow)),
-    // Shortage authorize (not job-card authorize) — same power as Prime Item Approve
-    openApprove: (row) => onOpenShortageApprove(row),
-    getAuthorizeAccess: () => canAccess(SHORTAGE_MODULE, "authorize"),
-    canApproveSelection: () => selectedRow?.status === "pending",
-    approveBlockedMessage: "Select a Pending prime item first.",
+    canEditSelection: () => !isNew && Boolean(cardFromShortageRow(selectedRow)),
+    openApprove: isNew ? () => onOpenShortageApprove(pendingSelected.length ? pendingSelected : selectedRow) : null,
+    getAuthorizeAccess: () => canAccess(MODULE, "authorize"),
+    canApproveSelection: () => Boolean(isNew && pendingSelected.length),
+    approveBlockedMessage: "Select pending New Shortage item(s) to approve (Ctrl+A).",
+    onApproveBlocked: () => toast.info("Select pending New Shortage item(s) to approve (Ctrl+A)."),
+    openDelete: isNew
+      ? (row) => onOpenShortageReset(rejectedSelected.length ? rejectedSelected : row)
+      : (row) => {
+          const c = cardFromShortageRow(row);
+          if (c) onDeleteJobCard?.(c);
+          else toast.info("Select a row that already has a job card (stub or numbered).");
+        },
+    canDeleteSelection: () =>
+      isNew ? Boolean(rejectedSelected.length && canAuth()) : Boolean(cardFromShortageRow(selectedRow)),
+    deleteBlockedMessage: isNew
+      ? "Select cancelled New Shortage item(s) to delete (back to Pending)."
+      : "Select a Pending Job Work row that already has a job card to delete.",
   });
+
+  const applyShortageFilters = (data = {}) => {
+    // Manual Type/Decision — allow cascade again only after a fresh empty New check.
+    autoCascadeRef.current = "";
+    const hasView = SHORTAGE_VIEW_OPTIONS.some((o) => o.value === data.view);
+    const hasDecision = PRIME_STATUS_OPTIONS.some((o) => o.value === data.approval);
+    const pickedView = hasView ? data.view : view;
+    const pickedDecision = hasDecision ? data.approval : approval;
+    const shownDecision = isNew ? (approval === "rejected" ? "rejected" : "pending") : "accepted";
+    const viewChanged = hasView && String(data.view) !== String(view);
+    const decisionChanged = hasDecision && String(data.approval) !== String(shownDecision);
+
+    let nextView = view;
+    let nextApproval = approval;
+
+    // Prefer the control the user actually changed (extras always send both keys).
+    if (decisionChanged) {
+      if (pickedDecision === "accepted") {
+        nextView = "jobwork";
+        nextApproval = "accepted";
+      } else {
+        nextView = "new";
+        nextApproval = pickedDecision === "rejected" ? "rejected" : "pending";
+      }
+    } else if (viewChanged) {
+      if (pickedView === "running") {
+        nextView = "running";
+        nextApproval = "accepted";
+      } else if (pickedView === "jobwork") {
+        nextView = "jobwork";
+        nextApproval = "accepted";
+      } else {
+        nextView = "new";
+        nextApproval = "pending";
+      }
+    }
+
+    setApproval(nextApproval);
+    if (nextView !== view) onViewChange(nextView);
+    newList.resetView();
+    jobList.resetView();
+    newList.clearSelection?.();
+    jobList.clearSelection?.();
+  };
 
   return (
     <>
       <ListPageFilterStrip>
         <DateRangeFilter
           showDate={false}
-          extraFilters={[{ label: "Decision", key: "approval", value: approval, options: SHORTAGE_DECISION_OPTIONS, preserveOrder: true }]}
+          showSearchButton={false}
+          applyExtrasOnChange
+          extraFilters={[
+            shortageTypeFilter(view),
+            {
+              label: "Decision",
+              key: "approval",
+              value: isNew ? (approval === "rejected" ? "rejected" : "pending") : "accepted",
+              options: DECISION_FILTER_OPTIONS,
+              preserveOrder: true,
+              variant: "quick", // FE-only Decision — same indigo box as Search
+            },
+          ]}
           applyOnSearchEnter={false}
           searchVariant="quick"
-          onApply={(data) => {
-            setApproval(data.approval || "all");
-            list.resetView();
-          }}
+          onApply={applyShortageFilters}
           onReset={() => {
-            list.setSearch("");
-            setApproval("all");
-            list.resetView();
+            autoCascadeRef.current = "";
+            newList.setSearch("");
+            jobList.setSearch("");
+            setApproval("pending");
+            newList.resetView();
+            jobList.resetView();
+            onViewChange("new");
           }}
           searchValue={list.search}
           onSearchChange={list.setSearch}
@@ -567,16 +984,24 @@ function ShortageTab({ refreshKey, active, viewMode, onDataChange, onSelectionCh
           onRowDoubleClick={(row) => {
             list.setSelected(row.id);
             if (row.status === "pending") {
-              if (canAccess(SHORTAGE_MODULE, "authorize").allowed) onOpenShortageApprove(row);
+              if (canAccess(MODULE, "authorize").allowed) onOpenShortageApprove(row);
               else toast.info(NOT_APPROVED_TIP);
+            } else if (isNew) {
+              toast.info(JOBWORK_TIP);
             } else {
               onOpenCreate(row);
             }
           }}
-          getRowClassName={(row) => (row.status === "accepted" ? "" : "opacity-60 [&_td]:bg-slate-100 [&_td]:text-slate-500")}
+          getRowClassName={(row) => (isNew ? NEW_SHORTAGE_ROW_TONE[row.status] || "" : "")}
           emptyIcon={ClipboardList}
-          emptyMessage={list.error ? "Could not load pending shortage" : "No pending shortage"}
-          emptySubMessage={list.error ? `${list.error} — use the refresh button to try again.` : "No rows match the filter, or accepted items already have a job card (see Register)."}
+          emptyMessage={list.error ? "Could not load the shortage list" : isNew ? "No new shortage" : "No pending job work"}
+          emptySubMessage={
+            list.error
+              ? `${list.error}. Click Refresh to try again.`
+              : isNew
+                ? "No shortage matches the selected filters."
+                : "Accepted shortages appear here. Items that already have a job card are under Running Job Card or Register."
+          }
         />
       </div>
 
@@ -585,31 +1010,412 @@ function ShortageTab({ refreshKey, active, viewMode, onDataChange, onSelectionCh
   );
 }
 
-/** Same UI + APIs as Shortage → Prime Item Approve / Reject. */
+/** New Shortage decisions — `call(primeKey, remark, target, planqty)`; add a decision = add one entry. */
 const SHORTAGE_DECIDE = {
   approve: {
     label: "Accept",
+    forceLabel: "Create Separate",
     icon: CheckCircle,
-    pick: "border-emerald-600 bg-emerald-50 text-emerald-700",
-    idle: "border-emerald-300 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-50",
-    call: shortageService.approvePrimeItems,
+    // Selected = solid fill; idle = muted so pick/unpick is obvious.
+    pick: "border-emerald-700 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-600/40",
+    idle: "border-slate-200 bg-white text-slate-500 hover:border-emerald-400 hover:text-emerald-700 hover:bg-emerald-50",
+    // force_new when Create Separate while same item already has an open JC (SA / special only).
+    call: (key, note, _target, planqty, forceNew = false) =>
+      shortageService.approvePrimeItems([key], note, null, planqty, Boolean(forceNew)),
+  },
+  merge: {
+    label: "Merge",
+    icon: GitMerge,
+    pick: "border-indigo-700 bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-600/40",
+    idle: "border-slate-200 bg-white text-slate-500 hover:border-indigo-400 hover:text-indigo-700 hover:bg-indigo-50",
+    call: (key, note, target, planqty) => shortageService.approvePrimeItems([key], note, target.docno, planqty),
   },
   reject: {
     label: "Reject",
     icon: XCircle,
-    pick: "border-rose-600 bg-rose-50 text-rose-700",
-    idle: "border-rose-300 bg-rose-50/70 text-rose-700 hover:bg-rose-50",
-    call: shortageService.rejectPrimeItems,
+    pick: "border-rose-700 bg-rose-600 text-white shadow-sm ring-2 ring-rose-600/40",
+    idle: "border-slate-200 bg-white text-slate-500 hover:border-rose-400 hover:text-rose-700 hover:bg-rose-50",
+    call: (key, note) => shortageService.rejectPrimeItems([key], note),
   },
 };
 const BTN_REJECT =
   "shrink-0 min-w-[140px] px-6 py-2.5 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-all inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-100 disabled:opacity-50";
 
-function ShortageApproveDrawer({ item, onClose, onSaved }) {
+const GATE_BADGE = {
+  merge: { text: "MERGE", cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+  open: { text: "OPEN JC", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+  stale: { text: "REFRESH", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+  error: { text: "CHECK", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+};
+
+const jcLabel = (row, prefix) => `${prefix} ${row?.pjobcardno || `#${row?.docno}`}${row?.status ? ` (${row.status})` : ""}`;
+
+/** Map merge-target API → gate { kind, label } for one prime. */
+async function loadBulkGate(primeKey) {
+  try {
+    const res = await shortageService.getPrimeMergeTarget(primeKey);
+    const data = res?.data;
+    const shaped = data && typeof data === "object" && ("merge" in data || "open_jc" in data);
+    const merge = shaped ? data.merge : data;
+    const openJc = shaped ? data.open_jc : null;
+    const pendingCount = Number(data?.pending_count);
+    if (Number.isFinite(pendingCount) && pendingCount <= 0) {
+      return { kind: "stale", label: "Already processed — refresh" };
+    }
+    if (merge) return { kind: "merge", label: jcLabel(merge, "Merge") };
+    if (openJc) return { kind: "open", label: jcLabel(openJc, "Open JC") };
+    return { kind: "ok", label: "Ready" };
+  } catch (err) {
+    return { kind: "error", label: err?.message || "Check failed" };
+  }
+}
+
+function BulkGateBadge({ gate }) {
+  const meta = GATE_BADGE[gate?.kind];
+  if (!meta) return null;
+  return (
+    <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase border ${meta.cls}`} title={gate.label}>
+      {meta.text}
+    </span>
+  );
+}
+
+/**
+ * Bulk Accept / Reject — Merge / Open JC labelled; Accept skips them (one-by-one).
+ * Reject needs remark; Accept does not.
+ */
+function BulkShortageDecideDrawer({ items, onClose, onSaved }) {
+  const list = useMemo(() => {
+    const seen = new Set();
+    return (Array.isArray(items) ? items : []).filter((r) => {
+      const key = String(r?.prime_key || "");
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [items]);
+  const keys = useMemo(() => list.map((r) => r.prime_key).filter(Boolean), [list]);
+  const clashCodes = useMemo(() => {
+    const counts = {};
+    for (const r of list) {
+      const c = String(r.prime_item_code || "").toUpperCase();
+      if (c) counts[c] = (counts[c] || 0) + 1;
+    }
+    return new Set(Object.keys(counts).filter((c) => counts[c] > 1));
+  }, [list]);
+
   const [type, setType] = useState(null);
   const [remark, setRemark] = useState("");
   const [saving, setSaving] = useState(false);
-  if (!item) return null;
+  const [gateLoading, setGateLoading] = useState(true);
+  const [gateByKey, setGateByKey] = useState({});
+  const saveLock = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    setGateLoading(true);
+    setGateByKey({});
+    (async () => {
+      const next = {};
+      for (let i = 0; i < keys.length; i += 8) {
+        if (!live) return;
+        const chunk = await Promise.all(
+          keys.slice(i, i + 8).map(async (k) => [k, await loadBulkGate(k)])
+        );
+        for (const [k, gate] of chunk) next[k] = gate;
+        if (live) setGateByKey({ ...next });
+      }
+      if (live) setGateLoading(false);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [keys]);
+
+  const acceptKeys = useMemo(() => keys.filter((k) => gateByKey[k]?.kind === "ok"), [keys, gateByKey]);
+  const skippedRows = useMemo(
+    () => list.filter((r) => gateByKey[r.prime_key]?.kind && gateByKey[r.prime_key].kind !== "ok"),
+    [list, gateByKey]
+  );
+  const skipSummary = useMemo(() => {
+    let merge = 0;
+    let other = 0;
+    for (const r of skippedRows) {
+      if (gateByKey[r.prime_key]?.kind === "merge") merge += 1;
+      else other += 1;
+    }
+    return { merge, other };
+  }, [skippedRows, gateByKey]);
+
+  if (!list.length) return null;
+
+  const close = () => !saving && onClose();
+  const remarkRequired = type === "reject";
+  const remarkMissing = remarkRequired && !remark.trim();
+  const saveClass = type === "reject" ? BTN_REJECT : type ? IMS_DRAWER_BTN_APPROVE : `${IMS_DRAWER_BTN_APPROVE} opacity-50`;
+  const acceptBlocked = type === "approve" && (gateLoading || !acceptKeys.length);
+  const saveLabel =
+    type === "reject"
+      ? `Reject ${keys.length}`
+      : type === "approve"
+        ? skippedRows.length
+          ? `Accept ${acceptKeys.length} (skip ${skippedRows.length})`
+          : `Accept ${acceptKeys.length}`
+        : "Save";
+
+  const submit = async () => {
+    if (saving || saveLock.current) return;
+    if (!type) return toast.error("Select Accept or Reject.");
+    if (remarkMissing) return toast.error("Remark is required to reject.");
+    const submitKeys = type === "approve" ? acceptKeys : keys;
+    if (!submitKeys.length) {
+      return toast.error(
+        type === "approve" ? "No items ready for bulk Accept. Handle Merge / Open JC one at a time." : "No items selected."
+      );
+    }
+    saveLock.current = true;
+    setSaving(true);
+    try {
+      const note = remark.trim() || undefined;
+      const res =
+        type === "approve"
+          ? await shortageService.approvePrimeItems(submitKeys, note)
+          : await shortageService.rejectPrimeItems(submitKeys, note);
+      if (res?.success === false) throw new Error(res?.message);
+      if (type === "reject") {
+        toast.success(`Rejected ${submitKeys.length}.`);
+      } else if (!skippedRows.length) {
+        toast.success(`Accepted ${submitKeys.length}.`);
+      } else {
+        const codes = skippedRows
+          .map((r) => r.prime_item_code || r.prime_key || "—")
+          .slice(0, 8)
+          .join(", ");
+        const more = skippedRows.length > 8 ? ` +${skippedRows.length - 8}` : "";
+        toast.warning(`Accepted ${submitKeys.length} of ${keys.length}. Skipped: ${codes}${more}.`);
+      }
+      onSaved();
+    } catch (err) {
+      const msg = String(err?.message || "Action failed.");
+      toast.error(/no pending shortage/i.test(msg) ? `${msg} Refresh and try again.` : msg);
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Drawer
+      isOpen
+      onClose={close}
+      onSubmit={() => void submit()}
+      title="Accept / Reject Prime Items"
+      description={`${list.length} selected · Accept skips Merge / Open JC`}
+      maxWidth="max-w-2xl"
+      footer={
+        <div className={IMS_DRAWER_FOOTER_WRAP}>
+          <button type="button" onClick={close} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={saving || !type || remarkMissing || acceptBlocked}
+            title="Ctrl+S"
+            className={saveClass}
+          >
+            {saving || (type === "approve" && gateLoading) ? (
+              <Loader2 size={18} className="animate-spin" />
+            ) : type === "reject" ? (
+              <XCircle size={18} />
+            ) : (
+              <Shield size={18} />
+            )}
+            {saveLabel}
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3 pb-2">
+        <DrawerSection title="Selected Prime Items" bar="bg-indigo-500">
+          {gateLoading ? (
+            <div className="px-3 py-2 text-[11px] text-slate-500 flex items-center gap-2">
+              <Loader2 size={14} className="animate-spin" /> Checking Merge status…
+            </div>
+          ) : skippedRows.length ? (
+            <div className="px-3 py-2 text-[11px] text-amber-900 bg-amber-50 border-b border-amber-100">
+              Accept: <span className="font-bold">{acceptKeys.length}</span>
+              {skipSummary.merge ? ` · Merge: ${skipSummary.merge}` : ""}
+              {skipSummary.other ? ` · Skip: ${skipSummary.other}` : ""}
+              . Handle Merge / Open JC one at a time.
+            </div>
+          ) : (
+            <div className="px-3 py-2 text-[11px] text-emerald-800 bg-emerald-50 border-b border-emerald-100">
+              {acceptKeys.length} ready to accept.
+            </div>
+          )}
+          <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+            {list.map((row) => {
+              const gate = gateByKey[row.prime_key];
+              const showKey = clashCodes.has(String(row.prime_item_code || "").toUpperCase());
+              return (
+                <div key={row.id || row.prime_key} className="flex items-start justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="text-[12px] font-bold uppercase text-slate-800 truncate">
+                        {row.prime_item_code || "—"}
+                        {showKey ? (
+                          <span className="ml-1 font-mono text-[10px] font-bold text-slate-500 normal-case">#{row.prime_key}</span>
+                        ) : null}
+                      </div>
+                      {gateLoading ? <Loader2 size={12} className="animate-spin text-slate-400 shrink-0" /> : <BulkGateBadge gate={gate} />}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate" title={gate?.label || row.prime_item_desc || ""}>
+                      {gate?.kind && gate.kind !== "ok" ? gate.label : row.prime_item_desc || "—"}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-[11px] font-bold tabular-nums text-slate-700">
+                    {Number(row.total_qty ?? row.qty ?? 0).toLocaleString()}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </DrawerSection>
+
+        <div className="space-y-1.5">
+          <FormLabel required>Decision</FormLabel>
+          <div className="grid grid-cols-2 gap-2 w-full">
+            {["approve", "reject"].map((key) => {
+              const t = SHORTAGE_DECIDE[key];
+              const Icon = t.icon;
+              const on = type === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setType(key)}
+                  aria-pressed={on}
+                  className={`w-full min-w-0 h-9 border rounded-none flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-bold uppercase transition-colors disabled:opacity-50 ${on ? t.pick : t.idle}`}
+                >
+                  <Icon size={14} className="shrink-0" />
+                  <span className="truncate">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <FormTextarea
+          label="Remarks"
+          labelIcon={<MessageSquareQuote size={12} className="text-indigo-500" />}
+          rows={3}
+          value={remark}
+          onChange={(e) => setRemark(e.target.value)}
+          required={remarkRequired}
+          placeholder={remarkRequired ? "Reason for rejection" : "Optional notes"}
+          disabled={saving}
+          error={remarkMissing ? "Remark is required to reject." : ""}
+        />
+      </div>
+    </Drawer>
+  );
+}
+
+/**
+ * New Shortage decision:
+ *   no open JC → Approve / Reject
+ *   mergeable JC → Merge / Reject; SA/special also Create Separate
+ *   open JC but not mergeable (e.g. Stage 1 done) → Reject only; SA/special Create Separate
+ * Merge: pick Merge → remark → Save → job card drawer → Confirm → then save.
+ */
+function ShortageApproveDrawer({ item, onClose, onSaved }) {
+  const user = useSelector(selectUser);
+  const role = useSelector(selectRole);
+  const canForceAccept = canForceNewJc(user, role);
+  const shortageQty = Number(item.total_qty ?? item.qty) || 0;
+  const [type, setType] = useState(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [remark, setRemark] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [target, setTarget] = useState(undefined); // undefined = loading · null = no merge · object = mergeable
+  const [openJc, setOpenJc] = useState(null); // open JC blocking 2nd card (when no merge)
+  const [targetError, setTargetError] = useState("");
+  const [targetTick, setTargetTick] = useState(0);
+  const [planQty, setPlanQty] = useState(() => String(shortageQty || ""));
+  const saveLock = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    setTarget(undefined);
+    setOpenJc(null);
+    setTargetError("");
+    shortageService
+      .getPrimeMergeTarget(item.prime_key)
+      .then((res) => {
+        if (!live) return;
+        const data = res?.data;
+        // { merge, open_jc } — also tolerate legacy flat merge preview.
+        if (data && typeof data === "object" && ("merge" in data || "open_jc" in data)) {
+          setTarget(data.merge ?? null);
+          setOpenJc(data.open_jc ?? null);
+        } else {
+          setTarget(data ?? null);
+          setOpenJc(null);
+        }
+      })
+      .catch((err) => {
+        if (!live) return;
+        setTarget(undefined);
+        setOpenJc(null);
+        setTargetError(err?.message || "Could not check for an existing job card.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [item.prime_key, targetTick]);
+
+  const retryMergeTarget = () => {
+    setType(null);
+    setReviewOpen(false);
+    setTargetTick((n) => n + 1);
+  };
+
+  const loadingTarget = target === undefined && !targetError;
+  const gateReady = target !== undefined;
+  const needsReview = type === "merge" && Boolean(target?.docno);
+  const forceSeparate = Boolean(target || openJc); // 2nd JC for same item → force_new
+  const pickDecision = (key) => {
+    setType(key);
+    setReviewOpen(false);
+  };
+  // Same item open JC: normal = Merge (if allowed) / Reject; SA/special can Create Separate.
+  const decisions = !gateReady
+    ? []
+    : target
+      ? canForceAccept
+        ? ["merge", "approve", "reject"]
+        : ["merge", "reject"]
+      : openJc
+        ? canForceAccept
+          ? ["approve", "reject"]
+          : ["reject"]
+        : ["approve", "reject"];
+  const parsedQty = parsePlanQty(planQty);
+  const qtyEditable = true; // Accept / Merge use edit; Reject ignores (original shortage qty)
+  const usesPlanQty = type === "approve" || type === "merge";
+  const liveWeight =
+    parsedQty.ok && item.gweight != null
+      ? issueQtyKg(item.gweight, parsedQty.value)
+      : shortageQty > 0 && item.total_weight_kg != null && parsedQty.ok
+        ? (Number(item.total_weight_kg) * parsedQty.value) / shortageQty
+        : item.total_weight_kg;
+  // Merge review: after_qty follows edited Total Qty (adding qty), not only shortage total.
+  const mergePreview =
+    target && parsedQty.ok
+      ? { ...target, adding_qty: parsedQty.value, after_qty: Number(target.qty) + parsedQty.value }
+      : target;
 
   // Same detail source as Shortage → Prime Item: Production RM wire list (table still uses process `rm` flag).
   const hasWireList = Array.isArray(item.rm_wire_items) && item.rm_wire_items.length > 0;
@@ -620,31 +1426,64 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
 
   const close = () => !saving && onClose();
   const saveClass = type === "reject" ? BTN_REJECT : type ? IMS_DRAWER_BTN_APPROVE : `${IMS_DRAWER_BTN_APPROVE} opacity-50`;
+  /** Reject needs a reason (backend enforces it too). */
+  const remarkRequired = type === "reject";
+  const remarkMissing = remarkRequired && !remark.trim();
 
-  const submit = async () => {
-    if (saving) return;
-    if (!type) return toast.error("Please select Accept or Reject.");
+  const doSave = async () => {
+    if (saveLock.current || !type) return;
+    saveLock.current = true;
     setSaving(true);
     try {
-      const res = await SHORTAGE_DECIDE[type].call([item.prime_key], remark.trim() || undefined);
+      const planqty = usesPlanQty && parsedQty.ok ? parsedQty.value : undefined;
+      const res = await SHORTAGE_DECIDE[type].call(
+        item.prime_key,
+        remark.trim() || undefined,
+        target,
+        planqty,
+        type === "approve" ? forceSeparate : false
+      );
       if (res?.success === false) throw new Error(res?.message);
-      toast.success(res?.message || "Done.");
+      toast.success(res?.message || "Saved successfully.");
       onSaved(item, type);
     } catch (err) {
-      toast.error(err?.message || "Action failed.");
+      toast.error(err?.message || "Something went wrong. Please try again.");
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };
+
+  const submit = () => {
+    if (saving || saveLock.current) return;
+    if (!type) {
+      return toast.error(
+        target ? "Please choose Merge or Reject." : openJc && !canForceAccept ? "Please choose Reject." : "Please choose Accept or Reject."
+      );
+    }
+    if (remarkMissing) return toast.error("Please enter a remark to reject.");
+    if (usesPlanQty && !parsedQty.ok) return toast.error(parsedQty.message);
+    // Merge: Save opens job card review; Confirm there runs doSave.
+    if (needsReview) return setReviewOpen(true);
+    void doSave();
+  };
+
+  const drawerTitle = target
+    ? "Merge / Reject Prime Item"
+    : openJc && canForceAccept
+      ? "Create Separate / Reject Prime Item"
+      : openJc
+        ? "Reject Prime Item"
+        : "Accept / Reject Prime Item";
 
   return (
     <Drawer
       isOpen
       onClose={close}
       onSubmit={() => void submit()}
-      title="Accept / Reject Prime Item"
+      title={drawerTitle}
       description={item.prime_item_code ? `Prime item ${item.prime_item_code}` : undefined}
-      maxWidth="max-w-2xl"
+      maxWidth={target ? "max-w-3xl" : "max-w-2xl"}
       footer={
         <div className={IMS_DRAWER_FOOTER_WRAP}>
           <button type="button" onClick={close} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>
@@ -653,7 +1492,14 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={saving || !type}
+            disabled={
+              saving ||
+              !type ||
+              loadingTarget ||
+              Boolean(targetError) ||
+              remarkMissing ||
+              (usesPlanQty && !parsedQty.ok)
+            }
             title="Ctrl+S"
             className={saveClass}
           >
@@ -671,31 +1517,71 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
     >
       <div className="space-y-3 pb-2">
         <DrawerSection title="Prime Item Details" bar="bg-indigo-500">
-          <PrimeItemSummary item={drawerItem} />
+          <PrimeItemSummary
+            item={drawerItem}
+            qtyEdit={
+              qtyEditable
+                ? {
+                    value: planQty,
+                    onChange: setPlanQty,
+                    disabled: saving,
+                    invalid: !parsedQty.ok,
+                    message: parsedQty.message,
+                    weightKg: liveWeight,
+                  }
+                : null
+            }
+          />
         </DrawerSection>
+
+        {mergePreview ? <MergeBreakdown target={mergePreview} statusBadge={STATUS_BADGE[mergePreview.status] || STATUS_BADGE.Pending} /> : null}
+        {!target && openJc ? (
+          <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+            Job card <span className="font-bold">{openJc.pjobcardno || `#${openJc.docno}`}</span>
+            {openJc.status ? ` (${openJc.status})` : ""} already exists for this item.
+            {canForceAccept
+              ? " Create Separate opens a new job card."
+              : " Only Super Admin / special permission can create another job card."}
+          </div>
+        ) : null}
 
         <div className="pt-1 space-y-4">
           <div className="space-y-1.5">
             <FormLabel required>Decision</FormLabel>
-            <div className="grid grid-cols-2 gap-2 w-full">
-              {["approve", "reject"].map((key) => {
+            {loadingTarget ? (
+              <div className="h-9 flex items-center gap-2 text-[11px] text-slate-500">
+                <Loader2 size={14} className="animate-spin" /> Checking for an existing job card…
+              </div>
+            ) : targetError ? (
+              <div className="flex items-center justify-between gap-2 border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-800">
+                <span>{targetError}</span>
+                <button type="button" onClick={retryMergeTarget} disabled={saving} className="shrink-0 font-bold underline">
+                  Retry
+                </button>
+              </div>
+            ) : (
+            <div className={`grid gap-2 w-full ${decisions.length >= 3 ? "grid-cols-3" : decisions.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+              {decisions.map((key) => {
                 const t = SHORTAGE_DECIDE[key];
                 const Icon = t.icon;
+                const on = type === key;
+                const label = key === "approve" && forceSeparate ? t.forceLabel || t.label : t.label;
                 return (
                   <button
                     key={key}
                     type="button"
                     disabled={saving}
-                    onClick={() => setType(key)}
-                    aria-pressed={type === key}
-                    className={`w-full min-w-0 h-9 border rounded-none flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase transition-colors disabled:opacity-50 ${type === key ? t.pick : t.idle}`}
+                    onClick={() => pickDecision(key)}
+                    aria-pressed={on}
+                    className={`w-full min-w-0 h-9 border rounded-none flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-bold uppercase transition-colors disabled:opacity-50 ${on ? t.pick : t.idle}`}
                   >
-                    <Icon size={14} />
-                    {t.label}
+                    <Icon size={14} className="shrink-0" />
+                    <span className="truncate">{label}</span>
                   </button>
                 );
               })}
             </div>
+            )}
           </div>
 
           <FormTextarea
@@ -704,28 +1590,45 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
             rows={3}
             value={remark}
             onChange={(e) => setRemark(e.target.value)}
-            placeholder="Optional notes"
+            required={remarkRequired}
+            placeholder={remarkRequired ? "Reason for rejection" : "Optional notes"}
             disabled={saving}
           />
         </div>
       </div>
+
+      {reviewOpen && mergePreview?.docno ? (
+        <JobCardDrawer
+          card={{ docno: mergePreview.docno }}
+          mode="edit"
+          stackLevel={1}
+          merge={mergePreview}
+          onConfirm={() => {
+            setReviewOpen(false);
+            void doSave();
+          }}
+          onClose={() => setReviewOpen(false)}
+        />
+      ) : null}
     </Drawer>
   );
 }
 
 /* ───────────── Register (one row per job card) ───────────── */
 
-function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard, onSelectCard, onOpenCard, onDeleteCard }) {
+/** `statusOnly` = show only that JC status (Running Jobcard view) · `typeView`/`onViewChange` = render the Type filter. */
+function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard, onSelectCard, onOpenCard, onDeleteCard, statusOnly = null, typeView = null, onViewChange = null }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
-  const headers = useMemo(() => registerHeaders(isSa), [isSa]);
   const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
+  // Start true — avoid empty-flash / false “no running cards” before first fetch.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearchValue] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [sort, setSort] = useState({ sortKey: "docno", sortDir: "desc" });
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const requestRef = useRef(0);
+  const headers = useMemo(() => registerHeaders(isSa), [isSa]);
 
   const reload = useCallback(async () => {
     const reqId = ++requestRef.current;
@@ -758,7 +1661,8 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
   };
 
   const filteredRows = useMemo(() => {
-    let data = rows;
+    const want = String(statusOnly || "").toLowerCase();
+    let data = want ? rows.filter((c) => String(c.status || "").trim().toLowerCase() === want) : rows;
     if (deferredSearch.trim()) {
       data = applyClientSearch(data, deferredSearch, {
         skipSort: true,
@@ -766,7 +1670,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
       });
     }
     return sortRowsByKey(data, sort.sortKey, sort.sortDir);
-  }, [rows, deferredSearch, sort]);
+  }, [rows, statusOnly, deferredSearch, sort]);
 
   const visibleRows = useMemo(() => filteredRows.slice(0, limit), [filteredRows, limit]);
 
@@ -784,6 +1688,9 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     newBlockedMessage: "Select a row without a job card no first.",
     openEdit: (row) => onOpenCard(row, "edit"),
     canEditSelection: () => hasJobCardNo(selectedCard),
+    openApprove: (row) => onOpenCard(row, hasJobCardNo(row) ? "edit" : "new"),
+    canApproveSelection: () => Boolean(selectedCard),
+    approveBlockedMessage: "Select a job card to Approve (Ctrl+A).",
     openDelete: (row) => onDeleteCard(row),
     canDeleteSelection: () => Boolean(selectedCard),
   });
@@ -793,17 +1700,24 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
       <ListPageFilterStrip>
         <DateRangeFilter
           showDate={false}
+          showSearchButton={false}
+          applyExtrasOnChange={Boolean(typeView)}
+          extraFilters={typeView ? [shortageTypeFilter(typeView)] : []}
           applyOnSearchEnter={false}
           searchVariant="quick"
-          onApply={() => setLimit(PAGE_CHUNK)}
+          onApply={(data) => {
+            if (typeView && data?.view && data.view !== typeView) return onViewChange?.(data.view);
+            setLimit(PAGE_CHUNK);
+          }}
           onReset={() => {
             setSearch("");
             setLimit(PAGE_CHUNK);
+            if (typeView) onViewChange?.("new");
           }}
           searchValue={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search job card no, prime item, item code..."
-          searchLabel="Search Register"
+          searchLabel={typeView ? "Search Running" : "Search Register"}
         />
       </ListPageFilterStrip>
 
@@ -835,8 +1749,8 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
           totalItems={filteredRows.length}
           cardConfig={{ titleKey: "job_card_no", badgeIndices: [6, 4], detailIndices: [2, 3] }}
           emptyIcon={ClipboardList}
-          emptyMessage={error ? "Could not load job cards" : "No job cards yet"}
-          emptySubMessage={error ? `${error} — use the refresh button to try again.` : "Create one from Pending Shortage → New."}
+          emptyMessage={error ? "Could not load job cards" : statusOnly ? `No ${statusOnly.toLowerCase()} job cards found` : "No job cards yet"}
+          emptySubMessage={error ? `${error}. Click Refresh to try again.` : "To create one, go to Pending Shortage → Pending Job Work and click New."}
         />
       </div>
 
@@ -859,6 +1773,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
   const showMachineStatus = isSa;
   const sopAckRef = useRef(null);
+  const shortageQty = Number(item.total_qty ?? item.qty) || 0;
   const [saving, setSaving] = useState(false);
   const [stages, setStages] = useState(undefined);
   const [picks, setPicks] = useState({});
@@ -866,6 +1781,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
   const [erpJobcardno, setErpJobcardno] = useState("");
   const [erpNoLoading, setErpNoLoading] = useState(false);
   const [toolingRequired, setToolingRequired] = useState(false);
+  const [planQty, setPlanQty] = useState(() => String(shortageQty || ""));
 
   useEffect(() => {
     let cancelled = false;
@@ -923,13 +1839,22 @@ function CreateDrawer({ item, onClose, onSaved }) {
 
   const setPick = (stageNo, patch) => setPicks((prev) => ({ ...prev, [stageNo]: { ...prev[stageNo], ...patch } }));
 
-  const qty = item.total_qty ?? item.qty;
+  const parsedQty = parsePlanQty(planQty);
+  const qty = parsedQty.ok ? parsedQty.value : 0;
+  const issueQty = (() => {
+    const byWeight = parsedQty.ok ? issueQtyKg(item.gweight, qty) : null;
+    if (byWeight != null) return byWeight;
+    if (shortageQty > 0 && item.total_weight_kg != null && parsedQty.ok) {
+      return (Number(item.total_weight_kg) * qty) / shortageQty;
+    }
+    return item.total_weight_kg;
+  })();
   const { estimate, loading: estimateLoading, planError: missing } = useJobCardProductionEstimate({
     itemDcode: item.prime_key,
     qty,
     stages,
     picks,
-    active: Boolean(stages?.length),
+    active: Boolean(stages?.length && parsedQty.ok),
   });
 
   const close = () => !saving && onClose();
@@ -943,6 +1868,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
   const submit = async () => {
     if (saving) return;
     if (!stages?.length) return toast.info("Prime process is still loading.");
+    if (!parsedQty.ok) return toast.error(parsedQty.message);
     if (missing) return toast.error(missing);
     if (toolingBlock) return toast.error(toolingBlock);
     if (!sopAckRef.current?.assertAcknowledged()) return;
@@ -964,7 +1890,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
         };
       });
       const shortageIds = item.shortage_ids ?? (item.children || []).map((c) => c.id);
-      const extra = {};
+      const extra = { planqty: parsedQty.value };
       if (isSa) {
         const manualNo = String(erpJobcardno ?? "").trim();
         if (manualNo) {
@@ -991,7 +1917,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
     <RmStoreDrawerFooter
       onClose={close}
       loading={saving}
-      disabled={Boolean(missing) || Boolean(toolingBlock) || !stages?.length}
+      disabled={Boolean(missing) || Boolean(toolingBlock) || !stages?.length || !parsedQty.ok}
       onSave={() => void submit()}
       saveLabel="Save"
       loadingLabel="Saving..."
@@ -1005,6 +1931,13 @@ function CreateDrawer({ item, onClose, onSaved }) {
           <PrimeItemSummary
             item={item}
             jobCard
+            qtyEdit={{
+              value: planQty,
+              onChange: setPlanQty,
+              disabled: saving,
+              invalid: !parsedQty.ok,
+              message: parsedQty.message,
+            }}
             extra={
               isSa ? (
                 <DrawerDetailField
@@ -1037,7 +1970,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
             onPick={setPick}
             estimate={estimate}
             estimateLoading={estimateLoading}
-            issueQty={item.total_weight_kg}
+            issueQty={issueQty}
             showMachineStatus={showMachineStatus}
             tooling={item?.tooling}
           />
@@ -1062,13 +1995,17 @@ function CreateDrawer({ item, onClose, onSaved }) {
 
 /* ───────────── View / Edit Job Card drawer (IMS style) ───────────── */
 
-function JobCardDrawer({ card, mode, onClose, onSaved }) {
+/**
+ * `merge` + `onConfirm`: view only (before red → after green). Confirm only — no edits.
+ */
+function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = null, stackLevel = 0, onClose, onSaved }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
   const showMachineStatus = isSa;
   const sopAckRef = useRef(null);
   const isView = mode === "view";
   const isNewEntry = mode === "new";
-  const readOnly = isView;
+  // Merge opens in edit mode only so Confirm stays in the footer — form itself is locked.
+  const readOnly = isView || Boolean(merge);
   const [saving, setSaving] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1081,9 +2018,11 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
   const [toolingRequired, setToolingRequired] = useState(false);
   const [erpJobcardno, setErpJobcardno] = useState("");
   const [erpNoLoading, setErpNoLoading] = useState(false);
+  const [planQty, setPlanQty] = useState("");
 
   const primeCode = detail?.prime_item_code || card?.prime_item_code;
-  const showAsNew = isNewEntry || (!isView && !hasJobCardNo(detail || card));
+  const showAsNew = isNewEntry || (!isView && !merge && !hasJobCardNo(detail || card));
+  const qtyEditable = !readOnly && !merge;
 
   useEffect(() => {
     let cancelled = false;
@@ -1104,9 +2043,16 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
         if (cancelled) return;
         const row = res?.data || card;
         setDetail(row);
-        setStatus(row.status || "Pending");
-        setRemarks(row.remarks || "");
-        setJobDate(String(row.doc_dt ?? row.job_date ?? "").slice(0, 10));
+        setStatus(draft?.status ?? (row.status || "Pending"));
+        setRemarks(draft?.remarks ?? (row.remarks || ""));
+        setJobDate(draft?.jobDate ?? String(row.doc_dt ?? row.job_date ?? "").slice(0, 10));
+        const seeded =
+          draft?.planQty != null && draft.planQty !== ""
+            ? draft.planQty
+            : Number(row.planqty) > 0
+              ? row.planqty
+              : row.qty ?? row.total_qty ?? "";
+        setPlanQty(String(seeded ?? ""));
 
         const plan = parseProcessPlan(row.process_plan);
         const procRes = await jobCardService.getPrimeProcess(row.prime_item_dcode);
@@ -1132,7 +2078,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
         for (const s of loaded || []) {
           if (!nextPicks[s.stage_no] && s.processes.length) nextPicks[s.stage_no] = defaultsFor(s.processes[0]);
         }
-        setPicks(nextPicks);
+        setPicks(draft?.picks ?? nextPicks);
       } catch (err) {
         if (cancelled) return;
         toast.error(err?.message || "Failed to load job card.");
@@ -1188,7 +2134,21 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
     });
   };
 
-  const qty = detail?.qty ?? card?.qty;
+  const shortageQty = Number(detail?.shortage_qty) > 0
+    ? Number(detail.shortage_qty)
+    : (detail?.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0) || Number(detail?.qty ?? card?.qty) || 0;
+  const parsedQty = parsePlanQty(planQty);
+  const qty = merge ? merge.after_qty : parsedQty.ok ? parsedQty.value : Number(detail?.planqty ?? detail?.qty ?? card?.qty) || 0;
+  // Same KG formula the save writes (gweight × qty + extra %). Scale only if weight is missing.
+  const issueQty = (() => {
+    const byWeight = qty > 0 ? issueQtyKg(detail?.gweight, qty) : null;
+    if (byWeight != null) return byWeight;
+    const baseQty = merge ? Number(merge.qty) : shortageQty;
+    if (baseQty > 0 && detail?.total_weight_kg != null && qty > 0) {
+      return (Number(detail.total_weight_kg) * qty) / baseQty;
+    }
+    return detail?.total_weight_kg;
+  })();
   const itemDcode = detail?.prime_item_dcode ?? card?.prime_item_dcode;
   // Same Est. time as Create — live for Edit; View / Approve use saved plan picks (+ getById fallback)
   const { estimate: liveEstimate, loading: estimateLoading, planError: livePlanError } = useJobCardProductionEstimate({
@@ -1196,9 +2156,18 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
     qty,
     stages,
     picks,
-    active: Boolean(itemDcode && stages?.length),
+    active: Boolean(itemDcode && stages?.length && (merge || parsedQty.ok || readOnly)),
   });
-  const estimate = (liveEstimate?.valid ? liveEstimate : null) || detail?.production_time || liveEstimate;
+  const { estimate: oldEstimate } = useJobCardProductionEstimate({
+    itemDcode,
+    qty: merge?.qty,
+    stages,
+    picks,
+    active: Boolean(merge && itemDcode && stages?.length),
+  });
+  const baseEstimate = (liveEstimate?.valid ? liveEstimate : null) || (merge ? null : detail?.production_time) || liveEstimate;
+  // Merge: keep the old-qty estimate so the plan shows old → new time / shifts.
+  const estimate = merge && baseEstimate?.valid && oldEstimate?.valid ? { ...baseEstimate, prev: oldEstimate } : baseEstimate;
   const missing = readOnly ? null : livePlanError;
 
   const close = () => !saving && onClose();
@@ -1214,14 +2183,45 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
 
   const submit = async () => {
     if (isView || saving) return;
+    // Merge: Confirm only (view) — parent runs the save.
+    if (merge && onConfirm) {
+      onConfirm({ confirmed: true });
+      return;
+    }
+    if (qtyEditable && !parsedQty.ok) return toast.error(parsedQty.message);
     if (missing) return toast.error(missing);
     if (showAsNew && !stages?.length) return toast.error("Add process plan before saving new job card.");
     if (stages?.length && toolingBlock) return toast.error(toolingBlock);
+    // Maintain Status (SA): no Complete stage above an incomplete earlier stage (and no demote Stage1 while Stage2+ Complete).
+    if (showMachineStatus && stages?.length) {
+      const ordered = [...stages].sort((a, b) => (Number(a.stage_no) || 0) - (Number(b.stage_no) || 0));
+      const stageDone = (stage) => {
+        const pick = picks[stage.stage_no] || {};
+        const ids = (pick.machine_ids || []).map(Number).filter(Boolean);
+        if (!ids.length) return String(pick.machine_status?.["0"] || "").toLowerCase() === "complete";
+        return ids.every((id) => String(pick.machine_status?.[id] || "").toLowerCase() === "complete");
+      };
+      const stageHasComplete = (stage) => {
+        const pick = picks[stage.stage_no] || {};
+        const ids = (pick.machine_ids || []).map(Number).filter(Boolean);
+        if (!ids.length) return String(pick.machine_status?.["0"] || "").toLowerCase() === "complete";
+        return ids.some((id) => String(pick.machine_status?.[id] || "").toLowerCase() === "complete");
+      };
+      for (let i = 0; i < ordered.length; i += 1) {
+        const stage = ordered[i];
+        if (!stageHasComplete(stage) || i === 0) continue;
+        const incomplete = ordered.slice(0, i).find((s) => !stageDone(s));
+        if (incomplete) {
+          return toast.error(`Stage ${incomplete.stage_no} must be Complete before Stage ${stage.stage_no}.`);
+        }
+      }
+    }
     if (!sopAckRef.current?.assertAcknowledged()) return;
     setSaving(true);
     setActiveSubmit("save");
     try {
       const body = { status, remarks, job_date: jobDate || undefined };
+      if (qtyEditable && parsedQty.ok) body.planqty = parsedQty.value;
       if (showAsNew && isSa) {
         const manualNo = String(erpJobcardno ?? "").trim();
         if (manualNo) {
@@ -1252,6 +2252,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
           return row;
         });
       }
+      if (onConfirm) return onConfirm({ body, draft: { picks, remarks, status, jobDate, planQty } });
       const res = await jobCardService.update(card.docno, body);
       toast.success(res?.message || "Job card updated.");
       onSaved();
@@ -1271,14 +2272,15 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
         loading ||
         Boolean(missing) ||
         Boolean(showAsNew && !stages?.length) ||
-        Boolean(!readOnly && stages?.length && toolingBlock)
+        Boolean(!readOnly && stages?.length && toolingBlock) ||
+        Boolean(qtyEditable && !parsedQty.ok)
       }
       readOnly={isView}
-      isEdit={!isView}
+      isEdit={!isView && !merge}
       canApprove={false}
       activeSubmit={activeSubmit}
       onSave={() => void submit()}
-      saveLabel="Save"
+      saveLabel={onConfirm ? "Confirm" : "Save"}
       loadingLabel="Saving..."
     />
   );
@@ -1290,15 +2292,18 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
       isOpen
       onClose={close}
       onSubmit={isView ? close : () => void submit()}
-      title={isView ? `View ${cardNo}` : showAsNew ? "New Job Card" : `Edit ${cardNo}`}
+      title={merge ? `Merge Into ${cardNo}` : isView ? `View ${cardNo}` : showAsNew ? "New Job Card" : `Edit ${cardNo}`}
       description={
-        showAsNew
+        merge
+          ? undefined
+          : showAsNew
           ? "Prime item → process · machine · RM per stage"
           : detail?.prime_item_code
             ? `Prime item ${detail.prime_item_code}`
             : undefined
       }
       maxWidth={JOB_CARD_DRAWER_MAX_WIDTH}
+      stackLevel={stackLevel}
       footer={footer}
     >
       {loading || !detail ? (
@@ -1307,6 +2312,12 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
         </div>
       ) : (
         <div className="min-w-0 max-w-full space-y-2 pb-1">
+          {merge ? (
+            <DrawerSection title="Merge Summary" bar="bg-amber-500">
+              <MergeSummary target={merge} />
+            </DrawerSection>
+          ) : null}
+
           <DrawerSection
             title="Prime Item Details"
             bar="bg-indigo-500"
@@ -1321,15 +2332,42 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
             <PrimeItemSummary
               item={{
                 ...detail,
-                total_qty: detail.qty,
+                total_qty: qty,
                 gweight: detail.gweight,
-                total_weight_kg: detail.total_weight_kg,
+                total_weight_kg: issueQty ?? detail.total_weight_kg,
                 weight_missing: detail.weight_missing,
-                items: detail.items,
+                items: merge
+                  ? merge.items.map((it) => ({
+                      itemdcode: it.itemdcode,
+                      item_code: it.item_code,
+                      qty: it.after,
+                      before: it.before,
+                      after: it.after,
+                    }))
+                  : detail.items,
+                children: merge ? undefined : detail.children, // chips show merged item totals
                 rm: detail.rm,
                 process_tooling: detail.process_tooling,
               }}
               jobCard
+              qtyDisplay={
+                merge ? (
+                  <span className={`${IMS_TABLE_CELL_NUMBER} font-bold tabular-nums`}>
+                    <OldNew from={merge.qty} to={merge.after_qty} fmt={(v) => Number(v).toLocaleString()} />
+                  </span>
+                ) : null
+              }
+              qtyEdit={
+                qtyEditable
+                  ? {
+                      value: planQty,
+                      onChange: setPlanQty,
+                      disabled: saving,
+                      invalid: !parsedQty.ok,
+                      message: parsedQty.message,
+                    }
+                  : null
+              }
               extra={
                 <>
                   <DrawerDetailField
@@ -1400,7 +2438,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
                 stages={stages}
                 estimate={estimate}
                 estimateLoading={estimateLoading && !estimate?.valid}
-                issueQty={detail.total_weight_kg}
+                issueQty={issueQty}
                 showMachineStatus={showMachineStatus}
                 tooling_approved={detail.tooling_approved}
                 tooling={detail.tooling}
@@ -1413,7 +2451,7 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
                 onPick={setPick}
                 estimate={estimate}
                 estimateLoading={estimateLoading}
-                issueQty={detail.total_weight_kg}
+                issueQty={issueQty}
                 showMachineStatus={showMachineStatus}
                 tooling_approved={detail.tooling_approved}
                 tooling={detail.tooling}
@@ -1439,12 +2477,12 @@ function JobCardDrawer({ card, mode, onClose, onSaved }) {
             />
           )}
 
-          {!isView ? (
+          {!isView && !merge ? (
             <ModuleSopAcknowledgment
               ref={sopAckRef}
-              key={`job-card-${mode}`}
+              key={`job-card-${showAsNew ? "add" : mode}`}
               moduleSlug={MODULE}
-              permissionType="edit"
+              permissionType={showAsNew ? "add" : "edit"}
               isOpen
             />
           ) : null}
@@ -1538,6 +2576,12 @@ function PlanTable({ children, showMachineStatus = false }) {
             <th className={`${TH} text-center`}>Stage</th>
             <th className={TH}>Process</th>
             <th className={TH}>M/C</th>
+            <th
+              className={`${TH} text-right`}
+              title="Open backlog on selected M/C (same as dropdown load)"
+            >
+              Current Load
+            </th>
             <th className={TH}>RM</th>
             <th className={`${TH} text-right`} title="(gweight × Total Qty) + extra % — same as RM Store">
               RM Required
@@ -1548,7 +2592,13 @@ function PlanTable({ children, showMachineStatus = false }) {
             <th className={`${TH} text-center`}>Tooling</th>
             {showMachineStatus ? <th className={TH}>Status</th> : null}
             <th className={`${TH} text-right`}>Time Required</th>
-            <th className={`${TH} text-right border-r-0`}>Shift Required</th>
+            <th className={`${TH} text-right`}>Shift Required</th>
+            <th
+              className={`${TH} text-right border-r-0`}
+              title={`When M/C is free to start this JC (today + open load, ${SHIFT_HOURS}h shift/day)`}
+            >
+              Next Available
+            </th>
           </tr>
         </thead>
         <tbody>{children}</tbody>
@@ -1557,18 +2607,21 @@ function PlanTable({ children, showMachineStatus = false }) {
   );
 }
 
-/** RM-wire stages: show RM Required (KG). Else empty label (— edit, -- view). */
+/** RM on process → KG (missing qty = 0). No RM in master/process → dash. */
 function IssueQtyCell({ show, issueQty, empty = "—" }) {
+  if (!show) {
+    return <td className={`${TD} ${IMS_TABLE_CELL_TEXT} text-right text-[11px] text-slate-400`}>{empty}</td>;
+  }
   const kg = Number(issueQty);
-  const hasKg = Number.isFinite(kg) && kg > 0;
+  const n = Number.isFinite(kg) && kg > 0 ? Math.round(kg) : 0;
   return (
     <td className={`${TD} ${IMS_TABLE_CELL_TEXT} text-right tabular-nums text-[11px] font-semibold text-slate-800`}>
-      {show && hasKg ? kg.toLocaleString(undefined, { maximumFractionDigits: 3 }) : empty}
+      {n.toLocaleString()}
     </td>
   );
 }
 
-/** RM Available (KG) — issuable store qty for selected RM (Issue Request pool). */
+/** RM on process → store KG (null/missing = 0). No RM → dash. */
 function RmAvailableCell({ show, availableQty, requiredQty, loading, empty = "—" }) {
   if (!show) {
     return <td className={`${TD} ${IMS_TABLE_CELL_TEXT} text-right text-[11px] text-slate-400`}>{empty}</td>;
@@ -1580,18 +2633,17 @@ function RmAvailableCell({ show, availableQty, requiredQty, loading, empty = "�
       </td>
     );
   }
-  const kg = Number(availableQty);
-  const hasKg = Number.isFinite(kg) && kg >= 0;
+  const raw = Number(availableQty);
+  const kg = Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : 0;
   const req = Number(requiredQty);
-  const short = hasKg && Number.isFinite(req) && req > 0 && kg < req;
+  const reqN = Number.isFinite(req) && req > 0 ? Math.round(req) : 0;
+  const short = reqN > 0 && kg < reqN;
   return (
     <td
-      className={`${TD} ${IMS_TABLE_CELL_TEXT} text-right tabular-nums text-[11px] font-semibold ${
-        short ? "text-rose-600" : "text-slate-800"
-      }`}
-      title={short ? `Available ${kg.toLocaleString(undefined, { maximumFractionDigits: 3 })} KG is less than RM Required` : undefined}
+      className={`${TD} ${IMS_TABLE_CELL_TEXT} text-right tabular-nums text-[11px] font-semibold ${short ? "text-rose-600" : "text-slate-800"}`}
+      title={short ? `Available ${kg.toLocaleString()} KG is less than RM Required` : undefined}
     >
-      {hasKg ? kg.toLocaleString(undefined, { maximumFractionDigits: 3 }) : "—"}
+      {kg.toLocaleString()}
     </td>
   );
 }
@@ -1608,11 +2660,15 @@ function PlanBadge({ count, estimate, loading, qty }) {
         </span>
       ) : hasTime ? (
         <span className={`${IMS_TABLE_CELL_TEXT} text-[11px] font-semibold text-slate-700 tabular-nums`}>
-          {formatProductionDuration(shownSec || estimate.total_seconds)}
+          <OldNew
+            from={estimate.prev?.valid ? sumShownTimeSeconds(estimate.prev) || estimate.prev.total_seconds : null}
+            to={shownSec || estimate.total_seconds}
+            fmt={formatProductionDuration}
+          />
           <span className="text-slate-300 mx-1.5">·</span>
-          {estimate.shifts} shift{estimate.shifts === 1 ? "" : "s"} ({estimate.shift_hours}h)
+          <OldNew from={estimate.prev?.valid ? estimate.prev.shifts : null} to={estimate.shifts} /> shift{estimate.shifts === 1 ? "" : "s"} ({estimate.shift_hours}h)
           <span className="text-slate-300 mx-1.5">·</span>
-          {Number(estimate.qty ?? qty ?? 0).toLocaleString()} pcs
+          <OldNew from={estimate.prev?.valid ? estimate.prev.qty : null} to={Number(estimate.qty ?? qty ?? 0)} fmt={(v) => Number(v).toLocaleString()} /> pcs
         </span>
       ) : null}
       {count ? <CountBadge>{count} stages</CountBadge> : null}
@@ -1646,62 +2702,93 @@ function machineTimeTitle(machines) {
   return [head, ...lines].filter(Boolean).join("\n");
 }
 
-/**
- * Single M/C → one line. Multiple → stage sum in cell; hover = machine-wise (totals add up to cell).
- */
+/** Stage time / shifts = sum of its machine lines (or the stage total when no machine lines). */
+function stageTotals(estimate, stageNo) {
+  const row = stageEstimateRow(estimate, stageNo);
+  if (!row) return null;
+  const machines = row.machines || [];
+  if (!machines.length) return row.seconds == null ? null : { sec: displayDurationSeconds(row.seconds), shifts: row.shifts ?? null, machines };
+  return {
+    sec: machines.reduce((s, m) => s + displayDurationSeconds(m.seconds), 0),
+    shifts: machines.reduce((s, m) => s + (Number(m.shifts) || 0), 0),
+    machines,
+  };
+}
+
+/** "old → new" — before red · after green (merge estimate; always both when `from` exists). */
+const OldNew = ({ from, to, fmt = (v) => v ?? "—" }) =>
+  from != null ? (
+    <>
+      <span className="font-semibold text-rose-600">{fmt(from)}</span>
+      <span className="font-normal text-slate-400"> → </span>
+      <span className="font-bold text-emerald-700">{fmt(to)}</span>
+    </>
+  ) : (
+    fmt(to)
+  );
+
+/** Time / Shift cells — stage sum; hover = machine-wise. Merge mode shows old → new. */
 function TimeShiftCells({ estimate, stageNo, loading }) {
   if (loading) {
     return (
-      <td colSpan={2} className={`${TD} border-r-0 text-right`}>
+      <td colSpan={2} className={`${TD} text-right`}>
         <Loader2 size={12} className="inline animate-spin text-slate-400" />
       </td>
     );
   }
-  const stageRow = stageEstimateRow(estimate, stageNo);
-  const machines = stageRow?.machines || [];
-  // Fallback: stage total (same as board View drawer Est. time) when machine lines are empty
-  if (!machines.length) {
-    const secs = displayDurationSeconds(stageRow?.seconds);
-    if (secs > 0 || stageRow?.seconds != null) {
-      return (
-        <>
-          <td className={timeTd}>
-            <div className="leading-6 font-semibold text-slate-800">{formatProductionDuration(secs)}</div>
-          </td>
-          <td className={`${timeTd} border-r-0`}>
-            <div className="leading-6 font-semibold text-indigo-700">{stageRow?.shifts ?? "—"}</div>
-          </td>
-        </>
-      );
-    }
+  const now = stageTotals(estimate, stageNo);
+  const old = stageTotals(estimate?.prev, stageNo);
+  if (!now) {
     return (
       <>
         <td className={timeTd}>—</td>
-        <td className={`${timeTd} border-r-0`}>—</td>
+        <td className={timeTd}>—</td>
       </>
     );
   }
-  const multi = machines.length > 1;
-  const totalSec = machines.reduce((s, m) => s + displayDurationSeconds(m.seconds), 0);
-  const totalShifts = machines.reduce((s, m) => s + (Number(m.shifts) || 0), 0);
-  const title = machineTimeTitle(machines);
+  const title = machineTimeTitle(now.machines);
   return (
     <>
       <td className={timeTd} title={title}>
-        {multi ? (
-          <div className="leading-6 font-semibold text-slate-800">{formatProductionDuration(totalSec)}</div>
-        ) : (
-          <div className="leading-6 font-semibold text-slate-800">{formatProductionDuration(displayDurationSeconds(machines[0].seconds))}</div>
-        )}
+        <div className="leading-6 font-semibold text-slate-800">
+          <OldNew from={old?.sec} to={now.sec} fmt={formatProductionDuration} />
+        </div>
       </td>
-      <td className={`${timeTd} border-r-0`} title={title}>
-        {multi ? (
-          <div className="leading-6 font-semibold text-indigo-700">{totalShifts}</div>
-        ) : (
-          <div className="leading-6 font-semibold text-indigo-700">{machines[0].shifts ?? "—"}</div>
-        )}
+      <td className={timeTd} title={title}>
+        <div className="leading-6 font-semibold text-indigo-700">
+          <OldNew from={old?.shifts} to={now.shifts} />
+        </div>
       </td>
     </>
+  );
+}
+
+/** kind: `load` (after M/C) | `date` (last col). */
+function MacLoadCell({ machineIds = [], loadById = {}, ready = false, kind = "load" }) {
+  const ids = (machineIds || []).map(Number).filter((n) => n > 0);
+  const last = kind === "date";
+  const cls = `${timeTd}${last ? " border-r-0" : ""}`;
+  if (!ids.length) return <td className={cls}>—</td>;
+  if (!ready) {
+    return (
+      <td className={cls}>
+        <Loader2 size={12} className="inline animate-spin text-slate-400" />
+      </td>
+    );
+  }
+  return (
+    <td className={`${cls} font-semibold ${last ? "text-emerald-700" : "text-slate-700"}`}>
+      <div className="flex flex-col gap-0.5 leading-5">
+        {ids.map((id) => {
+          const load = loadById[String(id)] || loadById[id];
+          return (
+            <div key={id}>
+              {last ? fmtNextAvailableDate(load, SHIFT_HOURS) : fmtMachineLoadSub(load) || "0 sh / 0.0h"}
+            </div>
+          );
+        })}
+      </div>
+    </td>
   );
 }
 
@@ -1837,6 +2924,16 @@ function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, 
 
 /** View / Approve — saved process_plan, read only. Tooling comes live from the prime process (`stages`). */
 function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
+  const allMacIds = useMemo(() => {
+    const ids = [];
+    for (const step of plan || []) {
+      const parsed = parseProcessPlan([step])[0] || step;
+      for (const m of parsed.machines || []) ids.push(m.machine_id);
+    }
+    return ids;
+  }, [plan]);
+  const { loadById, ready: loadReady } = useMachineLiveLoad(allMacIds);
+
   if (!plan?.length) return <p className="px-4 py-4 text-[11px] text-slate-500">No process plan saved.</p>;
   const processOf = (step) =>
     (stages || []).find((s) => s.stage_no === step.stage_no)?.processes.find((p) => p.process_id === step.process_id);
@@ -1847,11 +2944,13 @@ function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issue
         const hasRmWire = Boolean(process?.rm_wire);
         const processHasTooling = Boolean(process?.tooling ?? step.tooling);
         const parsed = parseProcessPlan([step])[0] || step;
+        const macIds = (parsed.machines || []).map((m) => m.machine_id);
         return (
           <tr key={step.stage_no}>
             <StageNo no={step.stage_no} />
             <td className={`${TD} ${IMS_TABLE_CELL_TEXT} text-slate-800 font-semibold`}>{step.process_name || "—"}</td>
             <td className={`${TD} ${IMS_TABLE_CELL_TEXT}`}>{machinesText(step) || "—"}</td>
+            <MacLoadCell machineIds={macIds} loadById={loadById} ready={loadReady} kind="load" />
             <ViewRmCell hasRm={hasRmWire} label={viewRmLabel(step, process)} />
             <IssueQtyCell show={hasRmWire} issueQty={issueQty} empty={JOB_CARD_PLAN_RM_EMPTY_VIEW} />
             <RmAvailableCell
@@ -1865,12 +2964,13 @@ function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issue
             {showMachineStatus ? (
               <MachineStatusCell
                 machines={parsed.machines}
-                machineIds={(parsed.machines || []).map((m) => m.machine_id)}
+                machineIds={macIds}
                 machineStatus={Object.fromEntries((parsed.machines || []).map((m) => [m.machine_id, m.status || "pending"]))}
                 readOnly
               />
             ) : null}
             <TimeShiftCells estimate={estimate} stageNo={step.stage_no} loading={estimateLoading} />
+            <MacLoadCell machineIds={macIds} loadById={loadById} ready={loadReady} kind="date" />
           </tr>
         );
       })}
@@ -1893,16 +2993,34 @@ function StageRow({
 }) {
   const process = stage.processes.find((p) => p.process_id === pick.process_id);
   const processOptions = stage.processes.map((p) => ({ id: p.process_id, label: p.process_name }));
-  const machineOptions = (process?.machines || []).map((m) => ({
-    id: m.machine_id,
-    label: m.macno ? `${m.macname || m.name} (${m.macno})` : (m.macname || m.name),
-  }));
   const mappedRmItems = process?.rm_items || [];
   const hasRm = Boolean(process?.rm_wire);
   // RM wire ON but prime process has no rm_items → allow All RM pick (same as Engineering fallback).
   const needsAllRm = hasRm && !mappedRmItems.length;
   const [allRmFallback, setAllRmFallback] = useState([]);
-
+  const processMachineIds = useMemo(
+    () => [...new Set((process?.machines || []).map((m) => Number(m.machine_id)).filter((n) => Number.isFinite(n) && n > 0))],
+    [process?.machines]
+  );
+  const { loadById: machineLoadById, ready: machineLoadReady } = useMachineLiveLoad(processMachineIds);
+  const machineOptions = useMemo(
+    () =>
+      (process?.machines || []).map((m) => {
+        const id = m.machine_id;
+        const load = machineLoadById[String(id)] || machineLoadById[id];
+        const sub = !processMachineIds.length
+          ? ""
+          : !machineLoadReady && !load
+            ? "…"
+            : fmtMachineLoadSub(load) || "0 sh / 0.0h";
+        return {
+          id,
+          label: m.macno ? `${m.macname || m.name} (${m.macno})` : m.macname || m.name,
+          sub,
+        };
+      }),
+    [process?.machines, machineLoadById, processMachineIds.length, machineLoadReady]
+  );
   useEffect(() => {
     if (!needsAllRm || disabled) {
       setAllRmFallback([]);
@@ -1966,6 +3084,8 @@ function StageRow({
           label="Machine"
           multiple={Boolean(process?.multi_jc || process?.default_mc)}
           options={machineOptions}
+          subLabelKey="sub"
+          subLabelBold
           value={
             process?.multi_jc || process?.default_mc
               ? pick.machine_ids || []
@@ -1978,9 +3098,10 @@ function StageRow({
             } else onChange({ machine_ids: v == null ? [] : [v] });
           }}
         />
-        {process?.multi_jc ? <span className="mt-1 block text-[9px] font-bold uppercase text-indigo-600">Multiple job card</span> : null}
+        {process?.multi_jc ? <span className="mt-1 block text-[9px] font-bold uppercase text-indigo-600">Multiple Machines</span> : null}
         {process?.default_mc ? <span className="mt-1 block text-[9px] font-bold uppercase text-emerald-600">Default all MC</span> : null}
       </td>
+      <MacLoadCell machineIds={pick.machine_ids} loadById={machineLoadById} ready={machineLoadReady} kind="load" />
       <td className={TD}>
         {hasRm ? (
           // Mapped RMs from prime process; if none → All RM master (user picks).
@@ -2053,12 +3174,13 @@ function StageRow({
         />
       ) : null}
       <TimeShiftCells estimate={estimate} stageNo={stage.stage_no} loading={estimateLoading} />
+      <MacLoadCell machineIds={pick.machine_ids} loadById={machineLoadById} ready={machineLoadReady} kind="date" />
     </tr>
   );
 }
 
 /** Select from a fixed list (label = placeholder; the table header names the column). `multiple` → arrays of ids. */
-function ListSelect({ label, options, value, disabled, onChange, multiple = false }) {
+function ListSelect({ label, options, value, disabled, onChange, multiple = false, subLabelKey = "", subLabelBold = false }) {
   return (
     <div className="min-w-0 w-full max-w-full">
       <SearchableSelect
@@ -2071,12 +3193,19 @@ function ListSelect({ label, options, value, disabled, onChange, multiple = fals
         }
         fetchService={async ({ search = "" }) => {
           const q = String(search).trim().toLowerCase();
-          const data = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+          const data = q
+            ? options.filter((o) =>
+                [o.label, o.sub].filter(Boolean).join(" ").toLowerCase().includes(q)
+              )
+            : options;
           return { data, total: data.length };
         }}
         getByIdService={async (id) => options.find((o) => String(o.id) === String(id)) || null}
         dataKey="id"
         labelKey="label"
+        subLabelKey={subLabelKey || undefined}
+        subLabelBold={Boolean(subLabelKey && subLabelBold)}
+        showDuplicateSubLabel={Boolean(subLabelKey)}
         placeholder={`Select ${label.toLowerCase()}…`}
         disabled={disabled}
         heightClass={multiple ? "h-auto min-h-8" : "h-8"}

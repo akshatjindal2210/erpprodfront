@@ -14,7 +14,6 @@ export function useItemProcessDrawerMode(mode) {
   const isApprove = mode === "approve";
   const isClone = mode === "clone";
   const isForm = !isView;
-  // SOP / helper action matches the button permission that opened the drawer
   const sopPermissionType = isApprove ? "authorize" : isEdit ? "edit" : isView ? "view" : "add";
   return { isEdit, isView, isApprove, isClone, isForm, sopPermissionType, itemLocked: isEdit || isApprove };
 }
@@ -137,13 +136,14 @@ export async function persistItemProcessPlan({
   service, editData, isEdit, isApprove, itemDcode, stages, connectingProcessId,
   trailingRequiredLabel = "Connecting Stage",
   allowEmptyStages = false,
+  requireEndSingle = false,
   defaultRm = [],
   requireRm = false,
   existingPlanId = null,
-  statusOverride, draftApproved, wasAuthorized, canApprove,
+  statusOverride, draftApproved, wasAuthorized, canApprove, canEdit = true,
 }) {
   const rmList = normalizeRmItems(defaultRm);
-  const invalid = validateStages(stages, { allowEmpty: allowEmptyStages })
+  const invalid = validateStages(stages, { allowEmpty: allowEmptyStages, requireEndSingle })
     || (connectingProcessId !== undefined && !Number(connectingProcessId) ? `Select a ${String(trailingRequiredLabel).toLowerCase()}.` : null)
     || (requireRm && !rmList.length ? "Select at least one RM item." : null);
   if (invalid) {
@@ -159,10 +159,19 @@ export async function persistItemProcessPlan({
   if (connectingProcessId !== undefined) process.connecting_process_id = connectingProcessId || null;
   const rm_items = rmList.map(({ rm_item_dcode, rm_item_code, rm_item_desc }) => ({ rm_item_dcode, rm_item_code, rm_item_desc }));
   const body = { item_dcode: itemDcode, process, ...(requireRm || rm_items.length ? { rm_items } : {}) };
-  const updateId = Number(isEdit || isApprove ? editData?.id : existingPlanId) || 0;
-  const isUpdate = updateId > 0;
-  const res = isUpdate ? await service.update(updateId, body) : await service.create(body);
-  const id = Number(isUpdate ? updateId : res?.data?.id);
+  const updateId = Number(isEdit || isApprove ? editData?.id || editData?.item_dcode : existingPlanId) || 0;
+  // Authorize-only Approve / Keep Pending must not call Edit.
+  const approvalOnly = isApprove && !canEdit && updateId > 0;
+  const res = approvalOnly
+    ? { success: true, data: { id: updateId } }
+    : updateId > 0
+      ? await service.update(updateId, body)
+      : await service.create(body);
+  const id = updateId || Number(res?.data?.id || res?.data?.item_dcode || itemDcode) || 0;
+  if (approvalOnly && statusOverride === false && id && canApprove) {
+    await service.approve(id, false);
+    return res;
+  }
   if (finalApproved && id && canApprove) await service.approve(id, true);
   return res;
 }

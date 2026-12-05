@@ -82,7 +82,33 @@ export default function QuickLaunchDialog() {
 
   // Only codes the user is actually allowed to reach — same rules as sidebar.
   const permittedCodes = useMemo(() => {
+    const normalizedRole = String(role || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "_");
+    const isSa = normalizedRole === "super_admin";
     return QUICK_LAUNCH_CODES.filter((entry) => {
+      if (Array.isArray(entry.roles) && entry.roles.length) {
+        const wantsSa = entry.roles.some(
+          (r) =>
+            String(r || "")
+              .trim()
+              .toLowerCase()
+              .replace(/\s+/g, "_") === "super_admin"
+        );
+        if (wantsSa) {
+          if (!isSa) return false;
+        } else {
+          const ok = entry.roles.some(
+            (r) =>
+              String(r || "")
+                .trim()
+                .toLowerCase()
+                .replace(/\s+/g, "_") === normalizedRole
+          );
+          if (!ok) return false;
+        }
+      }
       if (entry.app && !userHasAppAccess(entry.app, role, permissions, appAccess)) {
         return false;
       }

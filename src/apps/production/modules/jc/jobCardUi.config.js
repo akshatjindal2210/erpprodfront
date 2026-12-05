@@ -11,8 +11,8 @@ export const JOB_CARD_PLAN_RM_EMPTY_EDIT = "—";
 export const JOB_CARD_PLAN_RM_EMPTY_VIEW = "--";
 
 /** Static Tailwind classes only — dynamic `min-w-[${n}px]` is purged and crushed Process/M/C/RM cells. */
-export const JOB_CARD_PLAN_TABLE_MIN_W_CLASS = "min-w-[1180px]";
-export const JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS_CLASS = "min-w-[1320px]";
+export const JOB_CARD_PLAN_TABLE_MIN_W_CLASS = "min-w-[1380px]";
+export const JOB_CARD_PLAN_TABLE_MIN_W_WITH_STATUS_CLASS = "min-w-[1520px]";
 
 export const JOB_CARD_PLAN_COL_WIDTH = {
   stage: "3rem",
@@ -25,6 +25,8 @@ export const JOB_CARD_PLAN_COL_WIDTH = {
   machineStatus: "7.5rem",
   timeRequired: "7rem",
   shiftRequired: "6rem",
+  currentLoad: "7rem",
+  nextAvailable: "7rem",
 };
 
 export const JOB_CARD_PLAN_TH =
@@ -38,8 +40,9 @@ export function jobCardPlanTableMinWidthClass(showMachineStatus = false) {
 
 export function jobCardPlanColgroupWidths(showMachineStatus = false) {
   const c = JOB_CARD_PLAN_COL_WIDTH;
-  const cols = [c.stage, c.process, c.machine, c.rm, c.rmRequired, c.rmAvailable, c.tooling];
+  // Current Load sits right after M/C; Next Available stays last.
+  const cols = [c.stage, c.process, c.machine, c.currentLoad, c.rm, c.rmRequired, c.rmAvailable, c.tooling];
   if (showMachineStatus) cols.push(c.machineStatus);
-  cols.push(c.timeRequired, c.shiftRequired);
+  cols.push(c.timeRequired, c.shiftRequired, c.nextAvailable);
   return cols;
 }

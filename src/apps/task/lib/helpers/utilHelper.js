@@ -32,7 +32,7 @@ function addDaysYmd(ymd, delta) {
 }
 
 const TASK_DATE_YEAR_MIN = 1990;
-const TASK_DATE_YEAR_MAX = 2100;
+const TASK_DATE_YEAR_MAX = new Date().getFullYear() + 100;
 
 export function isValidTaskDateYmd(ymd) {
   const v = toDateInputValue(ymd);

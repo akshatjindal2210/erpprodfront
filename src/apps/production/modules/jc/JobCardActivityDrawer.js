@@ -1,54 +1,66 @@
 "use client";
 
+/**
+ * Maintain Job Card → Activity Log (IMS style — same layout as QC Hold "Transaction log").
+ * Data: POST /production/jc/activity (backend jobCardActivity.service.js → mst_activity_logs):
+ *   Job Card entries (create / update / delete with field changes) + this prime item's Shortage decisions.
+ */
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "react-toastify";
-import Drawer from "@/ui/primitives/Drawer";
-import { planService } from "@/apps/production/lib/services/plan";
-import { jobCardService } from "@/apps/production/lib/services/jobCard";
-import { formatMinHours } from "@/apps/production/modules/job-card-board/board";
 
-/**
- * History drawer.
- * - Planning Table: pass plan_docno / planLineDocno (+ fromPlanTable) → one selected plan line.
- * - Maintain Job Card: pass JC docno → all plan_rows for that card.
- */
+import Drawer from "@/ui/primitives/Drawer";
+import { jobCardService } from "@/apps/production/lib/services/jobCard";
+import { formatDateTime } from "@/platform/utils/core/utilHelper";
+import { formatActivityLogActionLabel, getActivityLogActionBadgeClass } from "@/platform/utils/core/activityLogDisplay";
+
+/** Timeline dot colour per action (same as IMS QC Hold log). */
+const DOT = {
+  CREATE: "bg-indigo-500 border-indigo-200",
+  UPDATE: "bg-blue-500 border-blue-200",
+  APPROVE: "bg-emerald-500 border-emerald-200",
+  MERGE: "bg-violet-500 border-violet-200",
+  DELETE: "bg-rose-500 border-rose-200",
+  REJECT: "bg-rose-500 border-rose-200",
+  UNAPPROVE: "bg-amber-500 border-amber-200",
+};
+const MERGE_BADGE = "bg-violet-50 text-violet-700 border-violet-100";
+
+/** Commas only for quantities — IDs / numbers like 1558 stay as they are. */
+const show = (field, v) =>
+  v == null || v === "" ? "—" : /qty/i.test(field) && /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString() : String(v);
+
+/** IMS field chip: tiny label + bold value (old → new only when old value exists). */
+function FieldChip({ change }) {
+  const hasFrom = change.from != null && change.from !== "";
+  const wide = String(change.to ?? "").length > 24 || (hasFrom && String(change.from).length > 24);
+  return (
+    <div className={`bg-slate-50 border border-slate-100 px-1.5 py-1 min-w-0 ${wide ? "col-span-2" : ""}`}>
+      <div className="text-[7px] text-slate-400 uppercase font-black tracking-wide leading-none mb-0.5">{change.field}</div>
+      <div className="text-[10px] text-slate-800 font-bold break-words leading-snug">
+        {hasFrom ? <span className="text-slate-400 font-semibold">{show(change.field, change.from)} → </span> : null}
+        {show(change.field, change.to)}
+      </div>
+    </div>
+  );
+}
+
 export default function JobCardActivityDrawer({ card, onClose }) {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState([]);
-
-  const planLineId = Number(card?.plan_docno ?? card?.planLineDocno);
-  const jcDocno = Number(card?.docno ?? card?.job_card_docno);
-  const selectedLineOnly = Boolean(card?.fromPlanTable);
+  const docno = Number(card?.docno ?? card?.job_card_docno);
 
   useEffect(() => {
-    let cancel = false;
-    setLoading(true);
-
-    (async () => {
-      try {
-        if (selectedLineOnly && Number.isFinite(planLineId) && planLineId > 0) {
-          const res = await planService.getById(planLineId);
-          if (!cancel) setRows(res?.data ? [res.data] : []);
-          return;
-        }
-        if (Number.isFinite(jcDocno) && jcDocno > 0) {
-          const res = await jobCardService.getById(jcDocno);
-          if (!cancel) setRows(Array.isArray(res?.data?.plan_rows) ? res.data.plan_rows : []);
-          return;
-        }
-        if (!cancel) setRows([]);
-      } catch {
-        if (!cancel) toast.error("Failed to load history.");
-      } finally {
-        if (!cancel) setLoading(false);
-      }
-    })();
-
+    let live = true;
+    jobCardService
+      .getActivity(docno)
+      .then((res) => live && setRows(Array.isArray(res?.data) ? res.data : []))
+      .catch((err) => live && toast.error(err?.message || "Failed to load activity log."))
+      .finally(() => live && setLoading(false));
     return () => {
-      cancel = true;
+      live = false;
     };
-  }, [selectedLineOnly, planLineId, jcDocno]);
+  }, [docno]);
 
   const titleNo = card?.job_card_no || card?.pjobcardno || "";
 
@@ -57,67 +69,70 @@ export default function JobCardActivityDrawer({ card, onClose }) {
       isOpen
       onClose={onClose}
       onSubmit={onClose}
-      title="History"
-      description={
-        selectedLineOnly
-          ? titleNo
-            ? `Selected line · ${titleNo}`
-            : "Selected plan line"
-          : titleNo
-            ? `Plan · ${titleNo}`
-            : "Production plan"
-      }
+      title="Activity Log"
+      description={titleNo ? `Job Card ${titleNo}` : "Job card history"}
       maxWidth="max-w-lg"
       closeOnOutside
+      footer={
+        <div className="text-[10px] text-slate-500 font-medium">
+          {loading ? "Loading…" : rows.length ? `${rows.length} event${rows.length === 1 ? "" : "s"}` : "No events"}
+        </div>
+      }
     >
       {loading ? (
-        <div className="flex justify-center py-10">
-          <Loader2 className="animate-spin text-indigo-600" size={20} />
+        <div className="flex items-center justify-center gap-2 py-12 text-slate-500 text-xs font-bold uppercase">
+          <Loader2 size={14} className="animate-spin" /> Loading
         </div>
       ) : !rows.length ? (
-        <p className="py-8 text-center text-xs text-slate-500">
-          {selectedLineOnly ? "No history for this line." : "No plan rows."}
+        <p className="py-8 text-center text-xs text-slate-500 font-semibold px-4">
+          {titleNo
+            ? "No activity recorded for this job card yet."
+            : "No activity yet for this stub. New Accepts log here; older stubs may be empty until you save the job card."}
         </p>
       ) : (
-        <div className="overflow-x-auto border border-slate-200">
-          <table className="w-full text-left text-[10px]">
-            <thead className="bg-slate-50 font-bold uppercase text-slate-500">
-              <tr>
-                <th className="p-2">Proc</th>
-                <th className="p-2">Mach</th>
-                <th className="p-2">St</th>
-                <th className="p-2">Sys Est</th>
-                <th className="p-2">Setup/Run Hrs</th>
-                <th className="p-2">Actual</th>
-                <th className="p-2">Stat</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.docno || `${r.proccode}-${r.maccode}-${r.stage_no}`} className="border-t border-slate-100">
-                  <td className="p-2">{r.process_name || r.proccode || "—"}</td>
-                  <td className="p-2">{r.machine_name || r.maccode || "—"}</td>
-                  <td className="p-2">{r.stage_no ?? "—"}</td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.sys_start ? String(r.sys_start).slice(0, 10) : "—"} → {r.sys_end ? String(r.sys_end).slice(0, 10) : "—"}
-                  </td>
-                  <td className="p-2 whitespace-nowrap tabular-nums">
-                    {r.setup_min != null || r.run_min != null
-                      ? `${r.setup_min != null ? formatMinHours(r.setup_min) || "—" : "—"} / ${
-                          r.run_min != null ? formatMinHours(r.run_min) || "—" : "—"
-                        }`
-                      : "—"}
-                  </td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.act_start ? new Date(r.act_start).toLocaleString() : "—"}
-                    {r.act_end ? ` / ${new Date(r.act_end).toLocaleString()}` : ""}
-                  </td>
-                  <td className="p-2 uppercase">{r.status || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-2">Events</div>
+          <ol className="relative ml-2 border-l-2 border-slate-200 pl-5">
+            {rows.map((row, idx) => (
+              <li key={row.id} className={`relative ${idx === rows.length - 1 ? "pb-1" : "pb-5"}`}>
+                <span
+                  className={`absolute -left-[1.55rem] top-1.5 h-3 w-3 rounded-full border-2 ${DOT[row.action] || "bg-slate-400 border-slate-200"}`}
+                  aria-hidden
+                />
+                <div className="bg-white border border-slate-200">
+                  <div className="px-3 py-2.5 border-b border-slate-100 flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 border text-[8px] font-black uppercase tracking-widest ${
+                            row.action === "MERGE" ? MERGE_BADGE : getActivityLogActionBadgeClass(row.action)
+                          }`}
+                        >
+                          {row.action === "MERGE" ? "Merge" : formatActivityLogActionLabel(row.action)}
+                        </span>
+                        <span className="text-[8px] font-black uppercase tracking-widest text-slate-400">{row.source}</span>
+                        <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(row.at)}</span>
+                      </div>
+                      <p className="text-[12px] text-slate-900 font-bold leading-snug">{row.title}</p>
+                      <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-wide">
+                        By {row.user}
+                        {row.status ? ` · ${row.status}` : ""}
+                      </p>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-mono shrink-0">#{rows.length - idx}</span>
+                  </div>
+                  {row.changes?.length ? (
+                    <div className="px-3 py-2 grid grid-cols-2 gap-1.5">
+                      {row.changes.map((c) => (
+                        <FieldChip key={c.field} change={c} />
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
     </Drawer>
   );

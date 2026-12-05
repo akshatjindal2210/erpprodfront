@@ -134,6 +134,15 @@ export default function PermissionGuard({ children }) {
       return { authorized: true, noAccessAtAll: false };
     }
 
+    // SA-only (Ctrl+K → PD) — not in sidenav; do not treat as open dashboard.
+    if (currentPath === normalizePath(ROUTES.SETTINGS_PD)) {
+      const r = String(role || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "_");
+      return { authorized: r === "super_admin", noAccessAtAll: false };
+    }
+
     // Route not in nav registry — only app dashboard home is open without a module gate.
     const isOpenDashboard =
       currentPath === normalizePath(ROUTES.DASHBOARD) ||

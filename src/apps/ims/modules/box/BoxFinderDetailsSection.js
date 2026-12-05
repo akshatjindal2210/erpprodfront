@@ -169,19 +169,19 @@ function RmReportPanel({ jobCard }) {
   return (
     <Panel
       title="RM report"
-      sub="Job card · heat · vendor"
+      sub="mrn · heat · vendor"
       count={loading ? null : `${rows.length}`}
     >
       {loading ? (
         <Loader2 className="animate-spin text-indigo-500 mx-auto" size={22} />
       ) : !rows.length ? (
-        <p className="text-[11px] text-slate-400 italic">No RM heat / vendor for this job card.</p>
+        <p className="text-[11px] text-slate-400 italic">No RM for this job card.</p>
       ) : (
         <div className="overflow-x-auto rounded border border-slate-200">
           <table className="w-full text-[10px] text-left">
             <thead className="bg-slate-50 border-b uppercase text-[9px] text-slate-500">
               <tr>
-                <th className="px-2 py-1.5">Job Card</th>
+                <th className="px-2 py-1.5">MRN</th>
                 <th className="px-2 py-1.5">Heat No</th>
                 <th className="px-2 py-1.5">Vendor</th>
                 <th className="px-2 py-1.5 text-right">Report</th>
@@ -191,16 +191,20 @@ function RmReportPanel({ jobCard }) {
               {rows.map((r) => {
                 const busy = printingUid === r.coil_no_uid;
                 return (
-                  <tr key={`${r.heat_no}-${r.vendor}-${r.coil_no_uid}`} className="border-b border-slate-100">
-                    <td className="px-2 py-1.5 font-mono font-bold text-slate-800">{jobCard}</td>
+                  <tr key={r.mrn_uid || `${r.heat_no}-${r.vendor}-${r.coil_no_uid}`} className="border-b border-slate-100">
+                    <td className="px-2 py-1.5 font-mono text-slate-600 break-all">{r.mrn_uid || "—"}</td>
                     <td className="px-2 py-1.5 font-mono font-bold text-amber-800">{r.heat_no}</td>
                     <td className="px-2 py-1.5 text-slate-700 break-all">{r.vendor}</td>
                     <td className="px-2 py-1.5 text-right">
                       <button
                         type="button"
-                        disabled={!!printingUid}
+                        disabled={busy}
                         onClick={() => void onPrint(r.coil_no_uid)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase rounded-md bg-rose-50 text-rose-700 border border-rose-200 disabled:opacity-60"
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-[9px] font-bold uppercase rounded-md border ${
+                          busy
+                            ? "bg-rose-100 text-rose-700 border-rose-300 opacity-70"
+                            : "bg-rose-50 text-rose-700 border-rose-200"
+                        }`}
                       >
                         {busy ? <Loader2 size={11} className="animate-spin" /> : <Printer size={11} />}
                         Print

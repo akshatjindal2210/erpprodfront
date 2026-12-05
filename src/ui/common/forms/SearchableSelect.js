@@ -125,6 +125,11 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
   subLabelBold = false,
   /** Allow typing values not in the list (single-select only). Commits on each keystroke. */
   allowFreeText = false,
+  /**
+   * Enter with typed text when no row is highlighted (or only one match).
+   * Used for scan/type flows (e.g. bin code) without a second input.
+   */
+  onEnterSearch = null,
   /** Convert typed/displayed text to uppercase immediately (does not wait for blur). */
   uppercase = false,
   /** Open the option list on mount (e.g. after Load produced picker rows). */
@@ -815,6 +820,16 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
         e.preventDefault();
         if (activeIndex >= 0 && activeIndex < items.length) {
           handleSelect(items[activeIndex]);
+        } else if (items.length === 1) {
+          handleSelect(items[0]);
+        } else if (typeof onEnterSearch === "function") {
+          const q = searchText.trim();
+          if (q) {
+            onEnterSearch(q);
+            setOpen(false);
+            setSearch("");
+            setActiveIndex(-1);
+          }
         }
         break;
       case " ":
@@ -988,13 +1003,22 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
       <div 
         ref={triggerRef} 
         style={triggerStyle || undefined}
-        className={`w-full min-w-0 ${triggerShellClass} ${triggerRadius} flex items-center gap-1.5 sm:gap-2 ${
+        className={`w-full min-w-0 ${
+          triggerStyle?.backgroundColor
+            ? triggerShellClass.replace(/\bbg-\S+/g, "").trim()
+            : triggerShellClass
+        } ${triggerRadius} flex items-center gap-1.5 sm:gap-2 ${
           multiTagsMode ? "overflow-visible" : "overflow-hidden"
         } ${
-          disabled ? 'bg-slate-100 text-slate-600 cursor-not-allowed opacity-100 border-slate-200' : 
-          open ? 'border-slate-500 shadow-sm cursor-text' : 
-          error ? 'border-rose-400 ring-rose-50 ring-1 cursor-text' : 
-          'hover:border-slate-400 cursor-text'
+          disabled
+            ? triggerStyle?.backgroundColor
+              ? "text-slate-600 cursor-not-allowed opacity-100"
+              : "bg-slate-100 text-slate-600 cursor-not-allowed opacity-100 border-slate-200"
+            : open
+              ? "border-slate-500 shadow-sm cursor-text"
+              : error
+                ? "border-rose-400 ring-rose-50 ring-1 cursor-text"
+                : "hover:border-slate-400 cursor-text"
         } ${triggerHeightClass}`}
         onMouseEnter={() => {
           if (!disabled) onDropdownIntentRef.current?.();

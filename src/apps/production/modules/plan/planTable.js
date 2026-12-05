@@ -4,7 +4,7 @@ import { PROCESS_STATUS_LABELS, parseProcessPlan } from "@/apps/production/lib/c
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { filterMachinesByUserAttributes, toDateKey, minToHours } from "@/apps/production/modules/job-card-board/board";
 
-const PLANNING_MODULE = "production_planning";
+const PLANNING_MODULE = "production_table";
 const perms = (action) => helperPerms(PLANNING_MODULE, action);
 
 function normAttrIds(ids) {
@@ -152,8 +152,6 @@ function mapRow(r) {
     actEnd: dt(r.act_end),
     status: PROCESS_STATUS_LABELS[statusKey] || statusKey,
     statusKey,
-    created_by_name: r.created_by_name || r.created_by || null,
-    created_at: r.created_at || null,
     updated_by_name: r.updated_by_name || r.updated_by || null,
     updated_at: r.updated_at || null,
   };
@@ -182,15 +180,14 @@ export async function fetchPlanTable(opts = {}) {
       attributeIds: normAttrIds(m.attribute_ids),
     }))
     .filter((m) => m.id);
-  const attrScoped = opts.attributeMachineScope === true;
-  /** Manual Planning view — original behaviour (all rows; do not drop inactive-M/C lines). */
-  if (!attrScoped) {
+  const machines = filterMachinesByUserAttributes(machinesAll, opts);
+  const role = String(opts.role || opts.userType || "").toLowerCase();
+  if (role === "super_admin" || role === "admin") {
     return {
       rows: (res?.data || []).map(mapRow),
-      machines: machinesAll.map((m) => ({ id: m.id, name: m.name })),
+      machines: machines.map((m) => ({ id: m.id, name: m.name })),
     };
   }
-  const machines = filterMachinesByUserAttributes(machinesAll, opts);
   const allowed = new Set(machines.map((m) => Number(m.id)));
   const rows = (res?.data || [])
     .map(mapRow)

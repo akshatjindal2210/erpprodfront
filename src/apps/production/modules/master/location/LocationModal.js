@@ -370,6 +370,8 @@ export default function LocationModal({ open, onClose, onSuccess, editData, mode
               active={open}
               comboboxShell
               heightClass="h-9"
+              portalMenu
+              menuZIndex={12050}
               onClearError={() => {
                 if (errors.area_tag) setErrors((prev) => ({ ...prev, area_tag: "" }));
               }}

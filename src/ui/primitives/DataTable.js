@@ -1,10 +1,11 @@
 "use client";
-import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, startTransition } from "react";
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, startTransition } from "react";
 import { Inbox, Loader2 } from "lucide-react";
 import TableSkeleton from "@/ui/common/table/TableSkeleton";
 import CardSkeleton from "@/ui/common/table/CardSkeleton";
 import EmptyState from "@/ui/common/table/EmptyState";
 import { buildCellRangeSet, isCellInSet, buildClipboardFromCellSet, copyTextToClipboard, getCellPlainText } from "@/platform/utils/list/dataTableCellSelection";
+import { normalizeIdList, selectionHasId, rowIdsFromCellSet, emptyCheckboxDragState } from "@/platform/utils/list/dataTableSelection";
 import { MODULE_DISABLED_MESSAGE } from "@/ui/common/Constants";
 import { isHotkeyTypingTarget } from "@/platform/utils/list/listHotkeys";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
@@ -189,6 +190,14 @@ function collectScrollSnapshots(startEl) {
   return snapshots;
 }
 
+/**
+ * Shared list table. Selection / copy are opt-in — see `dataTableSelection.js` recipes.
+ *
+ * Future tables:
+ *   allowCopy                         → Ctrl+C + cell focus
+ *   multiSelect + selectedIds/onSelectIds → Excel range + checkbox multi + copy rows
+ *   useDataTableMultiSelect()         → ready-made state + `dataTableProps`
+ */
 export default function DataTable({ 
   headers = [], 
   data = [], 
@@ -199,9 +208,28 @@ export default function DataTable({
   sortKey, 
   sortDir, 
   showSelection = true, 
+  /** Enables Ctrl+C and (with enableCellSelection) Excel cell focus / range. */
   allowCopy = false, 
   selectedId = null, 
   onSelect,
+  /**
+   * Opt-in multi-select. Enables:
+   * - checkbox click / Shift / Ctrl / column-drag
+   * - Ctrl on a data cell → toggle side checkbox (plain click still selects)
+   * - cell drag + Shift range (syncs row ticks)
+   * - Ctrl+C → all checked rows (TSV)
+   */
+  multiSelect = false,
+  selectedIds = null,
+  onToggleSelect,
+  onSelectIds,
+  /** Header select-all ids (e.g. full filtered list). Defaults to loaded `data` rows. */
+  getSelectAllIds,
+  /**
+   * Optional full row list for Ctrl+C when ticks span beyond loaded `data`
+   * (e.g. header select-all on a filtered list). Defaults to `data`.
+   */
+  getCopyRows,
   /** Primary key field on each row (used for selection/copy when first column is not the id). */
   idKey = "id",
   skeletonCount = 10, 
@@ -220,7 +248,7 @@ export default function DataTable({
   centerLoadingOverlay = true,
   /** When true, suppress list keyboard nav while a drawer/modal is open (`useListDrawerHotkeys` handles N/E/P/A). */
   hotkeysDisabled = false,
-  /** Table: cell/range select + Ctrl+C only when `allowCopy` is true. */
+  /** Cell focus/range UI. Requires `allowCopy`. Off → row checkboxes only. */
   enableCellSelection = true,
   /** When true, automatically focus/select the first row if none is selected. */
   autoFocusFirstRow = false,
@@ -249,6 +277,10 @@ export default function DataTable({
   const [anchorCell, setAnchorCell] = useState(null);
   const [selectedCells, setSelectedCells] = useState(() => new Set());
   const cellDragRef = useRef({ active: false, anchor: null });
+  /** First click / drag start — Shift+click or checkbox-drag paints to end row. */
+  const rowRangeAnchorIdRef = useRef(null);
+  /** Checkbox-column drag: tick row A, drag to row D → select A…D. */
+  const checkboxDragRef = useRef(emptyCheckboxDragState());
 
   const cellSelectActive =
     viewMode === "table" && enableCellSelection && allowCopy;
@@ -308,15 +340,6 @@ export default function DataTable({
   }, []);
 
   useEffect(() => {
-    if (!cellSelectActive) return;
-    const onUp = () => {
-      cellDragRef.current.active = false;
-    };
-    window.addEventListener("mouseup", onUp);
-    return () => window.removeEventListener("mouseup", onUp);
-  }, [cellSelectActive]);
-
-  useEffect(() => {
     setAnchorCell(null);
     setSelectedCells(new Set());
     setSelectionMode("none");
@@ -371,54 +394,52 @@ export default function DataTable({
     return (firstHeaderKey && item[firstHeaderKey] !== undefined) ? item[firstHeaderKey] : (item.id || `row-${index}`);
   }, [getRowId, headers, idKey]);
 
-   // --- 2. COPY TO CLIPBOARD LOGIC ---
-   const copyRowToClipboard = useCallback((item) => {
-     if (!allowCopy || !item) return;
+  // --- 2. COPY TO CLIPBOARD LOGIC ---
+  const rowToTsv = useCallback(
+    (item, rowIndex) =>
+      headers
+        .filter((h) => !h[3]?.excludeCopy)
+        .map((header) => getCellPlainText(item, header, rowIndex) || "—")
+        .join("\t"),
+    [headers]
+  );
 
-     try {
-       const targetId = getId(item, 0);
-       const rowIndex = data.findIndex((row, i) => String(getId(row, i)) === String(targetId));
-       const safeRowIndex = rowIndex >= 0 ? rowIndex : 0;
-       // Tab-separated visible cell text only (matches table + cell copy)
-       const rowData = headers
-         .filter((h) => !h[3]?.excludeCopy)
-         .map((header) => getCellPlainText(item, header, safeRowIndex) || "—")
-         .join("\t");
+  const copyRowToClipboard = useCallback(
+    (item) => {
+      if (!allowCopy || !item) return;
+      try {
+        const targetId = getId(item, 0);
+        const rowIndex = data.findIndex((row, i) => String(getId(row, i)) === String(targetId));
+        const safeRowIndex = rowIndex >= 0 ? rowIndex : 0;
+        void copyTextToClipboard(rowToTsv(item, safeRowIndex));
+      } catch (err) {
+        console.error("Copy operation failed", err);
+      }
+    },
+    [allowCopy, data, getId, rowToTsv]
+  );
 
-       const performCopy = async (text) => {
-         // 1. Try Clipboard API
-         if (navigator.clipboard && window.isSecureContext) {
-           try {
-             await navigator.clipboard.writeText(text);
-             // Success - no message as requested
-             return;
-           } catch (err) {
-             console.error("Clipboard API failed", err);
-           }
-         }
-         
-         // 2. Fallback to execCommand
-         try {
-           const textArea = document.createElement("textarea");
-           textArea.value = text;
-           textArea.style.position = "fixed";
-           textArea.style.left = "-9999px";
-           textArea.style.top = "0";
-           document.body.appendChild(textArea);
-           textArea.focus();
-           textArea.select();
-           document.execCommand('copy');
-           document.body.removeChild(textArea);
-         } catch (err) {
-           console.error("Fallback copy failed", err);
-         }
-       };
-
-       performCopy(rowData);
-     } catch (err) {
-       console.error("Copy operation failed", err);
-     }
-  }, [allowCopy, headers, data, getId]);
+  /** Ctrl+C with multi-select → all checked rows (source order; includes select-all beyond loaded chunk). */
+  const copySelectedRowsToClipboard = useCallback(async () => {
+    if (!allowCopy) return;
+    const ids =
+      multiSelect && selectedIds != null
+        ? normalizeIdList(selectedIds)
+        : selectedId != null && selectedId !== ""
+          ? [selectedId]
+          : [];
+    if (!ids.length) return;
+    const idSet = new Set(ids.map((id) => String(id)));
+    const fromParent = typeof getCopyRows === "function" ? getCopyRows() : null;
+    const source = Array.isArray(fromParent) ? fromParent : data;
+    const lines = [];
+    source.forEach((item, rowIndex) => {
+      if (!idSet.has(String(getId(item, rowIndex)))) return;
+      lines.push(rowToTsv(item, rowIndex));
+    });
+    if (!lines.length) return;
+    await copyTextToClipboard(lines.join("\n"));
+  }, [allowCopy, multiSelect, selectedIds, selectedId, data, getCopyRows, getId, rowToTsv]);
 
   const copyCellSelectionToClipboard = useCallback(async () => {
     if (!allowCopy || !selectedCells?.size) return;
@@ -427,52 +448,206 @@ export default function DataTable({
     await copyTextToClipboard(text);
   }, [allowCopy, data, headers, selectedCells]);
 
-  const selectRowByCheckbox = useCallback(
-    (item, currentId) => {
+  const visibleRowIds = useMemo(
+    () => data.map((item, i) => getId(item, i)),
+    [data, getId]
+  );
+  // Prefer full list from parent (filtered total); fall back to loaded rows only.
+  const selectAllTargetIds = useMemo(
+    () => (typeof getSelectAllIds === "function" ? getSelectAllIds() || [] : visibleRowIds),
+    [getSelectAllIds, visibleRowIds]
+  );
+  const allVisibleSelected =
+    multiSelect &&
+    selectAllTargetIds.length > 0 &&
+    selectAllTargetIds.every((id) => selectionHasId(selectedIds, id));
+  const someVisibleSelected =
+    multiSelect && selectAllTargetIds.some((id) => selectionHasId(selectedIds, id));
+  const selectAllRef = useRef(null);
+  useEffect(() => {
+    if (!multiSelect || !selectAllRef.current) return;
+    selectAllRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
+  }, [multiSelect, someVisibleSelected, allVisibleSelected]);
+
+  const applySelectIds = useCallback(
+    (ids) => {
+      if (typeof onSelectIds === "function") {
+        onSelectIds(ids);
+        return;
+      }
+      const last = ids.length ? ids[ids.length - 1] : null;
+      onSelect?.(last);
+    },
+    [onSelectIds, onSelect]
+  );
+
+  const toggleMultiSelect = useCallback(
+    (currentId) => {
+      if (typeof onToggleSelect === "function") {
+        onToggleSelect(currentId);
+        return;
+      }
+      const next = new Set(
+        selectedIds instanceof Set
+          ? selectedIds
+          : Array.isArray(selectedIds)
+            ? selectedIds
+            : []
+      );
+      if (selectionHasId(next, currentId)) {
+        for (const v of [...next]) if (String(v) === String(currentId)) next.delete(v);
+      } else {
+        next.add(currentId);
+      }
+      applySelectIds([...next]);
+    },
+    [onToggleSelect, selectedIds, applySelectIds]
+  );
+
+  const paintRowRange = useCallback(
+    (fromIndex, toIndex) => {
+      const ids = data.map((item, i) => getId(item, i));
+      if (fromIndex < 0 || toIndex < 0 || fromIndex >= ids.length || toIndex >= ids.length) return;
       setSelectionMode("row");
       setAnchorCell(null);
       setSelectedCells(new Set());
-      onSelect?.(currentId);
+      applySelectIds(ids.slice(Math.min(fromIndex, toIndex), Math.max(fromIndex, toIndex) + 1));
     },
-    [onSelect]
+    [data, getId, applySelectIds]
   );
 
-  /*
-  const handleDataCellPointer = useCallback(
-    (e, rowIndex, colIndex) => {
-      if (!cellSelectActive) return;
-      e.stopPropagation();
-      const extend =
-        (e.ctrlKey || e.metaKey || e.shiftKey) &&
-        anchorCell &&
-        selectionMode === "cell";
-      const anchor = extend ? anchorCell : { row: rowIndex, col: colIndex };
-      if (!extend) {
-        setSelectionMode("cell");
-        setAnchorCell({ row: rowIndex, col: colIndex });
+  /**
+   * Row-body / keyboard selection (not the side checkbox itself):
+   * - Plain click → that row only
+   * - Ctrl+click → toggle
+   * - Shift+click → range from last anchor
+   * Side checkboxes use handleSideCheckboxClick (plain click toggles, no Ctrl needed).
+   */
+  const handleCheckboxSelect = useCallback(
+    (currentId, rowIndex, e) => {
+      setSelectionMode("row");
+      setAnchorCell(null);
+      setSelectedCells(new Set());
+      if (!multiSelect) {
+        onSelect?.(currentId);
+        rowRangeAnchorIdRef.current = currentId;
+        return;
       }
-      setSelectedCells(
-        buildCellRangeSet(anchor.row, anchor.col, rowIndex, colIndex)
-      );
-      cellDragRef.current = { active: true, anchor };
+      if (e?.shiftKey) {
+        const ids = data.map((item, i) => getId(item, i));
+        const anchorId = rowRangeAnchorIdRef.current ?? selectedId ?? currentId;
+        const a = ids.findIndex((id) => String(id) === String(anchorId));
+        const b = ids.findIndex((id) => String(id) === String(currentId));
+        if (a < 0 || b < 0) {
+          applySelectIds([currentId]);
+        } else {
+          applySelectIds(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
+        }
+        return;
+      }
+      if (e?.ctrlKey || e?.metaKey) {
+        toggleMultiSelect(currentId);
+        rowRangeAnchorIdRef.current = currentId;
+        return;
+      }
+      applySelectIds([currentId]);
+      rowRangeAnchorIdRef.current = currentId;
     },
-    [cellSelectActive, anchorCell, selectionMode]
+    [multiSelect, onSelect, data, getId, selectedId, applySelectIds, toggleMultiSelect]
   );
-  */
+
+  /** Side checkbox: plain click toggles (no Ctrl); Shift = range. */
+  const handleSideCheckboxClick = useCallback(
+    (currentId, rowIndex, e) => {
+      setSelectionMode("row");
+      setAnchorCell(null);
+      setSelectedCells(new Set());
+      if (!multiSelect) {
+        onSelect?.(currentId);
+        rowRangeAnchorIdRef.current = currentId;
+        return;
+      }
+      if (e?.shiftKey) {
+        handleCheckboxSelect(currentId, rowIndex, e);
+        return;
+      }
+      toggleMultiSelect(currentId);
+      rowRangeAnchorIdRef.current = currentId;
+    },
+    [multiSelect, onSelect, handleCheckboxSelect, toggleMultiSelect]
+  );
+
+  const beginCheckboxDrag = useCallback(
+    (rowIndex, e) => {
+      if (!multiSelect || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      // Do not preventDefault — lets click still fire when it was not a drag.
+      e.stopPropagation();
+      const ids = data.map((item, i) => getId(item, i));
+      if (rowIndex < 0 || rowIndex >= ids.length) return;
+      cellDragRef.current = { active: false, anchor: null };
+      checkboxDragRef.current = {
+        ...emptyCheckboxDragState(),
+        active: true,
+        startIndex: rowIndex,
+        startX: e.clientX,
+        startY: e.clientY,
+      };
+      rowRangeAnchorIdRef.current = ids[rowIndex];
+      // Do not select on mousedown — plain click toggles; drag paints a range.
+      setSelectionMode("row");
+      setAnchorCell(null);
+      setSelectedCells(new Set());
+    },
+    [multiSelect, data, getId]
+  );
+
+  useEffect(() => {
+    if (!multiSelect) return undefined;
+    const onMove = (e) => {
+      const drag = checkboxDragRef.current;
+      if (!drag.active) return;
+      const dist = Math.abs(e.clientX - (drag.startX || 0)) + Math.abs(e.clientY - (drag.startY || 0));
+      if (dist < 4 && !drag.moved) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const tr = el?.closest?.("tr[data-dt-row-index]");
+      if (!tr) return;
+      const idx = Number(tr.getAttribute("data-dt-row-index"));
+      if (!Number.isFinite(idx)) return;
+      drag.moved = true;
+      drag.suppressClick = true;
+      paintRowRange(drag.startIndex, idx);
+    };
+    const onUp = () => {
+      if (!checkboxDragRef.current.active) return;
+      checkboxDragRef.current.active = false;
+      checkboxDragRef.current.startIndex = -1;
+      // suppressClick stays true until click handler clears it (if drag moved)
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [multiSelect, paintRowRange]);
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (!multiSelect) return;
+    setSelectionMode("row");
+    setAnchorCell(null);
+    setSelectedCells(new Set());
+    if (allVisibleSelected) {
+      applySelectIds([]);
+      rowRangeAnchorIdRef.current = null;
+      return;
+    }
+    applySelectIds(selectAllTargetIds);
+    rowRangeAnchorIdRef.current = selectAllTargetIds.length
+      ? selectAllTargetIds[selectAllTargetIds.length - 1]
+      : null;
+  }, [multiSelect, allVisibleSelected, applySelectIds, selectAllTargetIds]);
 
   // --- 3. HELPERS ---
-  /*
-  const handleDataCellMouseEnter = useCallback(
-    (rowIndex, colIndex) => {
-      if (!cellDragRef.current.active || !cellDragRef.current.anchor) return;
-      setSelectionMode("cell");
-      const a = cellDragRef.current.anchor;
-      setSelectedCells(buildCellRangeSet(a.row, a.col, rowIndex, colIndex));
-    },
-    []
-  );
-  */
-
   const findSelectedRowIndex = useCallback(() => {
     if (selectedId == null || selectedId === "") return -1;
     return data.findIndex((item, i) => String(getId(item, i)) === String(selectedId));
@@ -498,10 +673,13 @@ export default function DataTable({
       setAnchorCell(null);
       setSelectedCells(new Set());
       const currentId = getId(data[rowIndex], rowIndex);
-      onSelect?.(currentId);
+      // Keyboard nav: focus one row. Multi-select keeps checkboxes; replace selection to the focused row.
+      if (multiSelect) applySelectIds([currentId]);
+      else onSelect?.(currentId);
+      rowRangeAnchorIdRef.current = currentId;
       scrollRowIntoView(currentId);
     },
-    [showSelection, data, getId, onSelect, scrollRowIntoView]
+    [showSelection, data, getId, onSelect, multiSelect, applySelectIds, scrollRowIntoView]
   );
 
   const focusCell = useCallback(
@@ -516,11 +694,13 @@ export default function DataTable({
       cellDragRef.current = { active: false, anchor: null };
       const currentId = getId(data[r], r);
       if (!skipOnSelect) {
-        onSelect?.(currentId);
+        // Keep multi ticks in sync with keyboard focus (same as click).
+        if (multiSelect) applySelectIds([currentId]);
+        else onSelect?.(currentId);
       }
       if (scrollToRow) scrollRowIntoView(currentId, c);
     },
-    [cellSelectActive, data, headers.length, getId, onSelect, scrollRowIntoView]
+    [cellSelectActive, data, headers.length, getId, onSelect, scrollRowIntoView, multiSelect, applySelectIds]
   );
 
   const captureScrollPositions = useCallback(() => {
@@ -707,36 +887,129 @@ export default function DataTable({
     scrollRowIntoView,
   ]);
 
-  // For toggle selection on click, we want to allow deselecting by clicking the same cell — so pass the current selectedId and let parent decide whether to clear or set.
-  // const handleDataCellPointer = useCallback(
-  //   (e, rowIndex, colIndex) => {
-  //     if (!cellSelectActive) return;
-  //     e.stopPropagation();
-  //     setSelectionMode("cell");
-  //     setAnchorCell({ row: rowIndex, col: colIndex });
-  //     setSelectedCells(buildCellRangeSet(rowIndex, colIndex, rowIndex, colIndex));
-  //     cellDragRef.current = { active: false, anchor: null };
-  //     const currentId = getId(data[rowIndex], rowIndex);
-  //     onSelect?.(selectedId === currentId ? null : currentId);
-  //   },
-  //   [cellSelectActive, data, getId, onSelect, selectedId]
-  // );
-
-  const handleDataCellPointer = useCallback(
-    (e, rowIndex, colIndex) => {
-      if (!cellSelectActive) return;
-      e.stopPropagation();
-      setSelectionMode("cell");
-      setAnchorCell({ row: rowIndex, col: colIndex });
-      setSelectedCells(buildCellRangeSet(rowIndex, colIndex, rowIndex, colIndex));
-      cellDragRef.current = { active: false, anchor: null };
-      const currentId = getId(data[rowIndex], rowIndex);
-      onSelect?.(currentId);
+  /** Sync checkbox multi-select to rows covered by the Excel cell range (keeps Shift anchor). */
+  const syncMultiSelectFromCellRange = useCallback(
+    (cellSet, anchorId) => {
+      if (!multiSelect || typeof onSelectIds !== "function" || !cellSet?.size) return;
+      const ids = rowIdsFromCellSet(cellSet, data, getId);
+      if (!ids.length) return;
+      onSelectIds(ids);
+      if (anchorId != null && anchorId !== "") {
+        rowRangeAnchorIdRef.current = anchorId;
+      } else if (rowRangeAnchorIdRef.current == null && ids.length) {
+        rowRangeAnchorIdRef.current = ids[0];
+      }
     },
-    [cellSelectActive, data, getId, onSelect]
+    [multiSelect, onSelectIds, data, getId]
   );
 
-  const handleDataCellMouseEnter = useCallback(() => {}, []);
+  /**
+   * Excel-style cell select (the blue cell box in the grid):
+   * - multiSelect + Ctrl → toggle side checkbox only (no cell paint)
+   * - multiSelect: mousedown / Shift / drag → rectangular range + row ticks
+   * - single-select tables (e.g. Pending Job Work): one cell + one row only
+   */
+  const handleDataCellPointer = useCallback(
+    (e, rowIndex, colIndex) => {
+      if (!cellSelectActive || e.button !== 0) return;
+
+      const currentId = getId(data[rowIndex], rowIndex);
+
+      // Ctrl/Cmd on a data cell → tick/untick side checkbox; plain click still selects as before.
+      if (multiSelect && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.stopPropagation();
+        e.preventDefault();
+        cellDragRef.current = { active: false, anchor: null };
+        checkboxDragRef.current = emptyCheckboxDragState();
+        handleCheckboxSelect(currentId, rowIndex, e);
+        return;
+      }
+
+      e.stopPropagation();
+      e.preventDefault();
+      setSelectionMode("cell");
+      checkboxDragRef.current = emptyCheckboxDragState();
+
+      // Single-select tables: one cell focus, no range paint / no multi ticks.
+      if (!multiSelect) {
+        setAnchorCell({ row: rowIndex, col: colIndex });
+        setSelectedCells(buildCellRangeSet(rowIndex, colIndex, rowIndex, colIndex));
+        cellDragRef.current = { active: false, anchor: null };
+        onSelect?.(currentId);
+        return;
+      }
+
+      const extend = e.shiftKey && anchorCell && selectionMode === "cell";
+      const anchor = extend ? anchorCell : { row: rowIndex, col: colIndex };
+      if (!extend) {
+        setAnchorCell({ row: rowIndex, col: colIndex });
+        rowRangeAnchorIdRef.current = currentId;
+      }
+      const next = buildCellRangeSet(anchor.row, anchor.col, rowIndex, colIndex);
+      setSelectedCells(next);
+      cellDragRef.current = {
+        active: !e.shiftKey,
+        anchor: { row: anchor.row, col: anchor.col },
+      };
+      const anchorId =
+        anchor.row >= 0 && anchor.row < data.length
+          ? getId(data[anchor.row], anchor.row)
+          : currentId;
+      syncMultiSelectFromCellRange(next, extend ? rowRangeAnchorIdRef.current : anchorId);
+    },
+    [
+      cellSelectActive,
+      anchorCell,
+      selectionMode,
+      data,
+      getId,
+      onSelect,
+      multiSelect,
+      handleCheckboxSelect,
+      syncMultiSelectFromCellRange,
+    ]
+  );
+
+  const handleDataCellMouseEnter = useCallback(
+    (rowIndex, colIndex) => {
+      if (!cellSelectActive || !multiSelect) return;
+      const drag = cellDragRef.current;
+      if (!drag.active || !drag.anchor) return;
+      setSelectionMode("cell");
+      const next = buildCellRangeSet(drag.anchor.row, drag.anchor.col, rowIndex, colIndex);
+      setSelectedCells(next);
+      syncMultiSelectFromCellRange(next);
+    },
+    [cellSelectActive, multiSelect, syncMultiSelectFromCellRange]
+  );
+
+  // Window-level drag tracking so fast mouse moves still paint the cell range (multiSelect only).
+  useEffect(() => {
+    if (!cellSelectActive || !multiSelect) return undefined;
+    const onMove = (e) => {
+      const drag = cellDragRef.current;
+      if (!drag.active || !drag.anchor) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const td = el?.closest?.("td[data-dt-cell-row]");
+      if (!td) return;
+      const rowIndex = Number(td.getAttribute("data-dt-cell-row"));
+      const colIndex = Number(td.getAttribute("data-dt-cell-col"));
+      if (!Number.isFinite(rowIndex) || !Number.isFinite(colIndex)) return;
+      setSelectionMode("cell");
+      const next = buildCellRangeSet(drag.anchor.row, drag.anchor.col, rowIndex, colIndex);
+      setSelectedCells(next);
+      syncMultiSelectFromCellRange(next);
+    };
+    const onUp = () => {
+      cellDragRef.current.active = false;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [cellSelectActive, multiSelect, syncMultiSelectFromCellRange]);
 
   // --- 3b. ARROW KEY NAVIGATION (rows + cells; horizontal scroll when not in cell mode) ---
   const navStateRef = useRef({});
@@ -906,8 +1179,11 @@ export default function DataTable({
      stateRef.current = {
        data,
        selectedId,
+       selectedIds,
+       multiSelect,
        getId,
        copyRowToClipboard,
+       copySelectedRowsToClipboard,
        copyCellSelectionToClipboard,
        allowCopy,
        selectionMode,
@@ -918,8 +1194,11 @@ export default function DataTable({
    }, [
      data,
      selectedId,
+     selectedIds,
+     multiSelect,
      getId,
      copyRowToClipboard,
+     copySelectedRowsToClipboard,
      copyCellSelectionToClipboard,
      allowCopy,
      selectionMode,
@@ -944,58 +1223,76 @@ export default function DataTable({
        const selection = window.getSelection();
        if (selection && selection.toString().length > 0) return;
 
-       e.preventDefault();
-       e.stopPropagation();
+      e.preventDefault();
+      e.stopPropagation();
 
-       if (
-         s.cellSelectActive &&
-         s.selectionMode === "cell" &&
-         s.selectedCells?.size > 0
-       ) {
-         s.copyCellSelectionToClipboard();
-         return;
-       }
+      // Cell / range paint wins — e.g. only FN011 cell → copy "FN011", not the whole row.
+      // (Checkbox ticks may still be synced for Approve; copy follows what is highlighted.)
+      if (
+        s.cellSelectActive &&
+        s.selectionMode === "cell" &&
+        s.selectedCells?.size > 0
+      ) {
+        void s.copyCellSelectionToClipboard?.();
+        return;
+      }
 
-       const { selectedId: currentSelectedId, data: currentData, getId: currentGetId, copyRowToClipboard: currentCopyFn } = s;
-       if (!currentSelectedId || s.selectionMode === "cell") return;
+      // Row ticks (side checkbox / Ctrl on row): copy full checked rows.
+      if (s.multiSelect && normalizeIdList(s.selectedIds).length) {
+        void s.copySelectedRowsToClipboard?.();
+        return;
+      }
 
-       const selectedItem = currentData.find((item, index) => {
-         const id = currentGetId(item, index);
-         return String(id) === String(currentSelectedId);
-       });
+      if (s.selectionMode === "cell") return;
 
-       if (selectedItem) currentCopyFn(selectedItem);
+      const { selectedId: currentSelectedId, data: currentData, getId: currentGetId, copyRowToClipboard: currentCopyFn } = s;
+      if (!currentSelectedId) return;
+
+      const selectedItem = currentData.find((item, index) => {
+        const id = currentGetId(item, index);
+        return String(id) === String(currentSelectedId);
+      });
+
+      if (selectedItem) currentCopyFn(selectedItem);
      };
 
      window.addEventListener("keydown", handleKeyDown, true);
      return () => window.removeEventListener("keydown", handleKeyDown, true);
    }, [allowCopy]);
 
-  const handleRowClick = (item, id) => {
+  const handleRowClick = (item, id, e) => {
     if (onRowClick) {
       onRowClick(item, id);
       return;
     }
     if (showSelection) {
-      onSelect?.(selectedId === id ? null : id);
+      if (multiSelect) handleCheckboxSelect(id, data.findIndex((row, i) => String(getId(row, i)) === String(id)), e);
+      else onSelect?.(selectedId === id ? null : id);
     }
   };
 
   /**
-   * Ctrl/Cmd+Click → same as double-click open.
-   * In cell-select mode (allowCopy), plain row clicks must not toggle selection —
-   * cells already select on mousedown; a second toggle was breaking double-click.
+   * Multi-select: click / Shift+click range / Ctrl toggle (checkbox column; not drag).
+   * With cell copy on, Ctrl on a data cell toggles the side checkbox; plain click selects.
+   * Single-select: Ctrl+Click → double-click open.
    */
   const handleRowClickEvent = (e, item, id) => {
-    if ((e.ctrlKey || e.metaKey || e.detail > 1) && typeof onRowDoubleClick === "function") {
+    if (e.detail > 1) return;
+    if (multiSelect && showSelection) {
+      // With cell copy on, Ctrl toggle is on the cell pointer; range select stays on the checkbox column.
+      if (cellSelectActive) return;
+      e.preventDefault();
+      handleRowClick(item, id, e);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && typeof onRowDoubleClick === "function") {
       e.preventDefault();
       e.stopPropagation();
       onRowDoubleClick(item, id);
       return;
     }
     if (cellSelectActive && !onRowClick) return;
-    if (e.detail > 1) return;
-    handleRowClick(item, id);
+    handleRowClick(item, id, e);
   };
 
   /** Row is interactive for selection, copy, or custom row click (e.g. open detail). */
@@ -1100,7 +1397,21 @@ export default function DataTable({
                   <th
                     className={`sticky left-0 top-0 z-[70] py-3 px-0 border-b border-r border-slate-200 text-center box-border ${STICKY_HEAD_DEFAULT} ${stickyLeftEdge}`}
                     style={{ width: selW, minWidth: selW, maxWidth: selW }}
-                  />
+                  >
+                    {multiSelect ? (
+                      <span className="inline-flex items-center justify-center w-full">
+                        <input
+                          ref={selectAllRef}
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          disabled={!selectAllTargetIds.length || hotkeysDisabled}
+                          aria-label="Select all rows"
+                          className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-indigo-600"
+                        />
+                      </span>
+                    ) : null}
+                  </th>
                 )}
                 {headers.map(([label, key, renderFn, config = {}], i) => {
                   const stickyLeftCol = isFixedLeft(config);
@@ -1171,10 +1482,11 @@ export default function DataTable({
                   {data.map((item, rowIndex) => {
                     const currentId = getId(item, rowIndex);
                     const rowReactKey = `${rowIndex}-${String(currentId)}`;
-                    const isSelected =
-                      selectedId != null &&
-                      selectedId !== "" &&
-                      String(selectedId) === String(currentId);
+                    const isSelected = multiSelect
+                      ? selectionHasId(selectedIds, currentId)
+                      : selectedId != null &&
+                        selectedId !== "" &&
+                        String(selectedId) === String(currentId);
                     const isRowHighlighted = isSelected && selectionMode !== "cell";
                     /** Full-row select: soft fill + left stripe; single cell adds ring only. */
                     const trRowSelectedClass = isRowHighlighted
@@ -1194,6 +1506,7 @@ export default function DataTable({
                           registerRowRef(currentId, el);
                           if (isLastElement) lastElementRef(el);
                         }}
+                        data-dt-row-index={multiSelect ? rowIndex : undefined}
                         onClick={
                           cellSelectActive
                             ? onRowClick || onRowDoubleClick
@@ -1212,16 +1525,33 @@ export default function DataTable({
                               }
                             : undefined
                         }
-                        className={`group ${trRowSelectedClass}${rowToneClass ? ` ${rowToneClass}` : ""}${!cellSelectActive && rowClickable ? " cursor-pointer" : ""}${typeof onRowDoubleClick === "function" ? " cursor-pointer" : ""}`}
+                        className={`group ${trRowSelectedClass}${rowToneClass ? ` ${rowToneClass}` : ""}${!cellSelectActive && rowClickable ? " cursor-pointer" : ""}${typeof onRowDoubleClick === "function" ? " cursor-pointer" : ""}${multiSelect ? " select-none" : ""}`}
                       >
                         {showSelection && (
                           <td
+                            onMouseDown={(e) => {
+                              if (!multiSelect) return;
+                              beginCheckboxDrag(rowIndex, e);
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
-                              selectRowByCheckbox(item, currentId);
+                              if (multiSelect && checkboxDragRef.current.suppressClick) {
+                                checkboxDragRef.current.suppressClick = false;
+                                checkboxDragRef.current.moved = false;
+                                return;
+                              }
+                              // Side checkbox: plain click toggles (no Ctrl). Shift = range. Row data still needs Ctrl.
+                              handleSideCheckboxClick(currentId, rowIndex, e);
                             }}
-                            className={`sticky left-0 z-[35] py-2 px-0 border-b border-r border-slate-200 transition-colors ${baseRowCellBg || ""} ${stickyLeftEdge} text-center align-middle box-border cursor-pointer`}
+                            className={`sticky left-0 z-[35] py-2 px-0 border-b border-r border-slate-200 transition-colors ${baseRowCellBg || ""} ${stickyLeftEdge} text-center align-middle box-border cursor-pointer ${
+                              multiSelect && isSelected ? "bg-indigo-200/80" : ""
+                            }`}
                             style={{ width: selW, minWidth: selW, maxWidth: selW }}
+                            title={
+                              multiSelect
+                                ? "Click checkbox to check/uncheck · drag to select many · Shift+click range · Ctrl+click on row data to multi-select"
+                                : undefined
+                            }
                           >
                             <span className="inline-flex items-center justify-center w-full">
                               <input
@@ -1254,6 +1584,8 @@ export default function DataTable({
                           return (
                             <td
                               key={`${h[1] ?? "col"}-${i}`}
+                              data-dt-cell-row={cellSelectActive ? rowIndex : undefined}
+                              data-dt-cell-col={cellSelectActive ? i : undefined}
                               style={{
                                 width: currentWidth,
                                 ...(stickyLeftCol ? { left: `${stickyLeft}px` } : {}),
@@ -1354,10 +1686,11 @@ export default function DataTable({
               {data.map((item, rowIndex) => {
                 const currentId = getId(item, rowIndex);
                 const rowReactKey = `${rowIndex}-${String(currentId)}`;
-                const isSelected =
-                  selectedId != null &&
-                  selectedId !== "" &&
-                  String(selectedId) === String(currentId);
+                const isSelected = multiSelect
+                  ? selectionHasId(selectedIds, currentId)
+                  : selectedId != null &&
+                    selectedId !== "" &&
+                    String(selectedId) === String(currentId);
                 const titleH = getHeader(cardConfig.titleKey ?? cardConfig.titleIdx);
                 const footerH = getHeader(cardConfig.footerKey ?? cardConfig.footerIdx);
                 const titleKeyStr =

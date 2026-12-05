@@ -10,6 +10,8 @@ export const jobCardService = {
     }),
   getPending: (body = {}) => api(ENDPOINTS.JC.PENDING, { method: "POST", body }),
   getPendingShortage: () => api(ENDPOINTS.JC.PENDING_SHORTAGE, { method: "POST", body: {} }),
+  /** Job card history (mst_activity_logs) — newest first, with "what changed". */
+  getActivity: (docno) => api(ENDPOINTS.JC.ACTIVITY, { method: "POST", body: { docno } }),
   getById: (docno, perms = {}) =>
     api(perms.permission_module ? ENDPOINTS.JC.GET_HELPER : ENDPOINTS.JC.GET, {
       method: "POST",
@@ -22,6 +24,12 @@ export const jobCardService = {
     }),
   estimateProduction: (item_dcode, qty, process_plan) =>
     api(ENDPOINTS.JC.ESTIMATE_PRODUCTION, { method: "POST", body: { item_dcode, qty, process_plan } }),
+  /** Board-style open load: { [machine_id]: { jc, shifts, hours } }. */
+  getMachineLoad: (machine_ids = []) =>
+    api(ENDPOINTS.JC.MACHINE_LOAD, {
+      method: "POST",
+      body: { machine_ids },
+    }),
   suggestErpJobcardno: (body = {}) => api(ENDPOINTS.JC.SUGGEST_ERP_NO, { method: "POST", body }),
   create: (primeKey, shortageIds, processPlan, remarks = "", extra = {}) =>
     api(ENDPOINTS.JC.CREATE, {

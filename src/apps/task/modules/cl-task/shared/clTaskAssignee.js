@@ -4,12 +4,6 @@
  * Backend resolves people when spawning Due instances (not at create time as N masters).
  */
 
-export const ASSIGNMENT_TYPE = {
-  DEPT_DESIG: "DEPT_DESIG",
-  PERSON: "PERSON",
-  ATTRIBUTE: "ATTRIBUTE",
-};
-
 /** User is assignable when status is missing or explicitly active. */
 export function isActiveTaskUser(user) {
   if (!user) return false;
@@ -31,106 +25,84 @@ function userAttrIds(user) {
   return user.attribute_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0);
 }
 
+function userRole(user) {
+  return String(user?.type || user?.role || "").toLowerCase();
+}
+
+function uniqueUsers(list) {
+  const seen = new Set();
+  const unique = [];
+  for (const u of list) {
+    const id = String(u.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    unique.push(u);
+  }
+  return unique;
+}
+
+/** Active users matching every filter that is filled. Empty filters are ignored. */
+export function filterAudienceUsers({
+  departmentId,
+  designationIds = [],
+  assignedAttributeIds = [],
+  roleType = "",
+  users = [],
+}) {
+  const desigSet = new Set((designationIds || []).map(String).filter(Boolean));
+  const attrSet = new Set((assignedAttributeIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0));
+  const role = String(roleType || "").toLowerCase();
+  return users.filter(isActiveTaskUser).filter((u) => {
+    if (departmentId && Number(userDeptId(u)) !== Number(departmentId)) return false;
+    if (desigSet.size && !desigSet.has(String(userDesigId(u) ?? ""))) return false;
+    if (attrSet.size && !userAttrIds(u).some((id) => attrSet.has(id))) return false;
+    if (role && userRole(u) !== role) return false;
+    return true;
+  });
+}
+
 /**
- * Resolve active users for the current assignment mode.
+ * Resolve assignees. Direct users win. Otherwise every filled filter is applied together.
  * @returns {{ users: object[], error?: string }}
  */
 export function resolveAssigneeUsers({
-  assignmentType,
   departmentId,
   designationIds = [],
   assignedUserIds = [],
   assignedAttributeIds = [],
+  roleType = "",
   users = [],
 }) {
-  const active = users.filter(isActiveTaskUser);
+  const picked = [...new Set((assignedUserIds || []).map(String).filter(Boolean))];
+  const hasDept = !!departmentId;
+  const hasDesig = (designationIds || []).some(Boolean);
+  const hasAttr = (assignedAttributeIds || []).some((id) => Number(id) > 0);
+  const hasRole = !!roleType;
+  const pool = filterAudienceUsers({
+    departmentId,
+    designationIds,
+    assignedAttributeIds,
+    roleType,
+    users,
+  });
 
-  if (assignmentType === ASSIGNMENT_TYPE.PERSON) {
-    const ids = [...new Set((assignedUserIds || []).map(String).filter(Boolean))];
-    if (!ids.length) {
-      return { users: [], error: "Select at least one person" };
-    }
-    const matched = active.filter((u) => ids.includes(String(u.id)));
+  if (picked.length) {
+    const matched = uniqueUsers(pool.filter((u) => picked.includes(String(u.id))));
     if (!matched.length) {
       return { users: [], error: "No active users match the selected person(s)" };
     }
     return { users: matched };
   }
 
-  if (assignmentType === ASSIGNMENT_TYPE.ATTRIBUTE) {
-    const attrIds = [
-      ...new Set((assignedAttributeIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0)),
-    ];
-    if (!attrIds.length) {
-      return { users: [], error: "Select at least one attribute" };
-    }
-    const attrSet = new Set(attrIds);
-    const matched = active.filter((u) => userAttrIds(u).some((id) => attrSet.has(id)));
-    if (!matched.length) {
-      return { users: [], error: "No active users have the selected attribute(s)" };
-    }
-    const seen = new Set();
-    const unique = [];
-    for (const u of matched) {
-      const id = String(u.id);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      unique.push(u);
-    }
-    return { users: unique };
+  if (!hasDept && !hasDesig && !hasAttr && !hasRole) {
+    return { users: [], error: "Select department, designation, attribute, role, or a user" };
   }
 
-  // DEPT_DESIG
-  if (!departmentId) {
-    return { users: [], error: "Department is required" };
-  }
-  const desigSet = new Set((designationIds || []).map(String).filter(Boolean));
-  const matched = active.filter((u) => {
-    if (Number(userDeptId(u)) !== Number(departmentId)) return false;
-    if (desigSet.size > 0 && !desigSet.has(String(userDesigId(u)))) return false;
-    return true;
-  });
+  const matched = uniqueUsers(pool);
   if (!matched.length) {
-    return {
-      users: [],
-      error: desigSet.size
-        ? "No active users match this department and designation(s)"
-        : "No active users found in this department",
-    };
+    return { users: [], error: "No active users match this selection" };
   }
-  const seen = new Set();
-  const unique = [];
-  for (const u of matched) {
-    const id = String(u.id);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    unique.push(u);
-  }
-  return { users: unique };
-}
-
-/**
- * Logical payload shape (for docs / debugging).
- * Create stores one master with department / designation / person / attribute scope.
- */
-export function buildAssignmentPayloadPreview(form) {
-  if (form.assignment_type === ASSIGNMENT_TYPE.PERSON) {
-    return {
-      assignmentType: ASSIGNMENT_TYPE.PERSON,
-      assignedUserIds: (form.assigned_user_ids || []).map(String),
-    };
-  }
-  if (form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) {
-    return {
-      assignmentType: ASSIGNMENT_TYPE.ATTRIBUTE,
-      assignedAttributeIds: (form.assigned_attribute_ids || []).map(Number),
-    };
-  }
-  return {
-    assignmentType: ASSIGNMENT_TYPE.DEPT_DESIG,
-    departmentId: form.department_id ? String(form.department_id) : null,
-    designationIds: (form.designation_ids || []).map(String),
-  };
+  return { users: matched };
 }
 
 /** Per-person fields to append onto existing CL create/update FormData keys. */

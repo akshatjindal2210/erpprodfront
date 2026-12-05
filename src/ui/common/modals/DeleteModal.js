@@ -1,13 +1,98 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { X, Trash2, AlertTriangle } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import {
+  X,
+  Trash2,
+  AlertTriangle,
+  Play,
+  Pause,
+  CheckCircle2,
+  Timer,
+  Info,
+  Undo2,
+} from "lucide-react";
 import { toast } from "react-toastify";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
 import { useEscapeKey } from "@/platform/hooks/system/useEscapeKey";
 import OverlayModal from "@/ui/primitives/OverlayModal";
 
-/** {string} [moduleSlug] — when set, delete SOP (module_sops, permission delete) is enforced on confirmation */
+/** Visual tone for confirm popup — Start / Hold / Complete / Extend / delete. */
+const TONES = {
+  danger: {
+    Icon: Trash2,
+    HintIcon: AlertTriangle,
+    iconWrap: "bg-rose-50 border-rose-200",
+    icon: "text-rose-600",
+    hintWrap: "bg-rose-50 border-rose-100",
+    hintIcon: "text-rose-500",
+    hintText: "text-rose-700",
+    focusRing: "focus:ring-rose-200",
+    confirmBtn: "bg-rose-600 hover:bg-rose-700",
+  },
+  start: {
+    Icon: Play,
+    HintIcon: Info,
+    iconWrap: "bg-emerald-50 border-emerald-200",
+    icon: "text-emerald-600",
+    hintWrap: "bg-emerald-50 border-emerald-100",
+    hintIcon: "text-emerald-500",
+    hintText: "text-emerald-800",
+    focusRing: "focus:ring-emerald-200",
+    confirmBtn: "bg-emerald-600 hover:bg-emerald-700",
+  },
+  hold: {
+    Icon: Pause,
+    HintIcon: Info,
+    iconWrap: "bg-amber-50 border-amber-200",
+    icon: "text-amber-600",
+    hintWrap: "bg-amber-50 border-amber-100",
+    hintIcon: "text-amber-500",
+    hintText: "text-amber-800",
+    focusRing: "focus:ring-amber-200",
+    confirmBtn: "bg-amber-600 hover:bg-amber-700",
+  },
+  complete: {
+    Icon: CheckCircle2,
+    HintIcon: Info,
+    iconWrap: "bg-slate-100 border-slate-200",
+    icon: "text-slate-700",
+    hintWrap: "bg-slate-50 border-slate-200",
+    hintIcon: "text-slate-500",
+    hintText: "text-slate-700",
+    focusRing: "focus:ring-slate-200",
+    confirmBtn: "bg-slate-700 hover:bg-slate-800",
+  },
+  extend: {
+    Icon: Timer,
+    HintIcon: Info,
+    iconWrap: "bg-violet-50 border-violet-200",
+    icon: "text-violet-600",
+    hintWrap: "bg-violet-50 border-violet-100",
+    hintIcon: "text-violet-500",
+    hintText: "text-violet-800",
+    focusRing: "focus:ring-violet-200",
+    confirmBtn: "bg-violet-600 hover:bg-violet-700",
+  },
+  pending: {
+    Icon: Undo2,
+    HintIcon: Info,
+    iconWrap: "bg-amber-50 border-amber-200",
+    icon: "text-amber-600",
+    hintWrap: "bg-amber-50 border-amber-100",
+    hintIcon: "text-amber-500",
+    hintText: "text-amber-800",
+    focusRing: "focus:ring-amber-200",
+    confirmBtn: "bg-amber-600 hover:bg-amber-700",
+  },
+};
+
+/**
+ * Shared confirm popup (delete / Yes-No style actions).
+ * {string} [moduleSlug] — when set, delete SOP (module_sops, permission delete) is enforced on confirmation.
+ * Optional title / button labels / tone let Start·Hold·Complete·Extend reuse the same modal.
+ * tone: "danger" | "start" | "hold" | "complete" | "extend" | "pending"
+ */
 export default function DeleteModal({
   item,
   onClose,
@@ -20,14 +105,44 @@ export default function DeleteModal({
   warningMessage,
   moduleSlug = null,
   requireRemark = false,
+  /** Show remark box even when optional (e.g. board Start / Hold / Complete). */
+  showRemark = false,
   remarkLabel = "Remark",
+  title = null,
+  confirmButtonLabel = null,
+  cancelButtonLabel = "Cancel",
+  confirmPrompt = null,
+  successMessage = null,
+  /** Action look: start | hold | complete | extend | danger (default). */
+  tone = "danger",
+  /** Backdrop / outside click closes (default true). Board Start·Hold·Complete → false. */
+  closeOnOutside = true,
+  /** Board Hold/Extend: Authorize users can approve on the same save. */
+  showApproveToggle = false,
+  approveToggleLabel = "Approve on save",
 }) {
+  const remarkVisible = requireRemark || showRemark;
   const resolvedTitleKey = nameKey ?? titleKey;
   const [loading, setLoading] = useState(false);
   const [remark, setRemark] = useState("");
+  const [approveOnSave, setApproveOnSave] = useState(false);
   const sopAckRef = useRef(null);
+  const skin = TONES[tone] || TONES.danger;
+  const HeaderIcon = skin.Icon;
+  const HintIcon = skin.HintIcon;
 
-  useEscapeKey(onClose, !!item);
+  const itemKey =
+    item == null
+      ? ""
+      : String(item[idKey] ?? item.id ?? item.task_id ?? item.name ?? "");
+
+  useEffect(() => {
+    setRemark("");
+    setApproveOnSave(false);
+    setLoading(false);
+  }, [itemKey]);
+
+  useEscapeKey(onClose, !!item && closeOnOutside);
 
   if (!item) return null;
 
@@ -51,8 +166,14 @@ export default function DeleteModal({
         throw new Error("Delete ID not found for selected record");
       }
       const trimmedRemark = String(remark).trim();
-      await service.delete(recordId, requireRemark ? trimmedRemark : undefined);
-      toast.success(`${entityLabel} deleted`);
+      await service.delete(
+        recordId,
+        remarkVisible ? trimmedRemark || undefined : undefined,
+        showApproveToggle ? { approve: approveOnSave } : undefined
+      );
+      if (successMessage !== false && successMessage !== "") {
+        toast.success(successMessage || `${entityLabel} deleted`);
+      }
       onSuccess?.();
       onClose?.();
     } catch (err) {
@@ -74,7 +195,7 @@ export default function DeleteModal({
   };
 
   return (
-    <OverlayModal open onBackdropClick={onClose}>
+    <OverlayModal open onBackdropClick={closeOnOutside ? onClose : () => {}}>
       <form
         className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200"
         onSubmit={(e) => {
@@ -84,11 +205,11 @@ export default function DeleteModal({
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center">
-              <Trash2 size={14} className="text-rose-600" />
+            <div className={`w-8 h-8 rounded-lg border flex items-center justify-center ${skin.iconWrap}`}>
+              <HeaderIcon size={14} className={skin.icon} />
             </div>
             <h3 id="delete-modal-title" className="text-sm font-semibold text-slate-800">
-              Delete {entityLabel}
+              {title || `Delete ${entityLabel}`}
             </h3>
           </div>
           <button
@@ -102,21 +223,28 @@ export default function DeleteModal({
         </div>
 
         <div className="px-5 py-5 space-y-3">
-          <div className="flex gap-3 p-3 bg-rose-50 border border-rose-100 rounded-xl">
-            <AlertTriangle size={15} className="text-rose-500 flex-shrink-0 mt-0.5" />
-            <p className="text-xs text-rose-700">
+          <div className={`flex gap-3 p-3 border rounded-xl ${skin.hintWrap}`}>
+            <HintIcon size={15} className={`${skin.hintIcon} flex-shrink-0 mt-0.5`} />
+            <p className={`text-xs ${skin.hintText}`}>
               {warningMessage ||
                 `This action cannot be undone. If this ${entityLabel.toLowerCase()} is assigned to any records, deletion will fail.`}
             </p>
           </div>
           <p className="text-sm text-slate-600">
-            Are you sure you want to delete{" "}
-            <span className="font-semibold text-slate-800">&quot;{recordTitle}&quot;</span>?
+            {confirmPrompt || (
+              <>
+                Are you sure you want to delete{" "}
+                <span className="font-semibold text-slate-800">&quot;{recordTitle}&quot;</span>?
+              </>
+            )}
           </p>
-          {requireRemark ? (
+          {remarkVisible ? (
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                {remarkLabel} <span className="text-rose-500">*</span>
+                {remarkLabel}
+                {requireRemark ? <span className="text-rose-500"> *</span> : (
+                  <span className="text-slate-400 font-normal"> (optional)</span>
+                )}
               </label>
               <textarea
                 value={remark}
@@ -125,9 +253,30 @@ export default function DeleteModal({
                 autoFocus
                 disabled={loading}
                 placeholder="Enter remark..."
-                className="w-full resize-y min-h-[96px] rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-200 disabled:opacity-50"
+                className={`w-full resize-y min-h-[96px] rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 disabled:opacity-50 ${skin.focusRing}`}
               />
             </div>
+          ) : null}
+          {showApproveToggle ? (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <span className="text-sm font-medium text-slate-700">{approveToggleLabel}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={approveOnSave}
+                disabled={loading}
+                onClick={() => setApproveOnSave((v) => !v)}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+                  approveOnSave ? "bg-emerald-500" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    approveOnSave ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </label>
           ) : null}
           {moduleSlug ? (
             <ModuleSopAcknowledgment
@@ -147,13 +296,13 @@ export default function DeleteModal({
             disabled={loading}
             className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all disabled:opacity-50"
           >
-            Cancel
+            {cancelButtonLabel || "Cancel"}
           </button>
           <button
             type="submit"
             disabled={loading || (requireRemark && !String(remark).trim())}
             title="Ctrl+S"
-            className="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-all flex items-center gap-2 disabled:opacity-60"
+            className={`px-4 py-2 text-sm font-medium text-white rounded-xl transition-all flex items-center gap-2 disabled:opacity-60 ${skin.confirmBtn}`}
           >
             {loading ? (
               <>
@@ -172,11 +321,11 @@ export default function DeleteModal({
                     d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
                   />
                 </svg>
-                Deleting…
+                Saving…
               </>
             ) : (
               <>
-                <Trash2 size={14} /> Delete
+                <HeaderIcon size={14} /> {confirmButtonLabel || "Delete"}
               </>
             )}
           </button>

@@ -20,7 +20,47 @@ import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { formatActivityLogValue, getActivityLogSections, getActivityLogMoreSections, hasActivityLogDetails, formatActivityLogActionLabel, getActivityLogActionBadgeClass } from "@/platform/utils/core/activityLogDisplay";
 import { fetchAllListPages, sortRowsByKey, applyClientSearch } from "@/ui/common/list/clientListSearch";
 import ActivityLogModuleEntityCell from "@/ui/common/list/ActivityLogModuleEntityCell";
+import ActivityLogDetailPills from "@/ui/common/list/ActivityLogDetailPills";
 import { APP_TYPE_LABELS } from "@/config/portalModules.data";
+
+/** Entry activity: keep useful pills only (skip raw dump noise). */
+const ENTRY_PILL_KEEP = new Set(["jc", "pjobcardno", "machine", "shift", "prd", "ok", "rej", "loss", "in bin", "out bin", "remark", "process", "operator", "qc person", "run proc", "next proc", "itemdcode", "item code"]);
+
+function entryActivityPills(logData) {
+  let payload = logData;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return null;
+    }
+  }
+  if (!payload || typeof payload !== "object") return null;
+
+  const src = payload.info && typeof payload.info === "object" ? payload.info : payload;
+  const out = {};
+  for (const [key, value] of Object.entries(src)) {
+    if (value == null || value === "") continue;
+    const k = String(key).trim();
+    const low = k.toLowerCase();
+    if (low === "summary" || low === "ref" || low === "success" || low === "change") continue;
+    if (ENTRY_PILL_KEEP.has(low) || low.includes("→") || low.includes("bin") || low.includes("qty") || low.includes("remark") || low.includes("ok") || low.includes("prd") || low.includes("jc")) {
+      out[k] = value;
+    }
+  }
+  // Prefer dedicated info built for entry change logs
+  if (payload.info && typeof payload.info === "object" && Object.keys(payload.info).length) {
+    const clean = {};
+    for (const [key, value] of Object.entries(payload.info)) {
+      if (value == null || value === "") continue;
+      const low = String(key).toLowerCase();
+      if (["dept", "docdt", "docno", "tray id", "operator id", "qc person id"].includes(low)) continue;
+      clean[key] = value;
+    }
+    if (Object.keys(clean).length) return clean;
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 function formatLogAppLabel(appType) {
   const key = String(appType || "").toLowerCase();
@@ -202,7 +242,22 @@ export default function AppActivityLogPage({ appType, moduleSlug, moduleName = "
       "Details",
       "log_data",
       (v, row) => {
+        const mod = String(row.module || row.entity || "").toLowerCase();
+        const isEntryLog = mod === "entry" || mod === "production_entry";
         const isOpen = expandedLogId === row.id;
+
+        if (isEntryLog) {
+          const pills = entryActivityPills(v);
+          return (
+            <ActivityLogDetailPills
+              title={row.description || "—"}
+              pills={pills}
+              open={isOpen}
+              onToggle={pills ? () => setExpandedLogId(isOpen ? null : row.id) : null}
+            />
+          );
+        }
+
         const hasDetails = hasActivityLogDetails(v);
         const sections = isOpen ? [...getActivityLogSections(v), ...getActivityLogMoreSections(v)] : [];
 

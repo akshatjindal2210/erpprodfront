@@ -3,6 +3,40 @@
 import { useEffect, useMemo, useState } from "react";
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 
+/** Live open load by M/C id — dropdown + Current Load / Next Available. */
+export function useMachineLiveLoad(machineIds = []) {
+  const key = [...new Set((machineIds || []).map(Number).filter((n) => n > 0))].join(",");
+  const [loadById, setLoadById] = useState({});
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const ids = key ? key.split(",").map(Number) : [];
+    if (!ids.length) {
+      setLoadById({});
+      setReady(false);
+      return;
+    }
+    let stop = false;
+    setReady(false);
+    jobCardService
+      .getMachineLoad(ids)
+      .then((res) => {
+        if (!stop) setLoadById(res?.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : {});
+      })
+      .catch(() => {
+        if (!stop) setLoadById({});
+      })
+      .finally(() => {
+        if (!stop) setReady(true);
+      });
+    return () => {
+      stop = true;
+    };
+  }, [key]);
+
+  return { loadById, ready };
+}
+
 export function formatProductionDuration(seconds) {
   const s = Math.max(0, Math.floor(+seconds || 0));
   if (s >= 3600) {

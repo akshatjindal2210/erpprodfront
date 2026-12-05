@@ -2,7 +2,8 @@
 
 /** Register — Board: prod_plan_log · Calendar: prod_plan_mp_log. */
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
-import { Activity, RefreshCcw } from "lucide-react";
+import { Activity, CheckCircle, RefreshCcw } from "lucide-react";
+import { toast } from "react-toastify";
 import { planService } from "@/apps/production/lib/services/plan";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
@@ -11,16 +12,21 @@ import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
+import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import DataTable from "@/ui/primitives/DataTable";
+import ActionButton from "@/ui/primitives/ActionButton";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
-import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPageToolbar";
+import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
+import { ListPageDeleteButton, ListPageEditButton, LIST_PAGE_OUTLINE_ACTION } from "@/ui/common/list/listPageCrud";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import { IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
 import { LIST_FILTER_TYPES } from "@/ui/common/filters";
+import DeleteModal from "@/ui/common/modals/DeleteModal";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { PLANNING_MODULE, minToClockHours } from "@/apps/production/modules/job-card-board/board";
 import { FILTER_NONE, checkboxToIds, idsToCheckbox } from "@/apps/production/modules/job-card-board/ProductionFilters";
+import { logRowToPendingItem, logRowToUndoItem, undoDeleteModalCopy, PendingDecideDrawer, PendingEditDrawer } from "@/apps/production/modules/job-card-board/ExtendPendingPanel";
 
 /** [] = all; [FILTER_NONE] = none; else selected ids. */
 function idsActive(ids) {
@@ -237,7 +243,21 @@ function badgeActionKey(row) {
   return a;
 }
 
-const ACTION_FILTER_ORDER_BOARD = ["start", "hold", "complete", "extend_request", "extend", "extend_reject", "machine", "reorder", "delete", "add", "update"];
+const ACTION_FILTER_ORDER_BOARD = [
+  "start",
+  "hold",
+  "hold_request",
+  "hold_reject",
+  "complete",
+  "extend_request",
+  "extend",
+  "extend_reject",
+  "machine",
+  "reorder",
+  "delete",
+  "add",
+  "update",
+];
 const ACTION_FILTER_ORDER_MP = ["add", "update", "delete"];
 
 function noteText(row, isBoard) {
@@ -259,6 +279,7 @@ function withAuditKeys(row) {
 
 /**
  * @param {{
+ *   module?: string,
  *   refreshKey?: number,
  *   visible?: boolean,
  *   isBoard?: boolean,
@@ -267,9 +288,11 @@ function withAuditKeys(row) {
  *   tabs?: { id: string, label: string, icon?: unknown }[],
  *   processOptions?: { label: string, value: string }[],
  *   machineOptions?: { label: string, value: string }[],
+ *   onChanged?: () => void,
  * }} props
  */
 export default function PlanHistoryRegister({
+  module = PLANNING_MODULE,
   refreshKey = 0,
   visible = true,
   isBoard = true,
@@ -278,9 +301,10 @@ export default function PlanHistoryRegister({
   tabs = [],
   processOptions = [],
   machineOptions = [],
+  onChanged,
 }) {
   const canAccess = useCanAccess();
-  const viewAccess = useMemo(() => canAccess(PLANNING_MODULE, "view"), [canAccess]);
+  const viewAccess = useMemo(() => canAccess(module, "view"), [canAccess, module]);
   const dateDefaults = useViewDateFilterDefaults(viewAccess);
   const [viewMode, handleViewMode] = useViewMode();
   const [tempSearch, setTempSearch] = useState("");
@@ -299,6 +323,9 @@ export default function PlanHistoryRegister({
   const [processIds, setProcessIds] = useState([]);
   const [machineIds, setMachineIds] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  const [decideItem, setDecideItem] = useState(null);
+  const [editItem, setEditItem] = useState(null);
+  const [deleteItem, setDeleteItem] = useState(null);
   const cacheRef = useRef({ board: null, calendar: null });
   const fetchGen = useRef(0);
   const datesReady = useRef(false);
@@ -591,12 +618,12 @@ export default function PlanHistoryRegister({
               (_v, row) => {
                 const t = noteText(row, true);
                 return (
-                  <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700 block truncate max-w-[220px]`} title={t || ""}>
+                  <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700 block whitespace-pre-wrap break-words`}>
                     {t || "—"}
                   </span>
                 );
               },
-              { width: "220px", copyValue: (row) => noteText(row, true) || "—" },
+              { width: "320px", copyValue: (row) => noteText(row, true) || "—" },
             ],
           ]
         : [
@@ -615,12 +642,12 @@ export default function PlanHistoryRegister({
               (_v, row) => {
                 const t = noteText(row, false);
                 return (
-                  <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700 block truncate max-w-[320px]`} title={t || ""}>
+                  <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700 block whitespace-pre-wrap break-words`}>
                     {t || "—"}
                   </span>
                 );
               },
-              { width: "320px", copyValue: (row) => noteText(row, false) || "—" },
+              { width: "360px", copyValue: (row) => noteText(row, false) || "—" },
             ],
           ]),
       ...(isBoard
@@ -635,6 +662,56 @@ export default function PlanHistoryRegister({
     () => (selectedId == null ? null : filteredRows.find((r) => String(r.id) === String(selectedId)) || null),
     [filteredRows, selectedId]
   );
+  const pendingItem = useMemo(
+    () => (isBoard ? logRowToPendingItem(selectedRecord) : null),
+    [isBoard, selectedRecord]
+  );
+  const undoItem = useMemo(
+    () => (isBoard ? logRowToUndoItem(selectedRecord) : null),
+    [isBoard, selectedRecord]
+  );
+  const modalOpen = Boolean(decideItem || editItem || deleteItem);
+
+  /** Clear selection + bump parent refresh (Pending count / board). Avoid double load(). */
+  const refreshAfterChange = useCallback(() => {
+    cacheRef.current.board = null;
+    setSelectedId(null);
+    if (onChanged) onChanged();
+    else void load();
+  }, [load, onChanged]);
+
+  const openApprove = useCallback(() => {
+    if (!pendingItem) return toast.info("Select a pending Hold / Extend request to Approve.");
+    setDecideItem(pendingItem);
+  }, [pendingItem]);
+
+  const openEdit = useCallback(() => {
+    if (!pendingItem) return toast.info("Select a pending Hold / Extend request to Edit.");
+    setEditItem(pendingItem);
+  }, [pendingItem]);
+
+  const openDelete = useCallback(() => {
+    if (!undoItem) {
+      return toast.info("Select a Start / Hold / Extend log to Delete.");
+    }
+    setDeleteItem(undoItem);
+  }, [undoItem]);
+
+  const deleteModalCopy = useMemo(() => undoDeleteModalCopy(deleteItem, fmtJc), [deleteItem]);
+
+  const { tableHotkeyProps } = useListDrawerHotkeys({
+    module,
+    modalOpen: !visible || !isBoard || modalOpen,
+    selectedId,
+    getSelectedRow: () => selectedRecord,
+    openApprove: () => {
+      if (pendingItem) setDecideItem(pendingItem);
+    },
+    canApproveSelection: () => Boolean(pendingItem),
+    approveBlockedMessage: "Select a pending Hold / Extend request to Approve (Ctrl+A).",
+    onApproveBlocked: () => toast.info("Select a pending Hold / Extend request to Approve (Ctrl+A)."),
+  });
+
   const { exporting, handleExport, exportDisabled } = useListPageExport({
     moduleName: isBoard ? "Plan History Register" : "Manpower History Register",
     rows: filteredRows,
@@ -643,6 +720,57 @@ export default function PlanHistoryRegister({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+      {decideItem ? (
+        <PendingDecideDrawer
+          item={decideItem}
+          onClose={() => setDecideItem(null)}
+          onSaved={() => {
+            setDecideItem(null);
+            refreshAfterChange();
+          }}
+        />
+      ) : null}
+      {editItem ? (
+        <PendingEditDrawer
+          item={editItem}
+          onClose={() => setEditItem(null)}
+          onSaved={() => {
+            setEditItem(null);
+            refreshAfterChange();
+          }}
+        />
+      ) : null}
+      <DeleteModal
+        item={
+          deleteItem
+            ? {
+                id: deleteItem.id,
+                name: fmtJc(deleteItem.pjobcardno),
+              }
+            : null
+        }
+        tone={deleteModalCopy?.tone || "danger"}
+        entityLabel={deleteModalCopy?.entityLabel || "log"}
+        title={deleteModalCopy?.title || "Delete"}
+        confirmPrompt={deleteModalCopy?.confirmPrompt || null}
+        warningMessage={deleteModalCopy?.warningMessage || null}
+        cancelButtonLabel="No"
+        confirmButtonLabel="Yes"
+        successMessage={false}
+        onClose={() => setDeleteItem(null)}
+        onSuccess={() => {
+          setDeleteItem(null);
+          refreshAfterChange();
+        }}
+        service={{
+          delete: async (id) => {
+            const res = await planService.extendDelete(id);
+            if (res?.success === false) throw new Error(res?.message || "Delete failed.");
+            toast.success(res?.message || "Deleted.");
+          },
+        }}
+      />
+
       <ListPageToolbar>
         <ListPageToolbarLayout
           tabs={
@@ -652,11 +780,39 @@ export default function PlanHistoryRegister({
           }
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              {isBoard ? (
+                <>
+                  <ListPageEditButton
+                    module={module}
+                    disabled={!pendingItem}
+                    onClick={openEdit}
+                    title="Edit pending Hold / Extend"
+                    className={`${LIST_PAGE_OUTLINE_ACTION} text-slate-700`}
+                  />
+                  <ActionButton
+                    module={module}
+                    action="authorize"
+                    variant="outline"
+                    label="Approve"
+                    icon={CheckCircle}
+                    disabled={!pendingItem}
+                    onClick={openApprove}
+                    title="Approve pending Hold / Extend (Ctrl+A)"
+                    className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300 text-emerald-600`}
+                  />
+                  <ListPageDeleteButton
+                    module={module}
+                    disabled={!undoItem}
+                    onClick={openDelete}
+                    title="Delete Start / Hold / Extend log"
+                  />
+                </>
+              ) : null}
               <button
                 type="button"
                 onClick={() => void load()}
                 disabled={loading}
-                className="inline-flex h-8 items-center justify-center gap-2 border border-slate-300 bg-white px-3 text-slate-600 transition-all hover:bg-slate-50 disabled:opacity-60"
+                className="inline-flex h-9 items-center justify-center gap-2 border border-slate-300 bg-white px-3 text-slate-600 transition-all hover:bg-slate-50 disabled:opacity-60"
                 aria-label="Refresh"
               >
                 <RefreshCcw size={14} className={`shrink-0 ${loading ? "animate-spin text-indigo-600" : ""}`} />
@@ -756,6 +912,7 @@ export default function PlanHistoryRegister({
             footerKey: "created_at",
             className: "rounded-none border border-slate-200 shadow-none",
           }}
+          {...(isBoard ? tableHotkeyProps : {})}
         />
       </div>
 

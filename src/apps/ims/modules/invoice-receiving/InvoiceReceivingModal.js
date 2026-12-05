@@ -69,12 +69,13 @@ export default function InvoiceReceivingModal({ open, onClose, bill: billProp, m
   const canAdd = canAccess("invoice_receiving", "add").allowed;
   const canEdit = canAccess("invoice_receiving", "edit").allowed;
   const canApprove = canAccess("invoice_receiving", "authorize").allowed;
-  const canUpload = canAdd || canEdit || canApprove;
 
   const isEdit = mode === "edit";
   const isApprove = mode === "approve";
   const isAdd = mode === "add";
   const readOnly = mode === "view";
+  /** Add / Edit / Approve stay separate — no cross-flag upload. */
+  const canUpload = isAdd ? canAdd : isEdit ? canEdit : isApprove ? canApprove : false;
   const erpApproved = isIrApproved(bill);
   const showApprovalToggle = canApprove && isAdd;
 

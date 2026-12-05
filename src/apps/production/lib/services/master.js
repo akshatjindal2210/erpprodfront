@@ -37,7 +37,7 @@ export const masterService = {
   },
 
   getItemsViews: async (params = {}) => {
-    const { permission_module = "production_shortage", permission_action = "view", ...rest } = params;
+    const { permission_module = "production_job_card", permission_action = "view", ...rest } = params;
     const res = await api(ENDPOINTS.MASTER.ITEMS.VIEWS, {
       method: "POST",
       body: { permission_module, permission_action, ...rest },
@@ -53,7 +53,7 @@ export const masterService = {
       method: "POST",
       body: {
         id,
-        permission_module: perms.permission_module ?? "production_shortage",
+        permission_module: perms.permission_module ?? "production_job_card",
         permission_action: perms.permission_action ?? "view",
       },
     }),

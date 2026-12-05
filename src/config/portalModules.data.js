@@ -105,17 +105,18 @@ export const MODULES = {
     { name: "purchase_shortage", label: "Shortage" },
     { name: "purchase_activity_logs", label: "Activity Logs" },
   ],
+  // Order = Production sidebar (Masters → Tooling → JC → Planning → Entry → Bin → Logs)
   production: [
     { name: "production_master", label: "Product Master" },
     { name: "production_location_master", label: "Production Location Master" },
-    { name: "production_shortage", label: "Shortage" },
+    { name: "production_bin_master", label: "Bin Master" },
+    { name: "production_tooling", label: "Tooling" },
     { name: "production_job_card", label: "Maintain Job Card" },
-    { name: "production_planning", label: "Production Planning" },
+    { name: "production_sequence", label: "Production Sequence" },
+    { name: "production_manpower", label: "Production Manpower" },
+    { name: "production_table", label: "Production Table" },
     { name: "production_entry", label: "Production Entry" },
     { name: "production_bin_manage", label: "Bin Management" },
-    { name: "production_manpower", label: "Manpower" },
-    { name: "production_tooling", label: "Tooling" },
-    { name: "production_bin_master", label: "Bin Master" },
     { name: "production_activity_logs", label: "Activity Logs" },
   ],
   engineering: [

@@ -8,7 +8,6 @@ import { departmentService } from "@/apps/settings/lib/services/departmentServic
 import { designationService } from "@/apps/settings/lib/services/designationService";
 import { attributeService } from "@/apps/settings/lib/services/attributeService";
 import { mapTaskUserToOption, extractList } from "@/apps/task/lib/helpers/utilHelper";
-import { getTaskDefaultVerifierId } from "@/apps/task/lib/utils/taskSpecialPermissions";
 import { parseFormSchema, validateFormSchemaFields } from "@/apps/task/lib/helpers/clTaskFormHelper";
 import SearchableSelect from "../../../lib/ui/common/SearchableSelect";
 import RichTextEditor from "../../../lib/ui/common/RichTextEditor";
@@ -16,7 +15,7 @@ import ClTaskFormBuilder from "../shared/ClTaskFormBuilder";
 import ClTaskScheduleSection from "../shared/ClTaskScheduleSection";
 import ClTaskAttachmentsField, { parseAttachments } from "../shared/ClTaskAttachmentBlock";
 import ClAssigneeSection from "../shared/ClAssigneeSection";
-import { ASSIGNMENT_TYPE, resolveAssigneeUsers, personAssignmentFields } from "../shared/clTaskAssignee";
+import { resolveAssigneeUsers, personAssignmentFields } from "../shared/clTaskAssignee";
 import { ClFormLabel, ClFormError, ClFormToggle, ClWizardFooter, ClWizardSteps, inputBase, inputError } from "../shared/clTaskFormUi";
 
 const WIZARD_STEPS = [
@@ -57,8 +56,6 @@ const EMPTY = {
   weightage: 1,
   verification_required: true,
   verification_user_id: "",
-  /** Mutually exclusive: DEPT_DESIG | PERSON | ATTRIBUTE */
-  assignment_type: ASSIGNMENT_TYPE.PERSON,
   department_id: "",
   designation_id: "",
   /** Multi-select designations (DEPT_DESIG mode); designation_id kept for edit compatibility */
@@ -66,8 +63,10 @@ const EMPTY = {
   person_id: "",
   /** Multi-select persons (PERSON mode on create/clone) */
   assigned_user_ids: [],
-  /** Multi-select attributes (ATTRIBUTE mode — Dashboard-style audience) */
+  /** Multi-select attributes */
   assigned_attribute_ids: [],
+  /** Role / type filter (user.type). Empty = all roles. */
+  role_type: "",
   form_fields: [],
 };
 
@@ -114,7 +113,6 @@ function masterToForm(item) {
   }
 
   const isAttrScope = attributeIds.length > 0 && !personId && !assigneeIds.length;
-  const isDeptScope = !isAttrScope && !personId && !assigneeIds.length && !!item.department_id;
 
   const verifierId = item.verification_user_id ? String(item.verification_user_id) : "";
   const resolvedPersonIds = assigneeIds.length
@@ -146,11 +144,6 @@ function masterToForm(item) {
     weightage: item.weightage ?? item.wastage ?? 1,
     verification_required: item.verification_required !== false,
     verification_user_id: safeVerifierId,
-    assignment_type: isAttrScope
-      ? ASSIGNMENT_TYPE.ATTRIBUTE
-      : isDeptScope
-        ? ASSIGNMENT_TYPE.DEPT_DESIG
-        : ASSIGNMENT_TYPE.PERSON,
     department_id: isAttrScope ? "" : item.department_id ? String(item.department_id) : "",
     designation_id: isAttrScope ? "" : designationId,
     designation_ids: isAttrScope ? [] : designationId ? [designationId] : [],
@@ -165,13 +158,13 @@ function masterToForm(item) {
 function masterToCloneForm(item) {
   return {
     ...masterToForm(item),
-    assignment_type: ASSIGNMENT_TYPE.PERSON,
     person_id: "",
     assigned_user_ids: [],
     assigned_attribute_ids: [],
     department_id: "",
     designation_id: "",
     designation_ids: [],
+    role_type: "",
   };
 }
 
@@ -244,165 +237,27 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
       .finally(() => setLoading(false));
   }, [open, editItem, cloneItem, isEdit, isClone]);
 
-  /** Selected person id(s) in PERSON mode. */
-  const personAssigneeIds = (() => {
-    if (form.assignment_type !== ASSIGNMENT_TYPE.PERSON) return [];
-    if (form.assigned_user_ids?.length) return form.assigned_user_ids.map(String);
-    if (form.person_id) return [String(form.person_id)];
-    return [];
-  })();
+  const audienceArgs = audienceFromForm(form, users);
+  const resolvedAssignees = resolveAssigneeUsers(audienceArgs).users || [];
 
-  /**
-   * Verification person options:
-   * - PERSON (1)  → all users except the assignee (default verifier from profile)
-   * - PERSON (2+) → entire user list
-   * - DEPT_DESIG  → any non-assignee (external designated verifier)
-   */
-  const verificationPersonOptions = (() => {
-    if (form.assignment_type === ASSIGNMENT_TYPE.PERSON) {
-      if (personAssigneeIds.length === 1) {
-        const excludeId = personAssigneeIds[0];
-        return users.filter((u) => String(u.id) !== excludeId);
-      }
-      return users;
-    }
-    if (form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) {
-      const resolved = resolveAssigneeUsers({
-        assignmentType: ASSIGNMENT_TYPE.ATTRIBUTE,
-        assignedAttributeIds: form.assigned_attribute_ids,
-        users,
-      });
-      const assigneeIdSet = new Set((resolved.users || []).map((u) => String(u.id)));
-      return users.filter((u) => !assigneeIdSet.has(String(u.id)));
-    }
-    const resolved = resolveAssigneeUsers({
-      assignmentType: ASSIGNMENT_TYPE.DEPT_DESIG,
-      departmentId: form.department_id,
-      designationIds: form.designation_ids,
-      users,
-    });
-    const assigneeIdSet = new Set((resolved.users || []).map((u) => String(u.id)));
-    return users.filter((u) => !assigneeIdSet.has(String(u.id)));
-  })();
+  const verificationPersonOptions = verifierMustStayOutside(form, resolvedAssignees)
+    ? users.filter((u) => !resolvedAssignees.some((a) => String(a.id) === String(u.id)))
+    : users;
 
   const set = (key, val) => {
     setForm((f) => ({ ...f, [key]: val }));
     setErrors((e) => ({ ...e, [key]: "" }));
   };
 
-  /** Clear the inactive mode's fields so leftover values never hit the payload. */
-  const handleAssignmentTypeChange = (nextType) => {
-    setForm((f) => {
-      if (nextType === ASSIGNMENT_TYPE.DEPT_DESIG) {
-        return {
-          ...f,
-          assignment_type: ASSIGNMENT_TYPE.DEPT_DESIG,
-          person_id: "",
-          assigned_user_ids: [],
-          assigned_attribute_ids: [],
-        };
-      }
-      if (nextType === ASSIGNMENT_TYPE.ATTRIBUTE) {
-        return {
-          ...f,
-          assignment_type: ASSIGNMENT_TYPE.ATTRIBUTE,
-          person_id: "",
-          assigned_user_ids: [],
-          department_id: "",
-          designation_id: "",
-          designation_ids: [],
-        };
-      }
-      return {
-        ...f,
-        assignment_type: ASSIGNMENT_TYPE.PERSON,
-        department_id: "",
-        designation_id: "",
-        designation_ids: [],
-        assigned_attribute_ids: [],
-      };
-    });
-    setErrors((e) => ({
-      ...e,
-      person_id: "",
-      assigned_user_ids: "",
-      assigned_attribute_ids: "",
-      department_id: "",
-      designation_ids: "",
-      assignment: "",
-    }));
-  };
-
   const handleAssigneeChange = (patch) => {
     setForm((f) => {
       const next = { ...f, ...patch };
-
-      // Single-person pick → auto-fill dept/desig + default verifier from profile
-      const singlePersonId =
-        patch.person_id != null
-          ? patch.person_id
-          : Array.isArray(patch.assigned_user_ids) && patch.assigned_user_ids.length === 1
-            ? patch.assigned_user_ids[0]
-            : null;
-
-      if (singlePersonId && (isEdit || next.assignment_type === ASSIGNMENT_TYPE.PERSON)) {
-        const person = users.find((u) => Number(u.id) === Number(singlePersonId));
-        if (person) {
-          const deptId = person?.department?.id ?? person?.department_id;
-          const desigId = person?.designation?.id ?? person?.designation_id;
-          next.department_id = deptId != null && deptId !== "" ? String(deptId) : next.department_id;
-          next.designation_id = desigId != null && desigId !== "" ? String(desigId) : "";
-          next.designation_ids = next.designation_id ? [next.designation_id] : [];
-
-          if (!isEdit && next.assignment_type === ASSIGNMENT_TYPE.PERSON) {
-            const verifierId = getTaskDefaultVerifierId(person);
-            const safeVerifierId =
-              verifierId && Number(verifierId) !== Number(singlePersonId) ? String(verifierId) : "";
-            next.verification_required = true;
-            // Clear if verifier is the assignee; otherwise apply profile default
-            if (
-              !next.verification_user_id ||
-              Number(next.verification_user_id) === Number(singlePersonId)
-            ) {
-              next.verification_user_id = safeVerifierId;
-            }
-          }
-        }
-      }
-
-      // PERSON: keep verifier valid for current selection
       if (
-        next.assignment_type === ASSIGNMENT_TYPE.PERSON &&
-        (patch.assigned_user_ids != null || patch.person_id != null)
-      ) {
-        const assigneeIds = (
-          next.assigned_user_ids?.length
-            ? next.assigned_user_ids
-            : next.person_id
-              ? [next.person_id]
-              : []
-        ).map(String);
-
-        if (assigneeIds.length === 1) {
-          // Single assignee cannot verify themselves
-          if (
-            next.verification_user_id &&
-            String(next.verification_user_id) === assigneeIds[0]
-          ) {
-            next.verification_user_id = "";
-          }
-        } else if (assigneeIds.length === 0) {
-          next.verification_user_id = "";
-        }
-        // Multi (2+): entire user list — keep current verifier as-is
-      } else if (
-        next.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG &&
         next.verification_user_id &&
-        assigneeWouldInclude(next, users, next.verification_user_id)
+        verifierConflicts(next, users, next.verification_user_id)
       ) {
         next.verification_user_id = "";
       }
-
       return next;
     });
     setErrors((e) => {
@@ -444,59 +299,14 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
     }
 
     if (id === "assign") {
-      if (form.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG) {
-        if (!form.department_id) e.department_id = "Department is required";
-        const resolved = resolveAssigneeUsers({
-          assignmentType: ASSIGNMENT_TYPE.DEPT_DESIG,
-          departmentId: form.department_id,
-          designationIds: form.designation_ids,
-          users,
-        });
-        if (resolved.error) e.assignment = resolved.error;
-      } else if (form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) {
-        if (!form.assigned_attribute_ids?.length) {
-          e.assigned_attribute_ids = "Select at least one attribute";
-        } else {
-          const resolved = resolveAssigneeUsers({
-            assignmentType: ASSIGNMENT_TYPE.ATTRIBUTE,
-            assignedAttributeIds: form.assigned_attribute_ids,
-            users,
-          });
-          if (resolved.error) e.assignment = resolved.error;
-        }
-      } else {
-        if (!form.assigned_user_ids?.length && !form.person_id) {
-          e.assigned_user_ids = "Select at least one person";
-          e.person_id = "Select at least one person";
-        } else {
-          const resolved = resolveAssigneeUsers({
-            assignmentType: ASSIGNMENT_TYPE.PERSON,
-            assignedUserIds: form.assigned_user_ids?.length
-              ? form.assigned_user_ids
-              : form.person_id
-                ? [form.person_id]
-                : [],
-            users,
-          });
-          if (resolved.error) e.assignment = resolved.error;
-        }
-      }
+      const resolved = resolveAssigneeUsers(audienceArgs);
+      if (resolved.error) e.assignment = resolved.error;
       if (form.verification_required && !form.verification_user_id) {
         e.verification_user_id = "Select person";
       } else if (
         form.verification_required &&
         form.verification_user_id &&
-        (form.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG ||
-          form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) &&
-        assigneeWouldInclude(form, users, form.verification_user_id)
-      ) {
-        e.verification_user_id = "Assignee cannot be the verification person";
-      } else if (
-        form.verification_required &&
-        form.verification_user_id &&
-        form.assignment_type === ASSIGNMENT_TYPE.PERSON &&
-        personAssigneeIds.length === 1 &&
-        personAssigneeIds[0] === String(form.verification_user_id)
+        verifierConflicts(form, users, form.verification_user_id)
       ) {
         e.verification_user_id = "Assignee cannot be the verification person";
       }
@@ -595,39 +405,40 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
 
   /** Append assignment scope — one master, not one row per person. */
   const appendAssignmentScope = (fd) => {
-    if (form.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG) {
-      if (form.department_id) fd.append("department_id", String(form.department_id));
-      const desigId = form.designation_ids?.[0] || form.designation_id;
+    const picked = audienceArgs.assignedUserIds || [];
+    const hasAttr = (form.assigned_attribute_ids || []).length > 0;
+    const hasRole = !!form.role_type;
+    const hasDept = !!form.department_id;
+    const hasDesig = (audienceArgs.designationIds || []).some(Boolean);
+    const onlyDept = (hasDept || hasDesig) && !picked.length && !hasAttr && !hasRole;
+    const onlyAttr = hasAttr && !picked.length && !hasRole && !hasDept && !hasDesig;
+
+    if (onlyDept && hasDept) {
+      fd.append("department_id", String(form.department_id));
+      const desigId = audienceArgs.designationIds?.[0];
       if (desigId) fd.append("designation_id", String(desigId));
       return fd;
     }
 
-    if (form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) {
-      const ids = [
-        ...new Set(
-          (form.assigned_attribute_ids || [])
-            .map(Number)
-            .filter((n) => Number.isFinite(n) && n > 0),
-        ),
-      ];
-      appendJson(fd, "assignee_attribute_ids", ids);
+    if (onlyAttr) {
+      appendJson(
+        fd,
+        "assignee_attribute_ids",
+        [...new Set(form.assigned_attribute_ids.map(Number).filter((n) => n > 0))],
+      );
       return fd;
     }
 
-    const ids = [...new Set((form.assigned_user_ids || []).map(String).filter(Boolean))];
-    if (ids.length === 0 && form.person_id) ids.push(String(form.person_id));
-
+    const resolved = resolveAssigneeUsers(audienceArgs);
+    const ids = (resolved.users || []).map((u) => Number(u.id));
     if (ids.length === 1) {
-      const person = users.find((u) => String(u.id) === ids[0]);
-      const fields = person
-        ? personAssignmentFields(person, form.department_id)
-        : { person_id: ids[0], department_id: form.department_id, designation_id: form.designation_id };
+      const person = resolved.users[0];
+      const fields = personAssignmentFields(person, form.department_id);
       if (fields.department_id) fd.append("department_id", String(fields.department_id));
       if (fields.designation_id) fd.append("designation_id", String(fields.designation_id));
       fd.append("person_id", String(fields.person_id));
     } else if (ids.length > 1) {
-      appendJson(fd, "assignee_person_ids", ids.map(Number));
-      if (form.department_id) fd.append("department_id", String(form.department_id));
+      appendJson(fd, "assignee_person_ids", ids);
     }
     return fd;
   };
@@ -638,81 +449,18 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
     savingLockRef.current = true;
     setSaving(true);
     try {
-      if (!isEdit) {
-        const resolved = resolveAssigneeUsers({
-          assignmentType: form.assignment_type,
-          departmentId: form.department_id,
-          designationIds: form.designation_ids,
-          assignedUserIds: form.assigned_user_ids?.length
-            ? form.assigned_user_ids
-            : form.person_id
-              ? [form.person_id]
-              : [],
-          assignedAttributeIds: form.assigned_attribute_ids,
-          users,
-        });
-        if (resolved.error || !resolved.users.length) {
-          toast.error(resolved.error || "No assignees match this selection");
-          return;
-        }
-        if (
-          (form.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG ||
-            form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) &&
-          form.verification_required &&
-          form.verification_user_id &&
-          resolved.users.some((u) => Number(u.id) === Number(form.verification_user_id))
-        ) {
-          toast.error("Assignee cannot be the verification person");
-          return;
-        }
-        if (
-          form.assignment_type === ASSIGNMENT_TYPE.PERSON &&
-          form.verification_required &&
-          form.verification_user_id &&
-          personAssigneeIds.length === 1 &&
-          personAssigneeIds[0] === String(form.verification_user_id)
-        ) {
-          toast.error("Assignee cannot be the verification person");
-          return;
-        }
-      } else {
-        // Edit: still ensure current scope resolves to at least one active user
-        const resolved = resolveAssigneeUsers({
-          assignmentType: form.assignment_type,
-          departmentId: form.department_id,
-          designationIds: form.designation_ids,
-          assignedUserIds: form.assigned_user_ids?.length
-            ? form.assigned_user_ids
-            : form.person_id
-              ? [form.person_id]
-              : [],
-          assignedAttributeIds: form.assigned_attribute_ids,
-          users,
-        });
-        if (resolved.error || !resolved.users.length) {
-          toast.error(resolved.error || "No assignees match this selection");
-          return;
-        }
-        if (
-          (form.assignment_type === ASSIGNMENT_TYPE.DEPT_DESIG ||
-            form.assignment_type === ASSIGNMENT_TYPE.ATTRIBUTE) &&
-          form.verification_required &&
-          form.verification_user_id &&
-          resolved.users.some((u) => Number(u.id) === Number(form.verification_user_id))
-        ) {
-          toast.error("Assignee cannot be the verification person");
-          return;
-        }
-        if (
-          form.assignment_type === ASSIGNMENT_TYPE.PERSON &&
-          form.verification_required &&
-          form.verification_user_id &&
-          personAssigneeIds.length === 1 &&
-          personAssigneeIds[0] === String(form.verification_user_id)
-        ) {
-          toast.error("Assignee cannot be the verification person");
-          return;
-        }
+      const resolved = resolveAssigneeUsers(audienceArgs);
+      if (resolved.error || !resolved.users.length) {
+        toast.error(resolved.error || "No assignees match this selection");
+        return;
+      }
+      if (
+        form.verification_required &&
+        form.verification_user_id &&
+        verifierConflicts(form, users, form.verification_user_id)
+      ) {
+        toast.error("Assignee cannot be the verification person");
+        return;
       }
 
       const fd = appendAssignmentScope(buildBaseFormData());
@@ -886,9 +634,7 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
                 designations={designations}
                 users={users}
                 attributes={attributes}
-                isEdit={isEdit}
                 isClone={isClone}
-                onAssignmentTypeChange={handleAssignmentTypeChange}
                 onChange={handleAssigneeChange}
               />
               <ClFormError msg={errors.assignment} />
@@ -935,23 +681,41 @@ export default function ClTaskModal({ open, onClose, onSuccess, editItem = null,
   );
 }
 
-/** True if verification_user_id is among resolved assignees for the current form mode. */
-function assigneeWouldInclude(form, users, verificationUserId) {
-  if (!verificationUserId) return false;
-  if (form.assignment_type === ASSIGNMENT_TYPE.PERSON || !form.assignment_type) {
-    const ids = form.assigned_user_ids?.length
+function audienceFromForm(form, users) {
+  return {
+    departmentId: form.department_id,
+    designationIds: form.designation_ids?.length
+      ? form.designation_ids
+      : form.designation_id
+        ? [form.designation_id]
+        : [],
+    assignedUserIds: form.assigned_user_ids?.length
       ? form.assigned_user_ids
       : form.person_id
         ? [form.person_id]
-        : [];
-    return ids.map(String).includes(String(verificationUserId));
-  }
-  const resolved = resolveAssigneeUsers({
-    assignmentType: form.assignment_type,
-    departmentId: form.department_id,
-    designationIds: form.designation_ids,
+        : [],
     assignedAttributeIds: form.assigned_attribute_ids,
+    roleType: form.role_type,
     users,
-  });
-  return (resolved.users || []).some((u) => Number(u.id) === Number(verificationUserId));
+  };
+}
+
+/** Department-only or attribute-only is a live group. A single named person cannot verify themselves. */
+function verifierMustStayOutside(form, resolvedUsers) {
+  const picked = (form.assigned_user_ids || []).some(Boolean) || !!form.person_id;
+  const hasAttr = (form.assigned_attribute_ids || []).length > 0;
+  const hasRole = !!form.role_type;
+  const hasDept = !!form.department_id;
+  const hasDesig = (form.designation_ids || []).some(Boolean) || !!form.designation_id;
+  const liveDept = (hasDept || hasDesig) && !picked && !hasAttr && !hasRole && hasDept;
+  const liveAttr = hasAttr && !picked && !hasRole && !hasDept && !hasDesig;
+  if (liveDept || liveAttr) return true;
+  return (resolvedUsers || []).length <= 1;
+}
+
+function verifierConflicts(form, users, verificationUserId) {
+  if (!verificationUserId) return false;
+  const resolved = resolveAssigneeUsers(audienceFromForm(form, users)).users || [];
+  if (!verifierMustStayOutside(form, resolved)) return false;
+  return resolved.some((u) => Number(u.id) === Number(verificationUserId));
 }

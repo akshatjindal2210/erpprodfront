@@ -1,9 +1,7 @@
-import ProductionShortagePage from "@/apps/production/modules/shortage/Page";
+import { redirect } from "next/navigation";
+import { ROUTES } from "@/apps/production/lib/utils/routes";
 
-export const metadata = {
-  title: "Shortage",
-};
-
+/** Old Shortage URL → Maintain Job Card. */
 export default function Page() {
-  return <ProductionShortagePage />;
+  redirect(ROUTES.PRODUCTION_JOB_CARD);
 }

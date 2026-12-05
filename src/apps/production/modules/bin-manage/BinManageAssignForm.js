@@ -129,59 +129,71 @@ export default function BinManageAssignForm({
   };
 
   const scanRow = showScanRow ? (
-    <div className="flex items-end gap-2">
-      <div className="flex-1 space-y-1.5">
-        <label className="text-xs font-medium text-slate-600 ml-0.5 block">{scanPrompt}</label>
-        {showLaser && (
-          <LaserScanField
-            active={open && showLaser && !saving && !hydrating}
-            onScanned={(v) => void processScan(v)}
-            keyboardInputRef={inputRef}
-            requireArmButton={false}
-          />
-        )}
-        {keyboardType && (
-          <div className="relative">
-            {scanning ? (
-              <Loader2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400 animate-spin" />
-            ) : (
-              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-            )}
-            <ScanEnterInput
-              key={`assign-${scanPrompt}`}
-              ref={inputRef}
-              placeholder={`Scan or type ${String(scanPrompt || "code").toLowerCase()}…`}
-              onEnter={(v) => void processScan(v)}
-              className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-            />
+    <div className="space-y-1.5">
+      <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+        {scanPrompt || "Scan"} <span className="text-rose-500">*</span>
+      </span>
+      <div className="flex items-end gap-2">
+        {(showLaser || keyboardType) ? (
+          <div className="flex-1 min-w-0 space-y-1.5">
+            {showLaser ? (
+              <LaserScanField
+                active={open && showLaser && !saving && !hydrating}
+                onScanned={(v) => void processScan(v)}
+                keyboardInputRef={inputRef}
+                requireArmButton={false}
+              />
+            ) : null}
+            {keyboardType ? (
+              <div className="relative">
+                {scanning ? (
+                  <Loader2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400 animate-spin" />
+                ) : (
+                  <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
+                )}
+                <ScanEnterInput
+                  key={`assign-${scanPrompt}`}
+                  ref={inputRef}
+                  placeholder={`Scan or type ${String(scanPrompt || "code").toLowerCase()}…`}
+                  onEnter={(v) => void processScan(v)}
+                  className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
+            ) : null}
           </div>
-        )}
-      </div>
-      {showPhoneQr ? (
-        <button
-          type="button"
-          disabled={saving || hydrating}
-          onClick={() => {
-            if (cameraOn) {
-              setCameraOn(false);
-              return;
-            }
-            void (async () => {
-              const prep = await prepareQrScanSession();
-              if (!prep.cameraOk) {
-                toast.error(prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA);
+        ) : !showPhoneQr ? (
+          <p className="flex-1 text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
+        ) : null}
+        {showPhoneQr ? (
+          <button
+            type="button"
+            disabled={saving || hydrating}
+            onClick={() => {
+              if (cameraOn) {
+                setCameraOn(false);
                 return;
               }
-              setCameraOn(true);
-            })();
-          }}
-          className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
-            cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
-          }`}
-        >
-          {cameraOn ? <CameraOff size={20} /> : <QrCode size={20} />}
-        </button>
-      ) : null}
+              void (async () => {
+                const prep = await prepareQrScanSession();
+                if (!prep.cameraOk) {
+                  toast.error(prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA);
+                  return;
+                }
+                setCameraOn(true);
+              })();
+            }}
+            className={`${keyboardType || showLaser ? "w-12" : "flex-1"} h-11 shrink-0 rounded-xl border flex items-center justify-center gap-2 disabled:opacity-40 ${
+              cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
+            }`}
+            title="Camera QR"
+          >
+            {cameraOn ? <CameraOff size={20} /> : scanning ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
+            {!keyboardType && !showLaser ? (
+              <span className="text-xs font-bold uppercase">{cameraOn ? "Close" : "Scan QR"}</span>
+            ) : null}
+          </button>
+        ) : null}
+      </div>
     </div>
   ) : null;
 

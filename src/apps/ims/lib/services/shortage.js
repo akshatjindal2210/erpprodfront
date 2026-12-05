@@ -11,6 +11,10 @@ export function createShortageService(endpoints) {
         body,
       });
   }
+  if (endpoints.REJECT) {
+    /** Action Pending → Rejected → Reject: entry becomes inactive. `remarks` = normal Remarks (optional, saved). */
+    service.reject = (id, { remarks } = {}) => api(endpoints.REJECT, { method: "POST", body: { id, remarks } });
+  }
   if (endpoints.BULK) {
     service.bulkCreate = (records, month, type = "PPC") =>
       api(endpoints.BULK, {

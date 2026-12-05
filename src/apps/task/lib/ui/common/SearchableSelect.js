@@ -53,6 +53,18 @@ function optionSubLabel(opt) {
   return String(opt?.subLabel ?? opt?.description ?? opt?.usercode ?? "").trim();
 }
 
+/** Blank id is the "All" row. Keep it first; sort the rest A→Z. */
+function pinBlankOptionFirst(options = []) {
+  const sorted = sortOptionsByNameAsc(options);
+  const blank = [];
+  const rest = [];
+  for (const opt of sorted) {
+    if (String(opt?.id ?? "") === "") blank.push(opt);
+    else rest.push(opt);
+  }
+  return blank.length ? [...blank, ...rest] : sorted;
+}
+
 const SearchableSelect = ({
   label,
   options = [],
@@ -97,9 +109,9 @@ const SearchableSelect = ({
   const listRef = useRef(null);
   const keyboardNavRef = useRef(false);
 
-  const sortedOptions = useMemo(() => sortOptionsByNameAsc(options), [options]);
+  const sortedOptions = useMemo(() => pinBlankOptionFirst(options), [options]);
   const lookupOptions = useMemo(
-    () => sortOptionsByNameAsc(displayOptions ?? options),
+    () => pinBlankOptionFirst(displayOptions ?? options),
     [displayOptions, options],
   );
 

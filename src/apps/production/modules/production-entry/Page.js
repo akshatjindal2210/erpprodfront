@@ -17,7 +17,7 @@ import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPag
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import AppListFooter from "@/ui/common/list/listPageFooter";
-import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
+import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_NUMBER } from "@/ui/common/list/listPageShellClasses";
 import { auditPair } from "@/platform/utils/list/auditListUi";
 import { isMobileDevice } from "@/platform/utils/pwa/pwa";
 import { entryService } from "@/apps/production/lib/services/entry";
@@ -39,26 +39,91 @@ const cell = (v, cls = "") => (
   <span className={`text-[11px] text-slate-700 truncate block ${cls}`.trim()}>{v || "—"}</span>
 );
 const num = (v) => cell(v == null || v === "" ? "" : String(v), "tabular-nums");
+/** Qty + item gweight → kg (info only). */
+const qtyWithKg = (v, row) => {
+  if (v == null || v === "") return cell("");
+  const q = Number(v);
+  if (!Number.isFinite(q)) return cell(String(v), "tabular-nums");
+  const w = Number(row?.gweight);
+  const kg = Number.isFinite(w) && w > 0 && q > 0 ? Math.round(w * q * 1000) / 1000 : null;
+  return (
+    <span className="text-[11px] text-slate-700 tabular-nums whitespace-nowrap">
+      {q}
+      {kg != null ? <span className="text-slate-400 font-semibold"> ({kg} kg)</span> : null}
+    </span>
+  );
+};
+const BADGE =
+  "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-tight bg-slate-100 text-slate-600 border border-slate-200";
 const HEADERS = [
-  ["Doc", "docno", (v) => <span className="font-mono text-indigo-600 font-bold text-[11px]">{v}</span>, { width: "70px", fixed: true }],
+  [
+    "Doc No",
+    "docno",
+    (v) => (
+      <span className={`${IMS_TABLE_CELL_NUMBER} font-mono tabular-nums text-slate-700`}>
+        {v != null && v !== "" ? String(v) : "—"}
+      </span>
+    ),
+    { width: "80px", fixed: true, align: "right", copyValue: (row) => row.docno ?? "—" },
+  ],
   // ["Dept", "dept", (v) => cell(DEPT_LABEL[Number(v)] || String(v ?? "")), { width: "100px" }],
-  ["Date", "docdt", (v) => cell(String(v || "").slice(0, 10), "tabular-nums"), { width: "100px" }],
-  ["Shift", "shift_name", (v, row) => cell(v || (Number(row?.shift) >= 1 ? String(row.shift) : "")), { width: "70px", copyValue: (r) => r.shift_name || String(r.shift ?? "—") }],
-  ["JC", "jc", (v) => cell(v, "font-bold uppercase text-slate-800"), { width: "110px" }],
-  ["Machine", "machine_name", (v) => cell(v), { width: "120px", copyValue: (r) => r.machine_name || String(r.machine ?? "—") }],
-  ["Cavity", "cavity", num, { width: "70px" }],
-  ["Cycle", "cycle", num, { width: "70px" }],
-  ["Target", "target_qty", num, { width: "80px" }],
-  ["Prd Qty", "prd_qty", num, { width: "80px" }],
-  ["Loose", "loose_qty", num, { width: "70px" }],
-  ["Rej Qty", "rej_qty", num, { width: "80px" }],
-  ["OK Qty", "ok_qty", num, { width: "80px" }],
-  ["Operator", "operator", (v) => cell(v), { width: "140px" }],
-  ["QC", "qc_person", (v) => cell(v), { width: "120px" }],
-  ["Remark", "remark", (v) => cell(v), { width: "180px" }],
-  ...auditPair("Created", "created_by", "created_at"),
-  ...auditPair("Updated", "updated_by", "updated_at", { hideUnlessNameKey: "updated_by" }),
+  ["Date", "docdt", (v) => cell(String(v || "").slice(0, 10), "tabular-nums"), { width: "100px", cardLabel: "Date" }],
+  [
+    "Shift",
+    "shift_name",
+    (v, row) => cell(v || (Number(row?.shift) >= 1 ? String(row.shift) : "")),
+    {
+      width: "70px",
+      copyValue: (r) => r.shift_name || String(r.shift ?? "—"),
+      cardBadgeClass: BADGE,
+      cardRender: (v, row) => v || (Number(row?.shift) >= 1 ? String(row.shift) : "—"),
+    },
+  ],
+  [
+    "JC",
+    "pjobcardno",
+    (v, row) => cell(v || row?.jc, "font-bold uppercase text-slate-800"),
+    {
+      width: "110px",
+      copyValue: (r) => r.pjobcardno || r.jc || "—",
+      cardRender: (v, row) => (
+        <span className="font-black uppercase tracking-wide text-slate-800">{v || row?.jc || "—"}</span>
+      ),
+    },
+  ],
+  [
+    "Machine",
+    "machine_name",
+    (v) => cell(v),
+    {
+      width: "120px",
+      copyValue: (r) => r.machine_name || String(r.machine ?? "—"),
+      cardBadgeClass: BADGE,
+      cardRender: (v, row) => v || (row?.machine != null ? String(row.machine) : "—"),
+    },
+  ],
+  ["Cavity", "cavity", num, { width: "70px", cardLabel: "Cavity" }],
+  ["Cycle", "cycle", num, { width: "70px", cardLabel: "Cycle" }],
+  ["Target", "tqty", qtyWithKg, { width: "110px", cardLabel: "Target", cardRender: qtyWithKg }],
+  ["Prd Qty", "pqty", qtyWithKg, { width: "110px", cardLabel: "Production", cardRender: qtyWithKg }],
+  ["Lose", "lqty", qtyWithKg, { width: "100px", cardLabel: "Lose", cardRender: qtyWithKg }],
+  ["Rej Qty", "rqty", qtyWithKg, { width: "110px", cardLabel: "Reject", cardRender: qtyWithKg }],
+  ["OK Qty", "oqty", qtyWithKg, { width: "110px", cardLabel: "OK", cardRender: qtyWithKg }],
+  ["I4 Qty", "i4qty", qtyWithKg, { width: "100px", cardLabel: "I4", cardRender: qtyWithKg }],
+  ["Operator", "opname", (v) => cell(v), { width: "140px", cardLabel: "Operator" }],
+  ["QC", "qcname", (v) => cell(v), { width: "120px", cardLabel: "QC" }],
+  ["Remark", "remark", (v) => cell(v), { width: "180px", cardLabel: "Remark", cardDetailFullWidth: true }],
+  ...auditPair("Created", "userc", "datec"),
+  ...auditPair("Updated", "usere", "datee", { hideUnlessNameKey: "usere" }),
 ];
+
+/** Card board — only key fields: JC · Doc/Shift/Machine · Date · Prd/OK (+ kg) · Operator. */
+const ENTRY_CARD_CONFIG = {
+  titleKey: "pjobcardno",
+  tagsKeys: ["docno", "shift_name", "machine_name"],
+  detailKeys: ["docdt", "pqty", "oqty", "opname"],
+  footerKey: "remark",
+};
 
 export default function ProductionEntryPage() {
   const canAccess = useCanAccess();
@@ -239,6 +304,7 @@ export default function ProductionEntryPage() {
             data={items}
             loading={loading}
             viewMode={viewMode}
+            cardConfig={ENTRY_CARD_CONFIG}
             allowCopy
             showSelection
             emptyIcon={ClipboardPen}
@@ -269,7 +335,7 @@ export default function ProductionEntryPage() {
           noun="Entries"
           selected={selected}
           selectedRecord={selectedRecord}
-          selectionLabel={(row) => row?.jc || (row?.docno != null ? `#${row.docno}` : "—")}
+          selectionLabel={(row) => row?.pjobcardno || row?.jc || (row?.docno != null ? `#${row.docno}` : "—")}
           onClearSelection={() => setSelected(null)}
         />
       </div>
