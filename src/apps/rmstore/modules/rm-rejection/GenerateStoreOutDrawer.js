@@ -397,12 +397,12 @@ function PrintQcButton({ printCoilUid, printing, onPrint }) {
         module="rm_rejection"
         action="view"
         variant="outline"
-        label={printing ? "…" : "Print QC"}
-        icon={Printer}
+        label={printing ? "Loading…" : "Print QC"}
+        icon={printing ? Loader2 : Printer}
         onClick={onPrint}
         disabled={printing}
         // className="relative z-[1] rounded-none h-8 text-[10px] font-bold uppercase px-3 shadow-none !bg-emerald-50 !border-0 !text-emerald-700"  // Green for future use (pass)
-        className="relative z-[1] rounded-none h-8 text-[10px] font-bold uppercase px-3 shadow-none !bg-rose-50 !border-0 !text-rose-700"
+        className={`relative z-[1] rounded-none h-8 text-[10px] font-bold uppercase px-3 shadow-none !bg-rose-50 !border-0 !text-rose-700 disabled:!opacity-100 ${printing ? "[&>svg]:animate-spin" : ""}`}
       />
     </span>
   );

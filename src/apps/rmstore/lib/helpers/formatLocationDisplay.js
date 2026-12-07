@@ -49,6 +49,21 @@ export function formatLocationDisplay(input) {
   return s;
 }
 
+/** Dropdown rows (list, single row or `{ data }`) with `location_no` shown as "E4" instead of stored "4E". */
+export function withLocationDisplay(res) {
+  const show = (r) => (r && typeof r === "object" ? { ...r, location_no: formatLocationDisplay(r) || r.location_no } : r);
+  if (Array.isArray(res)) return res.map(show);
+  if (Array.isArray(res?.data)) return { ...res, data: res.data.map(show) };
+  return res?.data ? { ...res, data: show(res.data) } : res;
+}
+
+/** Typed "E4" (display) → "4E" (stored), so the server search finds it. */
+export function locationSearchToStored(text) {
+  const s = String(text ?? "").trim().toUpperCase();
+  const m = s.match(/^([A-Z]+)(\d+)$/);
+  return m ? `${m[2]}${m[1]}` : s;
+}
+
 /** Match scanned/typed input against stored location_no (supports display "E4" or stored "4E"). */
 export function locationScanMatches(storedNo, scannedNo) {
   const stored = String(storedNo ?? "").trim().toUpperCase();

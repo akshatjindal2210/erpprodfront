@@ -196,6 +196,48 @@ export function assertStartBinHasQty(bin, needQty = null) {
   }
 }
 
+function jcNorm(v) {
+  return String(v || "")
+    .trim()
+    .replace(/^JC[\s\-]*/i, "")
+    .toUpperCase();
+}
+
+/** Mirror backend PE bin process filter (run / next vs current process). */
+export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } = {}) {
+  const code = String(bin?.code || "").trim() || "Bin";
+  const want = String(jc || "").trim();
+  const side = String(role || "output").toLowerCase() === "input" ? "input" : "output";
+  const run = Number(run_proc);
+  const hold = String(bin?.pjobcardno || "").trim();
+  const qty = Number(bin?.live ?? bin?.qty) || 0;
+  const trayRun = Number(bin?.run_proc);
+  const trayNext = Number(bin?.next_proc);
+
+  if (want && hold && jcNorm(hold) !== jcNorm(want)) {
+    throw new Error(`${code} is on JC ${hold} — not for ${want}.`);
+  }
+  if (!(run > 0)) return;
+
+  if (side === "input") {
+    if (!(qty > 0)) throw new Error(`${code} has no qty — cannot use as Input bin.`);
+    if (trayNext > 0 && trayNext !== run) {
+      throw new Error(`${code} stock is for next process ${trayNext}, not current run ${run}.`);
+    }
+    if (!(trayNext > 0) && trayRun > 0 && trayRun !== run) {
+      throw new Error(`${code} run process (${trayRun}) does not feed current process ${run}.`);
+    }
+    return;
+  }
+
+  const vacant = !hold && !(qty > 0);
+  if (vacant) return;
+  if (!(qty > 0) && hold && want && jcNorm(hold) === jcNorm(want)) return;
+  if (trayRun > 0 && trayRun !== run) {
+    throw new Error(`${code} is for run process ${trayRun}, not ${run}. Pick a free or matching Output bin.`);
+  }
+}
+
 export function assertBinFreeForJc(bin, jc, role = "output") {
   const code = String(bin?.code || "").trim() || "Bin";
   const hold = String(bin?.pjobcardno || "").trim();

@@ -23,6 +23,15 @@ function applySavedSideEffects(row, savedValue) {
   if (row.key === "hrms_overtime_buffer_minutes" && savedValue != null) {
     setHrmsOvertimeBufferMinutes(savedValue);
   }
+  if (row.key === "enable_dropdown_select") {
+    const on = String(savedValue ?? "").trim().toLowerCase() === "true";
+    try {
+      sessionStorage.setItem("erp_pe_input_settings_v1", JSON.stringify({ enable_dropdown_select: on }));
+      window.dispatchEvent(new Event("erp-pe-input-settings"));
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export function useAppConfigForm(appId) {

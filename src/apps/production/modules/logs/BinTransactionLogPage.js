@@ -57,6 +57,8 @@ export default function BinTransactionLogPage() {
 
   useEffect(() => {
     if (!dateDefaults.from && !dateDefaults.to) return;
+    // Keep date filter values in sync when view-based defaults become available.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setParams((prev) => ({
       ...prev,
       fromDate: dateDefaults.from,
@@ -109,12 +111,10 @@ export default function BinTransactionLogPage() {
   }, [params.fromDate, params.toDate, typeFilter, sourceFilter, appliedJourney]);
 
   useEffect(() => {
+    // Initial + dependency-driven fetch for server-backed list data.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchRows();
   }, [fetchRows]);
-
-  useEffect(() => {
-    setDisplayLimit(DISPLAY_CHUNK);
-  }, [tempSearch]);
 
   const filteredItems = useMemo(() => {
     const searched = applyClientSearch(allRows, tempSearch, {
@@ -144,6 +144,11 @@ export default function BinTransactionLogPage() {
       setDisplayLimit((n) => n + DISPLAY_CHUNK);
     }
   }, [loading, rows.length, totalItems]);
+
+  const handleSearchChange = useCallback((value) => {
+    setTempSearch(value);
+    setDisplayLimit(DISPLAY_CHUNK);
+  }, []);
 
   const extraFilters = useMemo(
     () => [
@@ -360,7 +365,7 @@ export default function BinTransactionLogPage() {
             onApply={handleFilterApply}
             onReset={handleReset}
             searchValue={tempSearch}
-            onSearchChange={setTempSearch}
+            onSearchChange={handleSearchChange}
             searchPlaceholder="Search JC, bin, PE, type…"
             searchLabel="Search"
             applyOnSearchEnter={false}

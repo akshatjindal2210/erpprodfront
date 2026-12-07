@@ -169,6 +169,7 @@ function compareSortValues(a, b, sortKey) {
 /** Toggle sort key/direction for IMS list tables. */
 export function nextSortParams(prev, key) {
   return {
+    ...prev,
     sortKey: key,
     sortDir: prev.sortKey === key && String(prev.sortDir).toLowerCase() === "asc" ? "desc" : "asc",
   };

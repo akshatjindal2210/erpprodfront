@@ -139,7 +139,6 @@ export async function persistItemProcessPlan({
   requireEndSingle = false,
   defaultRm = [],
   requireRm = false,
-  existingPlanId = null,
   statusOverride, draftApproved, wasAuthorized, canApprove, canEdit = true,
 }) {
   const rmList = normalizeRmItems(defaultRm);
@@ -153,13 +152,13 @@ export async function persistItemProcessPlan({
   }
   let finalApproved = !!draftApproved;
   if (statusOverride !== null) finalApproved = statusOverride;
-  else if ((isEdit || existingPlanId) && wasAuthorized) finalApproved = false;
+  else if (isEdit && wasAuthorized) finalApproved = false;
 
   const process = buildProcessPayload(stages, itemDcode);
   if (connectingProcessId !== undefined) process.connecting_process_id = connectingProcessId || null;
   const rm_items = rmList.map(({ rm_item_dcode, rm_item_code, rm_item_desc }) => ({ rm_item_dcode, rm_item_code, rm_item_desc }));
   const body = { item_dcode: itemDcode, process, ...(requireRm || rm_items.length ? { rm_items } : {}) };
-  const updateId = Number(isEdit || isApprove ? editData?.id || editData?.item_dcode : existingPlanId) || 0;
+  const updateId = isEdit || isApprove ? Number(editData?.id || editData?.item_dcode) || 0 : 0;
   // Authorize-only Approve / Keep Pending must not call Edit.
   const approvalOnly = isApprove && !canEdit && updateId > 0;
   const res = approvalOnly

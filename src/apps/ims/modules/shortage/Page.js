@@ -34,7 +34,7 @@ import { MONTH_FILTER_OPTIONS } from "@/apps/ims/modules/schedule-planning/sched
 import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
 import { resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
 import { SHORTAGE_PAGE_TABS, buildShortageMasterHeaders, buildShortageItemWiseHeaders, formatShortageMonthDate, shortageYearMonthKey, shortageMasterSearchParts, shortageItemWiseSearchParts } from "@/apps/ims/modules/shortage/shortageColumns";
-import { SHORTAGE_STATUS, shortageStatusOf } from "@/apps/ims/modules/shortage/shortageStatus";
+import { SHORTAGE_STATUS, canCancelShortage, shortageStatusOf } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const TYPE_FILTER_OPTIONS = [
   { label: "All Types", value: "all" },
@@ -291,7 +291,7 @@ export default function ShortagePage({
             : prev.status === "pending" && prev.action === "approve"
               ? "pending"
               : DEFAULT_ITEM_WISE_STATUS)
-          : MASTER_STATUS,
+          : DEFAULT_ITEM_WISE_STATUS,
         sortKey: "id",
         sortDir: "desc",
       }));
@@ -365,10 +365,6 @@ export default function ShortagePage({
   }, [isMasterTab, masterFilteredRows, itemFilteredRows, selected]);
 
   const masterView = masterState(params.status, params.action);
-  /** Cancel applies to Production-rejected rows: Action=Rejected/All, or Item-wise Status=Rejected. */
-  const isRejectedView = isMasterTab
-    ? masterView === "rejected" || masterView === "action_pending"
-    : params.status === "rejected";
 
   /** Master aggregate → its real shortage entries (same itemdcode + YYYY-MM, matching Action filter). */
   const masterEntries = useCallback(
@@ -407,7 +403,7 @@ export default function ShortagePage({
         entry = list[0];
       }
       if (mode === "delete") return setDeleteItem(entry);
-      if (mode === "reject" && entryState(entry) !== "rejected") return toast.info("Only entries rejected by Production can be cancelled here.");
+      if (mode === "reject" && !canCancelShortage(entry)) return toast.info("Only Pending, Approved or Rejected entries can be cancelled.");
       if (mode === "approve" && entry.approved) return toast.info("Already approved. Edit first, then approve.");
       setEditItem(entry);
       setModalMode(mode);
@@ -441,7 +437,7 @@ export default function ShortagePage({
     () => buildShortageMasterHeaders({
       onDrillToItems: drillToItemWise,
       // Extra audit cols only for the matching Action — not on All (keeps table compact).
-      showPendingAudit: masterView === "pending",
+      showPendingAudit: masterView === "pending" || masterView === "action_pending",
       showRejectAudit: masterView === "rejected",
     }),
     [drillToItemWise, masterView]
@@ -578,20 +574,18 @@ export default function ShortagePage({
                   onClick={() => act("delete")}
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
                 />
-                {/* Action Pending → Cancelled (by Production): approve again or cancel for good */}
-                {isRejectedView ? (
-                  <ActionButton
-                    module={permissionModule}
-                    action="authorize"
-                    variant="outline"
-                    label="Cancel"
-                    icon={XCircle}
-                    disabled={!selected || (actionEntry ? entryState(actionEntry) !== "rejected" : !isRejectedView)}
-                    record={actionEntry}
-                    onClick={() => act("reject")}
-                    className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-rose-600 shadow-none shrink-0"
-                  />
-                ) : null}
+                <ActionButton
+                  module={permissionModule}
+                  action="authorize"
+                  variant="outline"
+                  label="Cancel"
+                  icon={XCircle}
+                  disabled={!selected || (!!actionEntry && !canCancelShortage(actionEntry))}
+                  record={actionEntry}
+                  onClick={() => act("reject")}
+                  className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-rose-600 shadow-none shrink-0"
+                />
+
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
                 <button onClick={refreshAll} className="h-9 px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 rounded-none flex items-center justify-center gap-2 text-[11px] font-bold uppercase shadow-none shrink-0">
                   <RefreshCcw size={14} className={tableLoading ? "animate-spin" : ""} />

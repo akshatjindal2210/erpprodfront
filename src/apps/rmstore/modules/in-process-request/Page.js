@@ -462,6 +462,9 @@ export default function InProcessRequestPage() {
 
   const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
   const totalItems = filteredRows.length;
+  const handleLoadMore = useCallback(() => {
+    if (!loading && items.length < totalItems) setDisplayLimit((n) => n + 100);
+  }, [loading, items.length, totalItems]);
   const selectedRecord = useMemo(
     () => filteredRows.find((r) => getRowId(r) === selected) || null,
     [filteredRows, selected, getRowId]
@@ -987,19 +990,11 @@ export default function InProcessRequestPage() {
                 : "No in-process requests found"
             }
             cardConfig={isPendingTab ? PENDING_CARD_CONFIG : REGISTER_CARD_CONFIG}
+            onLoadMore={handleLoadMore}
+            hasMore={items.length < totalItems}
+            totalItems={totalItems}
             {...tableHotkeyProps}
           />
-          {totalItems > displayLimit && (
-            <div className="border-t border-slate-200 px-3 py-2 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setDisplayLimit((n) => n + 100)}
-                className="text-[11px] font-bold uppercase text-indigo-600 hover:text-indigo-800"
-              >
-                Show more ({displayLimit}/{totalItems})
-              </button>
-            </div>
-          )}
         </div>
 
         <AppListFooter

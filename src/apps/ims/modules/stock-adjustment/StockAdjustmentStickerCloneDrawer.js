@@ -40,6 +40,7 @@ import { parseStickerScan, parseBoxScanRaw, detectQrType, boxNoUidDisplayLabel, 
 import { pickBoxFromViewsResponse } from "@/apps/ims/lib/helpers/boxViewsLookup";
 import { projectedQtyAfterUpdate, parseQtyUpdatePayload } from "@/apps/ims/lib/utils/stockAdjustmentQtyUpdate";
 import { OK_INPUT } from "@/ui/common/Constants";
+import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
 
 const STOCK_ADJ_PERMS = { permission_module: "stock_adjustment", permission_action: "view" };
 const SA_UPDATE_STICKER_SCANNER_ID = "sa-update-sticker-reader";
@@ -980,7 +981,8 @@ export default function StockAdjustmentStickerCloneDrawer({
     };
   }, [open, isView, isEdit, isApprove, editData?.adjustment_id]);
 
-  const handleApprove = async () => {
+  const handleApprove = async (erpType) => {
+    if (loading) return;
     let pendingRemovals = 0;
     if (savedRow?.removed_box_ids) {
       pendingRemovals = parseRemovedBoxUids(savedRow).length;
@@ -999,9 +1001,10 @@ export default function StockAdjustmentStickerCloneDrawer({
     }
     if (!sopAckRef.current?.assertAcknowledged()) return;
     setLoading(true);
-    setActiveSubmit("approve");
+    setActiveSubmit(erpType === 1 || erpType === 2 ? `adjust${erpType}` : "approve");
     try {
-      await stockAdjustmentService.update(adjId, { approved: true });
+      const body = await stockAdjustmentService.update(adjId, { approved: true, erp_sync: erpType === 1 || erpType === 2 ? erpType : 0, fyid: getSelectedFinancialYear().id });
+      if (body?.erp && !body.erp.success) toast.warn(body.erp.message || "ERP stock adjust failed.");
       toast.success(
         gateEntryType === "add"
           ? "Approved — boxes created in inventory. Print stickers from the list (Ctrl+P)."
@@ -2295,7 +2298,7 @@ export default function StockAdjustmentStickerCloneDrawer({
           </button>
           <button
             type="button"
-            onClick={handleApprove}
+            onClick={() => handleApprove()}
             disabled={loading || !!(savedRow?.approved ?? editData?.approved)}
             className="col-span-2 h-8 lg:h-9 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-white text-[9px] lg:text-[10px] font-black uppercase shadow-sm hover:bg-emerald-700 disabled:opacity-50 px-3 lg:px-4 transition-all sm:col-span-1 sm:w-auto"
           >
@@ -2306,6 +2309,18 @@ export default function StockAdjustmentStickerCloneDrawer({
             )}
             Approve
           </button>
+          {[1, 2].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => handleApprove(t)}
+              disabled={loading || !!(savedRow?.approved ?? editData?.approved)}
+              className="h-8 lg:h-9 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 text-white text-[9px] lg:text-[10px] font-black uppercase shadow-sm hover:bg-indigo-700 disabled:opacity-50 px-3 lg:px-4 transition-all sm:w-auto"
+            >
+              {loading && activeSubmit === `adjust${t}` ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden /> : null}
+              Approve + Adjust{t === 2 ? " 2" : ""}
+            </button>
+          ))}
         </>
       ) : null}
 

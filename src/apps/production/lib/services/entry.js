@@ -14,9 +14,22 @@ export const entryService = {
   getJcsByMachine: (maccode) => api(ENDPOINTS.ENTRY.JCS_BY_MACHINE, { method: "POST", body: { maccode } }),
   getShiftOps: ({ maccode, date, shift }) => api(ENDPOINTS.ENTRY.SHIFT_OPS, { method: "POST", body: { maccode, date, shift } }),
   getEmployees: (params = {}) => api(ENDPOINTS.ENTRY.EMPLOYEES, { method: "POST", body: params }),
-  scanBin: (code) => api(ENDPOINTS.ENTRY.BIN_SCAN, { method: "POST", body: { code } }),
+  scanBin: (payload) =>
+    api(ENDPOINTS.ENTRY.BIN_SCAN, {
+      method: "POST",
+      body: typeof payload === "string" ? { code: payload } : { ...(payload || {}) },
+    }),
   getLinkedBins: ({ jc, machine, stage } = {}) => api(ENDPOINTS.ENTRY.LINKED_BINS, { method: "POST", body: { jc, machine, stage } }),
-  getBinOptions: ({ jc, machine, role, search, limit } = {}) => api(ENDPOINTS.ENTRY.BIN_OPTIONS, { method: "POST", body: { jc, machine, role, search, limit } }),
+  getInputSettings: () => api(ENDPOINTS.ENTRY.INPUT_SETTINGS, { method: "POST", body: {} }),
+  getBinOptions: ({ jc, machine, role, run_proc, search, limit } = {}) =>
+    api(ENDPOINTS.ENTRY.BIN_OPTIONS, { method: "POST", body: { jc, machine, role, run_proc, search, limit } }),
+  getCoilOptions: ({ jc, search, limit, pe_status, exclude_docno, docno } = {}) =>
+    api(ENDPOINTS.ENTRY.COIL_OPTIONS, { method: "POST", body: { jc, search, limit, pe_status, exclude_docno: exclude_docno ?? docno } }),
+  scanCoil: (payload) =>
+    api(ENDPOINTS.ENTRY.COIL_SCAN, {
+      method: "POST",
+      body: typeof payload === "string" ? { code: payload } : { ...(payload || {}) },
+    }),
   getBins: (docno) => api(ENDPOINTS.ENTRY.BINS, { method: "POST", body: { docno } }),
   getI4Qty: ({ mac, name, start, end } = {}) => api(ENDPOINTS.ENTRY.I4QTY, { method: "POST", body: { mac: mac || name, start, end } }),
   approve: (docno) => api(ENDPOINTS.ENTRY.APPROVE, { method: "POST", body: { docno } }),

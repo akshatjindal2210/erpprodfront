@@ -26,6 +26,9 @@ export function shortageStatusOf(row) {
   return row?.approved ? SHORTAGE_STATUS.APPROVED : SHORTAGE_STATUS.PENDING;
 }
 
+/** IMS can cancel Pending / Approved / Rejected (status ≤ 2). Not Cancelled or Accepted. */
+export const canCancelShortage = (row) => shortageStatusOf(row) <= SHORTAGE_STATUS.REJECTED;
+
 export function shortageStatusLabel(rowOrStatus) {
   const code = typeof rowOrStatus === "object" && rowOrStatus != null
     ? shortageStatusOf(rowOrStatus)

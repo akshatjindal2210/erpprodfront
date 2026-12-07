@@ -1,11 +1,14 @@
 import { api } from "@/platform/api/apiClient";
 import { ENDPOINTS } from "@/apps/rmstore/lib/config/endpoints";
 
-/** Item RM Master — view-only against Engineering `eng_item_process`. */
+/** Item RM Master — reads / writes `rm_items` on Engineering `eng_item_process` (one row per prime item). */
 export function createProductionService(EP) {
   return {
     getAll: (params) => api(EP.LIST, { method: "POST", body: params }),
     getById: (item_dcode) => api(EP.GET, { method: "POST", body: { item_dcode } }),
+    create: (data) => api(EP.CREATE, { method: "POST", body: data }),
+    update: (item_dcode, data) => api(EP.UPDATE, { method: "POST", body: { item_dcode, ...data } }),
+    delete: (item_dcode) => api(EP.DELETE, { method: "POST", body: { item_dcode } }),
   };
 }
 

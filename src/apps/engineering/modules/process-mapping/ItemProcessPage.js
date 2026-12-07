@@ -128,7 +128,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
       else toast.info("Select a pending row to open approve (Ctrl+A).");
     }, [selectedRecord, selectedHasProcess]),
     openDelete: useCallback((row) => setDeleteItem(row), []),
-    canDeleteSelection: useCallback(() => !!selected, [selected]),
+    canDeleteSelection: useCallback(() => !!selected && selectedHasProcess, [selected, selectedHasProcess]),
   });
 
   const HEADERS = useMemo(() => {
@@ -155,7 +155,6 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
       );
     };
     return [
-      ["Item Dcode", "item_dcode", (v) => <span className="font-mono text-indigo-600 font-bold text-[10px]">{v}</span>, { fixed: true, width: "90px" }],
       [isFg ? "Finish Item" : "Prime Item", "item_code", code("text-slate-800"), { width: "140px" }],
       ["Item Description", "item_desc", (v) => (
         <span className="text-[10px] text-slate-500 truncate block italic" title={v || ""}>{v || "—"}</span>
@@ -216,7 +215,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
                   onClick={() => openApproveDrawer(selectedRecord)}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
                 />
-                <ActionButton module={MODULE} action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected} onClick={() => setDeleteItem(selectedRecord)}
+                <ActionButton module={MODULE} action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected || !selectedHasProcess} onClick={() => setDeleteItem(selectedRecord)}
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0" />
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
                 <button
@@ -321,6 +320,11 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
           idKey="id"
           titleKey="item_code"
           moduleSlug={MODULE}
+          warningMessage={
+            isFg
+              ? "Deletes only the Finish process."
+              : "Deletes this item's RM, Prime process and all its Finish processes."
+          }
         />
       )}
     </div>

@@ -3,23 +3,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import dayjs from "dayjs";
-import { AlertCircle, CameraOff, Info, Loader2, MessageSquareQuote, QrCode, ScanLine, X } from "lucide-react";
+import { AlertCircle, Info, Loader2, MessageSquareQuote, X } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
+import SmartSelectInput from "@/ui/common/forms/SmartSelectInput";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
-import LaserScanField from "@/ui/common/scan/LaserScanField";
-import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
 import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
 import Snackbar from "@/ui/primitives/Snackbar";
 import { FormLabel, ERR_INPUT, OK_INPUT } from "@/ui/common/Constants";
 import DateTimePicker, { addDaysYmd, isOvernightHm, toHm, toTimeSql } from "@/ui/common/date/DateTimePicker";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
-import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
+import { useInputSettings } from "@/platform/hooks/input/useInputSettings";
 import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
-import { isLaserScanEnabled } from "@/platform/utils/device/deviceScanSettings";
 import { playScanSuccessBeep, prepareQrScanSession } from "@/platform/utils/global/scanFeedback";
 import { SCAN_SNACK_MSG, useScanSnackbarActions } from "@/platform/utils/global";
 import { selectUser } from "@/platform/store/slices/authSlice";
@@ -35,9 +33,10 @@ import { PRODUCTION_APP_CONFIG_KEYS } from "@/apps/production/lib/config/app.con
 import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
-import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, binPairsFieldToRows, binQtyDisplayRows,
+import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, assertTrayEligibleForPe, binPairsFieldToRows, binQtyDisplayRows,
   buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, parseIdQtyPairs, primaryBinOkSum, sumBinOkQty } from "./entryBinLedger";
 import EntryBinPickPanel from "./EntryBinPickPanel";
+import EntryCoilPickPanel from "./EntryCoilPickPanel";
 
 const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
 const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
@@ -328,6 +327,7 @@ const EMPTY = {
   lose_qty: "",
   rej_qty: "",
   ok_qty: "",
+  coil_no_uid: "",
   remark: "",
 };
 
@@ -442,6 +442,29 @@ function qtyField(v) {
   return v != null && v !== "" ? v : "";
 }
 
+function coilUidListFromEntry(row) {
+  if (!row) return [];
+  const raw = [];
+  if (Array.isArray(row.coil_no_uids)) raw.push(...row.coil_no_uids);
+  const coilCsv = row.coildocnos ?? row.coil_uids;
+  if (typeof coilCsv === "string" && coilCsv.trim()) {
+    for (const part of coilCsv.split(",")) raw.push(part);
+  } else if (Array.isArray(coilCsv)) raw.push(...coilCsv);
+  if (Array.isArray(row.coils)) {
+    for (const c of row.coils) raw.push(typeof c === "string" ? c : c?.coil_no_uid);
+  }
+  if (row.coil_no_uid || row.coil) raw.push(row.coil_no_uid || row.coil);
+  return [...new Set(raw.map((u) => String(u || "").trim()).filter(Boolean))];
+}
+
+function coilsFromEntry(row) {
+  return coilUidListFromEntry(row).map((coil_no_uid) => ({
+    coil_no_uid,
+    pe_status: "consumed",
+    label: coil_no_uid,
+  }));
+}
+
 function toForm(row) {
   const docdt = row ? String(row.docdt || "").slice(0, 10) : today();
   const start = splitDt(row?.starttime ?? row?.shift_start ?? row?.start_time, row?.start_dt || docdt);
@@ -481,6 +504,7 @@ function toForm(row) {
     lose_qty: qtyField(row.lose_qty ?? row.lqty),
     rej_qty: qtyField(row.rej_qty ?? row.rqty),
     ok_qty: qtyField(row.ok_qty ?? row.oqty),
+    coil_no_uid: row.coil_no_uid || row.coil || "",
     remark: row.remark || "",
     docdt,
     start_dt,
@@ -597,6 +621,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [linkedStarts, setLinkedStarts] = useState([]);
   const [linkedEnds, setLinkedEnds] = useState([]);
   const [linkedPairs, setLinkedPairs] = useState([]);
+  const [selectedCoils, setSelectedCoils] = useState([]);
   /** View mode: bin ledger lines for this entry (code + qty). */
   const [viewBinLines, setViewBinLines] = useState([]);
   /** Phone scan target: machine | start_bin | end_bin */
@@ -607,8 +632,12 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const jcRouteRef = useRef([]);
   const sopAckRef = useRef(null);
   const formRef = useRef(null);
+  const latestFormRef = useRef(form);
+  latestFormRef.current = form;
   const lastProdNoRef = useRef("");
   const machineScanRef = useRef(async () => {});
+  const coilScanRef = useRef(null);
+  const qrDecodeTargetRef = useRef("bin");
   const toastRef = useRef({});
   const scanBusyRef = useRef(false);
   const inputBinsRef = useRef([]);
@@ -616,8 +645,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
   const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
-  const { laserScan, keyboardType, showPhoneQr } = useDeviceScanSettings();
-  const showLaser = laserScan || isLaserScanEnabled();
+  const inputSettings = useInputSettings({ enabled: open });
   /** Create + edit: live bins. View: read-only bin block. */
   const needsBinFlow = !isView;
   const hasMachine = Number(form.machine) > 0;
@@ -627,6 +655,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const showJcField = isExisting || !isPhone || hasMachine;
   const showAfterJc = hasJc;
   const binMode = binModeForStage(procStage);
+  const showCoilPick = procStage === PROCESS_STAGE.START && hasJc;
   const binsReady =
     !needsBinFlow ||
     (binMode === "assign" && outputBins.length > 0) ||
@@ -665,7 +694,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   /** Input (if needed) before Target; Output just after Target — full rows, hide unused. */
   const canShowBinSection = needsBinFlow && hasMachine && hasJc;
   /** Laptop always types bin code; phone follows device scan settings. */
-  const showBinTypeInput = !isPhone || keyboardType;
 
   useEffect(() => {
     inputBinsRef.current = inputBins;
@@ -765,6 +793,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setProcStage(PROCESS_STAGE.MID);
     setInputBins([]);
     setOutputBins([]);
+    setSelectedCoils(isExisting ? coilsFromEntry(editData) : []);
     setLinkedStarts([]);
     setLinkedEnds([]);
     setLinkedPairs([]);
@@ -862,6 +891,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (!mac || !start || !end) {
       setLoadingI4Qty(false);
       setI4FromApi(false);
+      if (!mac) setForm((f) => (f.i4qty === "" || f.i4qty == null ? f : { ...f, i4qty: "" }));
       return;
     }
     let alive = true;
@@ -1140,7 +1170,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         if (!alive) return;
         setForm((f) => ({
           ...f,
-          maci40: String(m.industry_4_0 || m.macno || "").trim(),
+          maci40: String(m.industry_4_0 || "").trim(),
           cavity: f.cavity !== "" && f.cavity != null ? f.cavity : m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
           cycle: f.cycle !== "" && f.cycle != null ? f.cycle : num(m.maccycletime) || "",
         }));
@@ -1683,13 +1713,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         gweight: null,
       }));
       setJcItems([]);
-      return;
+      return true;
     }
 
-    const docdt = String(form.docdt || "").slice(0, 10);
+    const f = latestFormRef.current || form;
+    const docdt = String(f.docdt || f.start_dt || today()).slice(0, 10);
     if (!docdt) {
       toast.info("Select a date first.");
-      return;
+      return false;
     }
 
     let m = row || {};
@@ -1701,7 +1732,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     }
 
     // preferJc = JC-first auto-machine (form.jc may not have flushed yet)
-    let linkedJc = String(preferJc || form.jc || "").trim();
+    let linkedJc = String(preferJc || f.jc || "").trim();
     try {
       jcCacheRef.current = null;
       const apiRows = (await entryService.getJcsByMachine(maccode))?.data || [];
@@ -1755,8 +1786,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       }
     }
 
-    const mp = await loadManpowerOps(maccode, docdt, form.shift, { tryAllShifts: false });
-    setOvernight(overnightFromShiftId(form.shift, mp.shiftMeta));
+    const mp = await loadManpowerOps(maccode, docdt, f.shift, { tryAllShifts: false });
+    setOvernight(overnightFromShiftId(f.shift, mp.shiftMeta));
 
     setMachineLabel(macLabel(m, maccode));
     setNextIsEnd(at_end && !(next_proc > 0));
@@ -1766,7 +1797,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       machine: Number(maccode),
       cavity: m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
       cycle: num(m.maccycletime) || "",
-      maci40: String(m.industry_4_0 || m.macno || "").trim(),
+      maci40: String(m.industry_4_0 || "").trim(),
       run_proc,
       next_proc: next_proc || null,
       ...(linkedJc ? { jc: linkedJc } : {}),
@@ -1776,7 +1807,40 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     await loadProcStage(run_proc);
     // One place for stage + bin mode (Machine→JC and JC→Machine)
     if (needsBinFlow && linkedJc) await syncPhoneAfterJc(linkedJc, maccode);
+    return true;
   };
+
+  const fetchMachineOptions = useCallback(
+    async (p) => {
+      const res = await machineMasterService.getViews({ ...p, ...helper, filters: { approved: true } });
+      let data = (Array.isArray(res?.data) ? res.data : []).map((m) => ({ ...m, label: macLabel(m) }));
+      if (form.jc && jcMachines.length) data = data.filter((m) => jcMachines.includes(Number(m.maccode)));
+      return { data, total: data.length };
+    },
+    [helper, form.jc, jcMachines]
+  );
+
+  const resolveMachineEnter = useCallback(
+    async (rawInput) => {
+      if (!rawInput || scanBusyRef.current || saving) return;
+      scanBusyRef.current = true;
+      setScanningMachine(true);
+      try {
+        const macRow = await resolveMachineFromScan(rawInput, helper);
+        const applied = await onMachine(macRow.maccode, macRow);
+        if (!applied) return;
+        showScanSuccess(`mac-${macRow.maccode}`, macRow.macno || String(macRow.maccode), 2000);
+        void playScanSuccessBeep();
+      } catch (err) {
+        showScanToast("error", "mac-scan", err?.message || "Machine not found.", 2400);
+      } finally {
+        setScanningMachine(false);
+        scanBusyRef.current = false;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [saving, helper, showScanSuccess, showScanToast]
+  );
 
   const processPhoneScan = useCallback(
     async (rawInput, opts = {}) => {
@@ -1794,22 +1858,29 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       try {
         if (wantMachine) {
           const macRow = await resolveMachineFromScan(rawInput, helper);
-          await onMachine(macRow.maccode, macRow);
-          showScanSuccess(`mac-${macRow.maccode}`, macRow.macno || String(macRow.maccode), 2000);
-          void playScanSuccessBeep();
+          const applied = await onMachine(macRow.maccode, macRow);
+          if (applied) {
+            showScanSuccess(`mac-${macRow.maccode}`, macRow.macno || String(macRow.maccode), 2000);
+            void playScanSuccessBeep();
+          }
           return;
         }
 
         const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
         if (!valid) throw new Error("Invalid bin code.");
-        const res = await entryService.scanBin(lookupKey || normalizedRaw);
+        const jcNo = String(form.jc || "").trim();
+        if (!jcNo) throw new Error("Select job card first.");
+        const mode = binModeForStage(procStage);
+        const scanRole = forceTarget === "end_bin" ? "output" : forceTarget === "start_bin" ? "input" : mode === "assign" ? "output" : mode === "relieve" ? "input" : phoneScanTarget === "end_bin" ? "output" : "input";
+        const res = await entryService.scanBin({
+          code: lookupKey || normalizedRaw,
+          jc: jcNo,
+          role: scanRole,
+          run_proc: num(form.run_proc),
+        });
         if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
         const bin = res?.data;
         if (!bin?.id) throw new Error("Bin not found.");
-
-        const mode = binModeForStage(procStage);
-        const jcNo = String(form.jc || "").trim();
-        if (!jcNo) throw new Error("Select job card first.");
 
         const pushUnique = (listRef, setter, row, label) => {
           const cur = listRef.current || [];
@@ -1826,11 +1897,13 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         };
 
         if (mode === "assign") {
+          assertTrayEligibleForPe(bin, { jc: jcNo, role: "output", run_proc: form.run_proc });
           assertBinFreeForJc(bin, jcNo, "output");
           pushUnique(outputBinsRef, setOutputBins, bin, "Output");
           return;
         }
         if (mode === "relieve") {
+          assertTrayEligibleForPe(bin, { jc: jcNo, role: "input", run_proc: form.run_proc });
           assertBinFreeForJc(bin, jcNo, "input");
           assertStartBinHasQty(bin);
           pushUnique(inputBinsRef, setInputBins, bin, "Input");
@@ -1839,6 +1912,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         // MID: Input first, then Output (progressive). Desktop can force side via field Enter.
         const midTarget = forceTarget || phoneScanTarget;
         if (midTarget !== "end_bin") {
+          assertTrayEligibleForPe(bin, { jc: jcNo, role: "input", run_proc: form.run_proc });
           assertBinFreeForJc(bin, jcNo, "input");
           assertStartBinHasQty(bin);
           pushUnique(inputBinsRef, setInputBins, bin, "Input");
@@ -1854,6 +1928,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           showScanToast("error", "same-bin", "Output bin must be different from Input.", 2000);
           return;
         }
+        assertTrayEligibleForPe(bin, { jc: jcNo, role: "output", run_proc: form.run_proc });
         assertBinFreeForJc(bin, jcNo, "output");
         const outs = pushUnique(outputBinsRef, setOutputBins, bin, "Output");
         if (!outs) return;
@@ -1867,7 +1942,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isPhone, needsBinFlow, saving, helper, phoneScanTarget, form.machine, procStage, showScanSuccess, showScanToast, form.docdt, form.shift, form.jc]
+    [isPhone, needsBinFlow, saving, helper, phoneScanTarget, form.machine, form.run_proc, procStage, showScanSuccess, showScanToast, form.docdt, form.shift, form.jc]
   );
 
   useEffect(() => {
@@ -1879,6 +1954,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     elementId: PHONE_SCANNER_ID,
     onDecoded: (raw) => {
       setCameraOn(false);
+      if (qrDecodeTargetRef.current === "coil" && typeof coilScanRef.current === "function") {
+        void coilScanRef.current(raw);
+        return;
+      }
       void machineScanRef.current(raw);
     },
     fps: 15,
@@ -2001,11 +2080,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     isPhone,
     saving,
     scanning: scanningMachine,
-    showLaser,
-    showBinTypeInput,
-    showPhoneQr,
     cameraOn,
-    setCameraOn: setBinCameraOn,
+    setCameraOn: (on) => {
+      if (on) qrDecodeTargetRef.current = "bin";
+      setBinCameraOn(on);
+    },
     binMode,
     processLabel,
     binNeedLabel: binModeLabel(binMode),
@@ -2028,6 +2107,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     onScanEnter: (v, opts) => void processPhoneScan(v, opts),
     jc: form.jc,
     machine: form.machine,
+    run_proc: form.run_proc,
     inputEnabled,
     outputEnabled,
     onAddInput: addInputBin,
@@ -2110,7 +2190,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             machine: mac > 0 ? mac : null,
             cavity: m.cavity != null && m.cavity !== "" ? String(m.cavity) : "",
             cycle: num(m.maccycletime) || "",
-            maci40: String(m.industry_4_0 || m.macno || "").trim(),
+            maci40: String(m.industry_4_0 || "").trim(),
             run_proc,
             next_proc,
             // Fresh qty / QC — do not copy from previous entry.
@@ -2327,6 +2407,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         inbin: binFields.inbin,
         outbin: binFields.outbin,
         remark: form.remark || null,
+        ...(showCoilPick
+          ? {
+              coildocnos: selectedCoils.map((c) => c.coil_no_uid).filter(Boolean).join(",") || null,
+            }
+          : {}),
       };
 
       // Create + edit: live tray sync via bin_flow (skip on edit when qty/bins unchanged)
@@ -2563,14 +2648,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div className="space-y-3 min-w-0">
             <div className="space-y-1 min-w-0" data-field="machine">
-              {isPhone ? (
-                form.machine ? (
-                  <div className="space-y-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                      Machine <span className="text-rose-500">*</span>
-                    </span>
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                      <p className="text-sm font-mono font-bold text-slate-800 truncate">{machineLabel || form.machine}</p>
+              {isPhone && form.machine ? (
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    Machine <span className="text-rose-500">*</span>
+                  </span>
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                    <p className="text-sm font-mono font-bold text-slate-800 truncate">{machineLabel || form.machine}</p>
+                    {!isView ? (
                       <button
                         type="button"
                         className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase text-rose-500"
@@ -2578,94 +2663,42 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                       >
                         <X size={12} /> Clear
                       </button>
-                    </div>
+                    ) : null}
                   </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                      Machine <span className="text-rose-500">*</span>
-                    </span>
-                    <div className="flex items-end gap-2">
-                      {(showLaser || keyboardType) ? (
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          {showLaser ? (
-                            <LaserScanField
-                              active={open && showLaser && !saving}
-                              onScanned={(v) => void processPhoneScan(v)}
-                              requireArmButton={false}
-                            />
-                          ) : null}
-                          {keyboardType ? (
-                            <div className="relative">
-                              <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                              <ScanEnterInput
-                                placeholder="Scan or type machine…"
-                                onEnter={(v) => void processPhoneScan(v)}
-                                className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                              />
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : !showPhoneQr ? (
-                        <p className="flex-1 text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
-                      ) : null}
-                      {showPhoneQr ? (
-                        <button
-                          type="button"
-                          disabled={saving || scanningMachine}
-                          onClick={() => {
-                            if (cameraOn) {
-                              setCameraOn(false);
-                              return;
-                            }
-                            void (async () => {
-                              const prep = await prepareQrScanSession();
-                              if (!prep.cameraOk) {
-                                showScanToast(
-                                  "error",
-                                  "cam",
-                                  prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA,
-                                  4000
-                                );
-                                return;
-                              }
-                              setCameraOn(true);
-                            })();
-                          }}
-                          className={`${keyboardType || showLaser ? "w-12" : "flex-1"} h-11 shrink-0 rounded-xl border flex items-center justify-center gap-2 disabled:opacity-40 ${
-                            cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
-                          }`}
-                          title="Camera QR"
-                        >
-                          {cameraOn ? <CameraOff size={20} /> : scanningMachine ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
-                          {!keyboardType && !showLaser ? (
-                            <span className="text-xs font-bold uppercase">{cameraOn ? "Close" : "Scan QR"}</span>
-                          ) : null}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )
+                </div>
               ) : (
-                <SearchableSelect
+                <SmartSelectInput
                   label="Machine"
                   required
-                  placeholder="Select machine..."
-                  value={form.machine}
-                  onChange={onMachine}
+                  disabled={saving || isView}
+                  scanning={scanningMachine}
+                  placeholder={
+                    inputSettings.enableDropdown ? "Select machine…" : "Scan or type machine number…"
+                  }
+                  value={form.machine || null}
                   dataKey="maccode"
                   labelKey="label"
+                  enableDropdown={inputSettings.enableDropdown}
+                  enableType={inputSettings.enableType}
+                  enableLaser={inputSettings.enableLaser}
+                  enableQr={inputSettings.enableQr}
+                  laserActive={open && inputSettings.enableLaser}
                   labelOnlyDisplay
-                  fetchService={async (p) => {
-                    const res = await machineMasterService.getViews({ ...p, ...helper, filters: { approved: true } });
-                    let data = (Array.isArray(res?.data) ? res.data : []).map((m) => ({ ...m, label: macLabel(m) }));
-                    if (form.jc && jcMachines.length) data = data.filter((m) => jcMachines.includes(Number(m.maccode)));
-                    return { data, total: data.length };
+                  qrOn={cameraOn}
+                  onToggleQr={() => {
+                    if (cameraOn) setCameraOn(false);
+                    else {
+                      qrDecodeTargetRef.current = "machine";
+                      setBinCameraOn(true);
+                    }
                   }}
+                  fetchService={fetchMachineOptions}
                   getByIdService={async (id) => {
                     const m = (await machineMasterService.getViewById(id, helper))?.data || { maccode: id };
                     return { ...m, label: macLabel(m, id) };
                   }}
+                  onSelect={(id, row) => void onMachine(id, row)}
+                  onEnterCode={(code) => void resolveMachineEnter(code)}
                 />
               )}
               <FieldErr msg={errors.machine} />
@@ -2683,18 +2716,20 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                 <div className={`space-y-1 min-w-0 ${isPhone ? "col-span-2" : ""}`} data-field="i4qty">
                   <div className="flex items-baseline gap-1.5">
                     <FormLabel>Industry 4.0</FormLabel>
-                    <span
-                      className="text-[11px] font-bold tabular-nums text-orange-700"
-                      title={
-                        loadingI4Qty
-                          ? "Fetching…"
-                          : i4FromApi && Number(form.i4qty) > 0
-                            ? `I4 qty ${form.i4qty} — Total Production filled`
-                            : "No I4 qty — type Total Production"
-                      }
-                    >
-                      ({loadingI4Qty ? "…" : i4FromApi && Number(form.i4qty) > 0 ? form.i4qty : 0})
-                    </span>
+                    {form.maci40 ? (
+                      <span
+                        className="text-[11px] font-bold tabular-nums text-orange-700"
+                        title={
+                          loadingI4Qty
+                            ? "Fetching…"
+                            : i4FromApi && Number(form.i4qty) > 0
+                              ? `I4 qty ${form.i4qty} — Total Production filled`
+                              : "No I4 qty — type Total Production"
+                        }
+                      >
+                        ({loadingI4Qty ? "…" : i4FromApi && Number(form.i4qty) > 0 ? form.i4qty : 0})
+                      </span>
+                    ) : null}
                   </div>
                   <input
                     value={form.maci40 || "—"}
@@ -3112,6 +3147,49 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           onChange={(e) => set("remark", e.target.value)}
           placeholder="Optional notes"
         />
+
+        {showCoilPick && !isView ? (
+          <EntryCoilPickPanel
+            open={open}
+            saving={saving}
+            jc={form.jc}
+            docno={editData?.docno}
+            coils={selectedCoils}
+            cameraOn={cameraOn}
+            onToggleCamera={() => {
+              if (cameraOn) setCameraOn(false);
+              else {
+                qrDecodeTargetRef.current = "coil";
+                setBinCameraOn(true);
+              }
+            }}
+            onRegisterScanHandler={(fn) => {
+              coilScanRef.current = fn;
+            }}
+            onCoilsChange={(list) => {
+              const rows = Array.isArray(list) ? list : [];
+              setSelectedCoils(rows);
+              setForm((f) => ({
+                ...f,
+                coil_no_uid: rows
+                  .map((c) => c.coil_no_uid)
+                  .filter(Boolean)
+                  .join(","),
+              }));
+            }}
+            onScanSuccess={(uid, label) => {
+              showScanSuccess(`coil-${uid}`, label || uid, 2000);
+              void playScanSuccessBeep();
+            }}
+            onScanError={(msg) => showScanToast("error", "coil-scan", msg, 4500)}
+          />
+        ) : null}
+        {showCoilPick && isView && coilUidListFromEntry(editData || form).length ? (
+          <div className="space-y-1">
+            <FormLabel>RM Coil</FormLabel>
+            <input readOnly disabled className={DIS_INP} value={coilUidListFromEntry(editData || form).join(", ")} />
+          </div>
+        ) : null}
 
         {/* Breakdown = reverse target: (loose/cavity)×cycle — hover shows formula + example */}
         <div className="relative inline-flex items-center gap-1.5 group/bd">

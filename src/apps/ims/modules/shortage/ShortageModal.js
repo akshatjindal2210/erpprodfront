@@ -102,7 +102,7 @@ export default function ShortageModal({
 
   const isEdit = mode === "edit";
   const isApprove = mode === "approve";
-  /** Cancel = IMS cancels an entry Production rejected → status Cancelled. Same drawer; only Remarks editable. */
+  /** Cancel = IMS cancels a Pending / Approved / Rejected entry → status Cancelled. Same drawer; only Remarks editable. */
   const isReject = mode === "reject";
   /** Entry cancelled by Production: show its reason / who / when on top. */
   const isRejected = Number(editData?.status) === SHORTAGE_STATUS.REJECTED;
@@ -353,7 +353,7 @@ export default function ShortageModal({
       title={isReject ? "Cancel Shortage" : isApprove ? "Approve Shortage" : isEdit ? "Edit Shortage" : "New Shortage"}
       description={
         isReject
-          ? "Production rejected this entry. Cancel it to close it for good."
+          ? "Cancel this entry. A cancelled entry is not counted in the shortage report."
           : isApprove
           ? "You can edit details here, then approve or keep pending."
           : canEditAndApprove
@@ -539,8 +539,8 @@ export default function ShortageModal({
           />
         </div>
 
-        {/* Cancel: Production's cancel remark — info only (Remarks above stays editable and is appended) */}
-        {isReject ? (
+        {/* Cancel of a Production-rejected entry: Production's remark — info only (Remarks above stays editable and is appended) */}
+        {isReject && isRejected ? (
           <FormTextarea
             label="Reject Remark (Production)"
             labelIcon={<MessageSquareQuote size={12} className="text-rose-500" />}

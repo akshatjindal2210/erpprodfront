@@ -22,6 +22,7 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { selectUser } from "@/platform/store/slices/authSlice";
 import { getActiveLabel } from "@/platform/utils/inventory-audit/auditStatusHelpers";
 import { getOriginalAssignedUserId } from "./auditScanHelpers";
+import { locationSearchToStored, withLocationDisplay } from "@/apps/rmstore/lib/helpers/formatLocationDisplay";
 
 const ADD_FIELD_ORDER = ["start_date", "end_date", "assignments"];
 
@@ -285,9 +286,10 @@ export default function AuditModal({ open, onClose, onSuccess, editData, mode = 
     (params) =>
       storeLocationService.getViews({
         ...params,
+        search: params?.search ? locationSearchToStored(params.search) : params?.search,
         permission_module: "rm_inventory_audit",
         permission_action: "view",
-      }),
+      }).then(withLocationDisplay),
     []
   );
 

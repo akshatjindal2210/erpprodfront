@@ -7,13 +7,11 @@
  */
 
 import { useCallback, useState } from "react";
-import { CameraOff, Loader2, QrCode, ScanLine } from "lucide-react";
 import { toast } from "react-toastify";
-import SearchableSelect from "@/ui/common/forms/SearchableSelect";
-import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
-import LaserScanField from "@/ui/common/scan/LaserScanField";
+import SmartSelectInput from "@/ui/common/forms/SmartSelectInput";
+import { useInputSettings } from "@/platform/hooks/input/useInputSettings";
 import { entryService } from "@/apps/production/lib/services/entry";
-import { assertBinFreeForJc, assertStartBinHasQty } from "./entryBinLedger";
+import { assertBinFreeForJc, assertStartBinHasQty, assertTrayEligibleForPe } from "./entryBinLedger";
 
 function qtyKg(gweight, qty) {
   const q = Number(qty);
@@ -121,60 +119,20 @@ function BinChipList({
   );
 }
 
-function DesktopBinSelect({ jc, machine, role, disabled, onPick, onTypeEnter, excludeIds = [] }) {
-  const [pickKey, setPickKey] = useState(0);
-  const fetchBins = useCallback(
-    async ({ search = "" } = {}) => {
-      if (!jc) return { data: [], total: 0 };
-      const res = await entryService.getBinOptions({
-        jc,
-        machine,
-        role,
-        search,
-        limit: 80,
-      });
-      const raw = Array.isArray(res?.data) ? res.data : [];
-      const exclude = new Set((excludeIds || []).map((id) => Number(id)));
-      const data = raw.filter((r) => !exclude.has(Number(r.id)));
-      return { data, total: data.length };
-    },
-    [jc, machine, role, excludeIds]
-  );
-
-  return (
-    <SearchableSelect
-      key={`bin-pick-${role}-${pickKey}`}
-      value={null}
-      onChange={(_id, row) => {
-        if (!row?.id) return;
-        onPick(row);
-        setPickKey((n) => n + 1);
-      }}
-      dataKey="id"
-      labelKey="label"
-      placeholder="Select, search, or type bin…"
-      disabled={disabled}
-      preserveApiOrder
-      fetchService={fetchBins}
-      getByIdService={async (id) => ({ id, label: String(id) })}
-      onEnterSearch={(q) => {
-        if (!q || disabled) return;
-        onTypeEnter?.(q);
-        setPickKey((n) => n + 1);
-      }}
-    />
-  );
-}
-
 function BinFieldBlock({
   label,
-  isPhone,
   bins,
   role,
   jc,
   machine,
+  run_proc,
   excludeIds,
   saving,
+  scanning,
+  open,
+  cameraOn,
+  setCameraOn,
+  inputSettings,
   showQty,
   mismatch,
   onQty,
@@ -184,20 +142,53 @@ function BinFieldBlock({
   onPick,
   onTypeEnter,
   gweight = null,
+  /** Phone: single scan row (`part="scan"`) — avoid duplicate QR on Input/Output blocks. */
+  showPicker = true,
 }) {
+  const fetchBins = useCallback(
+    async ({ search = "" } = {}) => {
+      if (!jc) return { data: [], total: 0 };
+      const res = await entryService.getBinOptions({
+        jc,
+        machine,
+        role,
+        run_proc,
+        search,
+        limit: 80,
+      });
+      const raw = Array.isArray(res?.data) ? res.data : [];
+      const exclude = new Set((excludeIds || []).map((id) => Number(id)));
+      const data = raw.filter((r) => !exclude.has(Number(r.id)));
+      return { data, total: data.length };
+    },
+    [jc, machine, role, run_proc, excludeIds]
+  );
+
   return (
     <div className="w-full space-y-1">
-      <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
-      {!isPhone ? (
-        <DesktopBinSelect
-          jc={jc}
-          machine={machine}
-          role={role}
+      {showPicker ? (
+        <SmartSelectInput
+          label={label}
           disabled={saving}
-          excludeIds={excludeIds}
-          onPick={onPick}
-          onTypeEnter={onTypeEnter}
+          scanning={scanning}
+          placeholder={inputSettings?.enableDropdown ? "Select, search, or type bin…" : "Scan or type bin…"}
+          enableDropdown={inputSettings?.enableDropdown}
+          enableType={inputSettings?.enableType}
+          enableLaser={inputSettings?.enableLaser}
+          enableQr={inputSettings?.enableQr}
+          laserActive={open && inputSettings?.enableLaser}
+          qrOn={cameraOn}
+          onToggleQr={setCameraOn ? () => setCameraOn(!cameraOn) : undefined}
+          preserveApiOrder
+          fetchService={fetchBins}
+          getByIdService={async (id) => ({ id, label: String(id) })}
+          onSelect={(_id, row) => {
+            if (row?.id) onPick(row);
+          }}
+          onEnterCode={(q) => onTypeEnter?.(q)}
         />
+      ) : bins?.length ? (
+        <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
       ) : null}
       <BinChipList
         bins={bins}
@@ -211,11 +202,6 @@ function BinFieldBlock({
         onClear={onClear}
         onEqualSplit={onEqualSplit}
       />
-      {isPhone && !bins?.length ? (
-        <p className="rounded border border-dashed border-slate-200 bg-slate-50 px-2 py-1.5 text-[10px] text-slate-400">
-          Scan or type below to add {role} bin
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -230,9 +216,6 @@ export default function EntryBinPickPanel({
   isPhone,
   saving,
   scanning,
-  showLaser,
-  showBinTypeInput,
-  showPhoneQr,
   cameraOn,
   setCameraOn,
   binMode,
@@ -257,24 +240,26 @@ export default function EntryBinPickPanel({
   onScanEnter,
   jc,
   machine,
+  run_proc,
   onAddInput,
   onAddOutput,
   inputEnabled,
   outputEnabled,
   gweight = null,
 }) {
+  const inputSettings = useInputSettings({ enabled: open });
   const isTransfer = binMode === "transfer";
   const showHeader = part === "all" || part === "header";
   const showInput = inputEnabled && (part === "all" || part === "input");
   const showOutput = outputEnabled && (part === "all" || part === "output");
-  // Scan only on dedicated scan/all parts — not again under Input/Output (was doubling "Output bin" on phone).
-  const showScan = isPhone && (part === "all" || part === "scan");
+  const showScan = isPhone && part === "scan";
   const okKg = qtyKg(gweight, entryOkQty);
   const binKg = qtyKg(gweight, binOkSum);
 
   const pickInput = (bin) => {
     if (!inputEnabled) return;
     try {
+      assertTrayEligibleForPe(bin, { jc, role: "input", run_proc });
       assertBinFreeForJc(bin, jc, "input");
       assertStartBinHasQty(bin);
       onAddInput(bin);
@@ -287,6 +272,7 @@ export default function EntryBinPickPanel({
   const pickOutput = (bin) => {
     if (!outputEnabled) return;
     try {
+      assertTrayEligibleForPe(bin, { jc, role: "output", run_proc });
       assertBinFreeForJc(bin, jc, "output");
       onAddOutput(bin);
       if (isTransfer) setPhoneScanTarget("start_bin");
@@ -323,13 +309,18 @@ export default function EntryBinPickPanel({
       {showInput ? (
         <BinFieldBlock
           label="Input bin"
-          isPhone={isPhone}
           bins={inputBins}
           role="input"
           jc={jc}
           machine={machine}
+          run_proc={run_proc}
           excludeIds={inputBins.map((b) => b.id)}
           saving={saving}
+          scanning={scanning}
+          open={open}
+          cameraOn={cameraOn}
+          setCameraOn={setCameraOn}
+          inputSettings={inputSettings}
           showQty={showBinQtyInputs}
           mismatch={binOkMismatch}
           gweight={gweight}
@@ -339,19 +330,25 @@ export default function EntryBinPickPanel({
           onEqualSplit={onEqualSplit}
           onPick={pickInput}
           onTypeEnter={(v) => onScanEnter(v, { forceTarget: "start_bin" })}
+          showPicker={!isPhone}
         />
       ) : null}
 
       {showOutput ? (
         <BinFieldBlock
           label="Output bin"
-          isPhone={isPhone}
           bins={outputBins}
           role="output"
           jc={jc}
           machine={machine}
+          run_proc={run_proc}
           excludeIds={[...outputBins, ...inputBins].map((b) => b.id)}
           saving={saving}
+          scanning={scanning}
+          open={open}
+          cameraOn={cameraOn}
+          setCameraOn={setCameraOn}
+          inputSettings={inputSettings}
           showQty={showBinQtyInputs}
           mismatch={binOkMismatch}
           gweight={gweight}
@@ -361,11 +358,8 @@ export default function EntryBinPickPanel({
           onEqualSplit={onEqualSplit}
           onPick={pickOutput}
           onTypeEnter={(v) => onScanEnter(v, { forceTarget: "end_bin" })}
+          showPicker={!isPhone}
         />
-      ) : null}
-
-      {!isPhone && showLaser && (showInput || showOutput || part === "all") ? (
-        <LaserScanField active={open && showLaser && !saving && scanTargetEnabled} onScanned={(v) => void onScanEnter(v)} requireArmButton={false} />
       ) : null}
 
       {showScan ? (
@@ -395,55 +389,23 @@ export default function EntryBinPickPanel({
               </button>
             </div>
           ) : null}
-          <div className="flex items-end gap-2">
-            {showLaser || showBinTypeInput ? (
-              <div className="flex-1 min-w-0 space-y-1.5">
-                {showLaser ? (
-                  <LaserScanField
-                    active={open && showLaser && !saving && scanTargetEnabled}
-                    onScanned={(v) => void onScanEnter(v)}
-                    requireArmButton={false}
-                  />
-                ) : null}
-                {showBinTypeInput ? (
-                  <div className={`relative ${!scanTargetEnabled || saving ? "pointer-events-none opacity-60" : ""}`}>
-                    {scanning ? (
-                      <Loader2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 animate-spin text-indigo-400" />
-                    ) : (
-                      <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400" />
-                    )}
-                    <ScanEnterInput
-                      key={`bin-${binScanLabel}-${phoneScanTarget}-${part}`}
-                      placeholder={scanTargetEnabled ? phoneScanHint : "Complete previous bin first…"}
-                      onEnter={(v) => {
-                        if (!scanTargetEnabled || saving) return;
-                        void onScanEnter(v);
-                      }}
-                      className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                    />
-                  </div>
-                ) : null}
-              </div>
-            ) : !showPhoneQr ? (
-              <p className="flex-1 text-xs text-slate-500">Enable scanner in Settings, or use camera.</p>
-            ) : null}
-            {showPhoneQr ? (
-              <button
-                type="button"
-                disabled={saving || scanning || !scanTargetEnabled}
-                onClick={() => setCameraOn(!cameraOn)}
-                className={`${showBinTypeInput || showLaser ? "w-12" : "flex-1"} h-11 shrink-0 rounded-xl border flex items-center justify-center gap-2 disabled:opacity-40 ${
-                  cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : "bg-indigo-600 border-indigo-700 text-white"
-                }`}
-                title="Camera QR"
-              >
-                {cameraOn ? <CameraOff size={20} /> : scanning ? <Loader2 size={18} className="animate-spin" /> : <QrCode size={20} />}
-                {!showBinTypeInput && !showLaser ? (
-                  <span className="text-xs font-bold uppercase">{cameraOn ? "Close" : "Scan QR"}</span>
-                ) : null}
-              </button>
-            ) : null}
-          </div>
+          <SmartSelectInput
+            label=""
+            disabled={saving || !scanTargetEnabled}
+            scanning={scanning}
+            placeholder={scanTargetEnabled ? phoneScanHint : "Complete previous bin first…"}
+            enableDropdown={false}
+            enableType={inputSettings.enableType}
+            enableLaser={inputSettings.enableLaser}
+            enableQr={inputSettings.enableQr}
+            laserActive={open && inputSettings.enableLaser && scanTargetEnabled}
+            qrOn={cameraOn}
+            onToggleQr={setCameraOn ? () => setCameraOn(!cameraOn) : undefined}
+            onEnterCode={(v) => {
+              if (!scanTargetEnabled || saving) return;
+              void onScanEnter(v);
+            }}
+          />
         </div>
       ) : null}
     </div>

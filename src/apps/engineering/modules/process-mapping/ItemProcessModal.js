@@ -33,8 +33,7 @@ const CFG = {
     planKey: "prime_process",
     saveMsg: "Prime process saved.",
     pickMsg: "Select a prime item.",
-    existsToast: "This item already has a prime process — saving will update it.",
-    existsNoEditToast: "This item already has a prime process. You need edit permission to change it.",
+    existsToast: "RM or process already exists.",
     viewDesc: "Prime item process",
     formDesc: "Prime item → RM → stages → processes → machines",
   },
@@ -52,8 +51,7 @@ const CFG = {
     primeKey: "prime_process",
     saveMsg: "Finish process saved.",
     pickMsg: "Select a finish item.",
-    existsToast: "This item already has a finish process — saving will update it.",
-    existsNoEditToast: "This item already has a finish process. You need edit permission to change it.",
+    existsToast: "Finish process already exists.",
     primeMissingMsg: "No prime process for this item's prime item. Save and approve it in Prime Process Master first.",
     viewDesc: "Finish item process",
     formDesc: "Finish item → prime (locked) → finish stages",
@@ -87,9 +85,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
-  const [existingPlanId, setExistingPlanId] = useState(null);
-  const [existingApproved, setExistingApproved] = useState(false);
-
   const reservedIds = useMemo(() => {
     if (!isFg) return [];
     const ids = primeStages.flatMap((s) => asList(s.processIds));
@@ -170,7 +165,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setStages(
         asList(row?.[c.planKey]?.stages).length
           ? stagesFromJson(row[c.planKey], stampRm ? rm : null)
-          : []
+          : isView ? [] : [createNewStage()]
       );
       applyTrailing(row?.[c.planKey]);
       setPrimeConnectingId(null);
@@ -184,11 +179,14 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     return () => { alive = false; };
   }, [open]);
 
-  const notifyExistingPlan = (planId) => {
-    if (!(Number(planId) > 0)) return;
-    if (canEdit || canApprove) toast.info(c.existsToast);
-    else toast.error(c.existsNoEditToast);
+  // Add is only for a blank item. If it already has RM / process, it must be changed via Edit.
+  const blockExistingItem = () => {
+    toast.error(c.existsToast);
+    setItemDcode(null);
   };
+
+  // RM already mapped in RM Store is pre-filled and locked. Only a blank RM can be added here.
+  const rmLocked = !isFg && (isEdit || isApprove) && normalizeRmItems(editData?.rm_items).length > 0;
 
   useEffect(() => {
     if (!open) {
@@ -203,22 +201,16 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setPrimeConnectingId(null);
       setPrimeConnectingName("");
       setDraftApproved(false);
-      setExistingPlanId(null);
-      setExistingApproved(false);
       cloneStagesRef.current = null;
       return;
     }
     if ((isEdit || isView || isApprove) && editData?.item_dcode != null) {
       setItemDcode(editData.item_dcode);
-      setExistingPlanId(Number(editData.id) || Number(editData.item_dcode) || null);
-      setExistingApproved(editData.is_approved === true);
       void applyRow(editData);
       return;
     }
     if (isClone && editData) {
       setItemDcode(null);
-      setExistingPlanId(null);
-      setExistingApproved(false);
       void applyRow(editData);
       cloneStagesRef.current = asList(editData?.[c.planKey]?.stages);
       setDraftApproved(false);
@@ -230,8 +222,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     const seeded = isClone ? cloneStagesRef.current : null;
 
     if (!itemDcode) {
-      setExistingPlanId(null);
-      setExistingApproved(false);
       if (!seeded) {
         setDefaultRm([]);
         setPrimeItemCode(null);
@@ -254,8 +244,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setConnectingName("");
       setPrimeConnectingId(null);
       setPrimeConnectingName("");
-      setExistingPlanId(null);
-      setExistingApproved(false);
     }
 
     let alive = true;
@@ -264,10 +252,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         const res = await c.service.getByItem(itemDcode);
         const row = res?.data;
         if (!alive) return;
-        const hasPlan = asList(row?.[c.planKey]?.stages).length > 0;
-        const planId = hasPlan ? Number(row?.id) || Number(row?.item_dcode) || null : null;
-        setExistingPlanId(planId > 0 ? planId : null);
-        setExistingApproved(planId > 0 ? row?.is_approved === true : false);
+        const hasRm = !isFg && normalizeRmItems(row?.rm_items).length > 0;
+        if (hasRm || asList(row?.[c.planKey]?.stages).length > 0) {
+          blockExistingItem();
+          return;
+        }
 
         if (seeded) {
           const rm = normalizeRmItems(row?.rm_items);
@@ -292,7 +281,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
             setStages(stampItemRmOnStages(mapped, rm, { force: true }));
             applyTrailing(editData?.[c.planKey]);
           }
-          notifyExistingPlan(planId);
           return;
         }
 
@@ -308,8 +296,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         } else {
           setStages((prev) => stampItemRmOnStages(prev, rm));
         }
-        if (!alive) return;
-        if (hasPlan && planId) notifyExistingPlan(planId);
       } catch (err) {
         if (alive && isFg) toast.error(err?.message || "Could not load the prime process of this item.");
       }
@@ -323,7 +309,6 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     const isAddLike = isClone || mode === "add";
     if (isAddLike) {
       if (!canAdd) return toast.error("You do not have add permission.");
-      if (existingPlanId && !canEdit && !canApprove) return toast.error(c.existsNoEditToast);
     } else if (isEdit || isApprove) {
       if (!canEdit && !canApprove) return toast.error("You do not have edit or authorize permission.");
     }
@@ -343,10 +328,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         requireRm: !isFg,
         requireEndSingle: isFg,
         ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
-        existingPlanId: isAddLike && existingPlanId && (canEdit || canApprove) ? existingPlanId : null,
         statusOverride,
         draftApproved: canApprove ? draftApproved : false,
-        wasAuthorized: isAddLike ? existingApproved : editData?.is_approved === true,
+        wasAuthorized: isAddLike ? false : editData?.is_approved === true,
         canApprove,
         canEdit,
       });
@@ -471,7 +455,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                   setDefaultRm(next);
                   setStages((prev) => stampItemRmOnStages(prev, next, { force: true }));
                 }}
-                disabled={loading || !itemDcode}
+                disabled={loading || !itemDcode || rmLocked}
                 heightClass={SELECT_H}
                 fetchService={(params) => c.helpers.getRmItemsViews({ ...params, ...PERMS })}
                 getByIdService={(id) => c.helpers.getRmItemViewById(id, PERMS)}
@@ -484,7 +468,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                 helperText={
                   !itemDcode
                     ? "Source RM (locked until you pick a prime item)."
-                    : "Select one or more raw materials for this prime item."
+                    : rmLocked
+                      ? "RM is locked (set in Item RM Master)."
+                      : "Select one or more raw materials for this prime item."
                 }
               />
             ) : null}

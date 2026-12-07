@@ -1,4 +1,5 @@
 import { sortSelectRowsAsc } from "@/platform/utils/form/sortSelectOptions";
+import { formatLocationDisplay } from "@/apps/rmstore/lib/helpers/formatLocationDisplay";
 import { EMPTY_INVENTORY_TOTALS } from "@/apps/rmstore/modules/inventory-report/inventoryReport.config";
 
 export { EMPTY_INVENTORY_TOTALS };
@@ -181,7 +182,7 @@ function buildLocationOptions(rows = []) {
       if (!key || map.has(key)) return;
       map.set(key, {
         id: key,
-        location_no: rackSegments[index] || rackSegments[0] || key,
+        location_no: formatLocationDisplay(rackSegments[index] || rackSegments[0] || key),
       });
     });
   }

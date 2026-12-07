@@ -9,6 +9,7 @@ export const PRODUCTION_APP_CONFIG_KEYS = Object.freeze({
   COMPLETE_QTY_GATE_ENABLED: "production_complete_qty_gate_enabled",
   COMPLETE_QTY_TOLERANCE_PCT: "production_complete_qty_tolerance_pct",
   PE_LOCK_I4_QTY: "production_pe_lock_i4_qty",
+  ENABLE_DROPDOWN_SELECT: "enable_dropdown_select",
 });
 
 const K = PRODUCTION_APP_CONFIG_KEYS;
@@ -23,7 +24,7 @@ export const PRODUCTION_APP_CONFIG = {
       description: "Production app-level options.",
       layout: [
         [K.MAINTAIN_JOBCARD_TOOLING_REQUIRED, K.MAINTAIN_JOBCARD_FINISH_VALIDATION, K.COMPLETE_QTY_GATE_ENABLED],
-        [K.COMPLETE_QTY_TOLERANCE_PCT, K.PE_LOCK_I4_QTY, ""],
+        [K.COMPLETE_QTY_TOLERANCE_PCT, K.PE_LOCK_I4_QTY, K.ENABLE_DROPDOWN_SELECT],
       ],
     },
   ],
