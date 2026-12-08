@@ -33,7 +33,7 @@ const CFG = {
     planKey: "prime_process",
     saveMsg: "Prime process saved.",
     pickMsg: "Select a prime item.",
-    existsToast: "RM or process already exists.",
+    existsToast: "Prime already exists.",
     viewDesc: "Prime item process",
     formDesc: "Prime item → RM → stages → processes → machines",
   },
@@ -51,14 +51,14 @@ const CFG = {
     primeKey: "prime_process",
     saveMsg: "Finish process saved.",
     pickMsg: "Select a finish item.",
-    existsToast: "Finish process already exists.",
+    existsToast: "Finish already exists.",
     primeMissingMsg: "No prime process for this item's prime item. Save and approve it in Prime Process Master first.",
     viewDesc: "Finish item process",
     formDesc: "Finish item → prime (locked) → finish stages",
   },
 };
 
-export default function ItemProcessModal({ kind, open, onClose, onSuccess, editData = null, mode = "add" }) {
+export default function ItemProcessModal({ kind, open, onClose, onSuccess, editData = null, mode = "add", onOpenExisting = null }) {
   const c = CFG[kind] || CFG.prime;
   const isFg = kind === "fg";
   const canAccess = useCanAccess();
@@ -85,6 +85,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
+  /** Add on an RM-only row: keep existing RM locked (do not overwrite). */
+  const [rmFromExisting, setRmFromExisting] = useState(false);
   const reservedIds = useMemo(() => {
     if (!isFg) return [];
     const ids = primeStages.flatMap((s) => asList(s.processIds));
@@ -179,14 +181,24 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     return () => { alive = false; };
   }, [open]);
 
-  // Add is only for a blank item. If it already has RM / process, it must be changed via Edit.
+  // Add fills blanks only — existing process → View (never overwrite). Clone still blocks.
   const blockExistingItem = () => {
     toast.error(c.existsToast);
     setItemDcode(null);
+    setRmFromExisting(false);
   };
 
-  // RM already mapped in RM Store is pre-filled and locked. Only a blank RM can be added here.
-  const rmLocked = !isFg && (isEdit || isApprove) && normalizeRmItems(editData?.rm_items).length > 0;
+  const planExists = (row) => {
+    const plan = row?.[c.planKey];
+    if (!plan) return false;
+    return asList(plan.stages).length > 0 || Number(plan.connecting_process_id) > 0;
+  };
+
+  // Existing RM is never updated (Add / Edit / Approve) — only a blank RM can be filled.
+  const rmLocked =
+    !isFg &&
+    (((isEdit || isApprove) && normalizeRmItems(editData?.rm_items).length > 0) ||
+      (rmFromExisting && normalizeRmItems(defaultRm).length > 0));
 
   useEffect(() => {
     if (!open) {
@@ -201,16 +213,19 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setPrimeConnectingId(null);
       setPrimeConnectingName("");
       setDraftApproved(false);
+      setRmFromExisting(false);
       cloneStagesRef.current = null;
       return;
     }
     if ((isEdit || isView || isApprove) && editData?.item_dcode != null) {
       setItemDcode(editData.item_dcode);
+      setRmFromExisting(false);
       void applyRow(editData);
       return;
     }
     if (isClone && editData) {
       setItemDcode(null);
+      setRmFromExisting(false);
       void applyRow(editData);
       cloneStagesRef.current = asList(editData?.[c.planKey]?.stages);
       setDraftApproved(false);
@@ -231,6 +246,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         setConnectingName("");
         setPrimeConnectingId(null);
         setPrimeConnectingName("");
+        setRmFromExisting(false);
       }
       return;
     }
@@ -244,6 +260,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       setConnectingName("");
       setPrimeConnectingId(null);
       setPrimeConnectingName("");
+      setRmFromExisting(false);
     }
 
     let alive = true;
@@ -252,15 +269,24 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         const res = await c.service.getByItem(itemDcode);
         const row = res?.data;
         if (!alive) return;
-        const hasRm = !isFg && normalizeRmItems(row?.rm_items).length > 0;
-        if (hasRm || asList(row?.[c.planKey]?.stages).length > 0) {
-          blockExistingItem();
+
+        // Process already filled → View only (Add never updates existing Prime/FG).
+        if (planExists(row)) {
+          if (isClone || typeof onOpenExisting !== "function") {
+            blockExistingItem();
+            return;
+          }
+          toast.info(c.existsToast);
+          onOpenExisting(row);
           return;
         }
+
+        const hasRm = !isFg && normalizeRmItems(row?.rm_items).length > 0;
 
         if (seeded) {
           const rm = normalizeRmItems(row?.rm_items);
           setDefaultRm(rm);
+          setRmFromExisting(hasRm);
           if (isFg) {
             applyPrimeMeta(row, rm);
             const src = editData?.[c.planKey] || {};
@@ -287,12 +313,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
         if (!row) return;
         const rm = normalizeRmItems(row.rm_items);
         setDefaultRm(rm);
+        // RM already filled → lock it; Add may only fill the blank process next.
+        setRmFromExisting(hasRm);
         if (isFg) {
           await applyRow(row);
           if (!alive) return;
-        } else if (asList(row[c.planKey]?.stages).length) {
-          setStages(stagesFromJson(row[c.planKey], rm));
-          applyTrailing(row[c.planKey]);
         } else {
           setStages((prev) => stampItemRmOnStages(prev, rm));
         }
@@ -301,11 +326,12 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
       }
     })();
     return () => { alive = false; };
-  }, [itemDcode, open, isForm, isEdit, isApprove, isClone, c, isFg]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [itemDcode, open, isForm, isEdit, isApprove, isClone, c, isFg, onOpenExisting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async (statusOverride = null, actionKey = "save") => {
     if (!itemDcode) return toast.info(c.pickMsg);
     if (isFg && !primeStages.length) return toast.info(c.primeMissingMsg);
+    // Add always creates blanks only. Edit permission does not turn Add into Edit.
     const isAddLike = isClone || mode === "add";
     if (isAddLike) {
       if (!canAdd) return toast.error("You do not have add permission.");
@@ -317,14 +343,34 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
     setActiveSubmit(actionKey);
     setLoading(true);
     try {
+      let rmForSave = defaultRm;
+      if (isAddLike) {
+        const latest = (await c.service.getByItem(itemDcode))?.data;
+        if (planExists(latest)) {
+          if (!isClone && typeof onOpenExisting === "function") {
+            toast.info(c.existsToast);
+            onOpenExisting(latest);
+          } else {
+            toast.error(c.existsToast);
+            setItemDcode(null);
+          }
+          return;
+        }
+        // Existing RM stays as-is (disabled) — Add never changes it.
+        const latestRm = normalizeRmItems(latest?.rm_items);
+        if (rmFromExisting && latestRm.length > 0) {
+          rmForSave = latestRm;
+          setDefaultRm(latestRm);
+        }
+      }
       const res = await persistItemProcessPlan({
         service: c.service,
-        editData: isClone ? null : editData,
-        isEdit: isClone ? false : isEdit,
-        isApprove: isClone ? false : isApprove,
+        editData: isAddLike ? null : editData,
+        isEdit: isAddLike ? false : isEdit,
+        isApprove: isAddLike ? false : isApprove,
         itemDcode,
         stages,
-        defaultRm,
+        defaultRm: rmForSave,
         requireRm: !isFg,
         requireEndSingle: isFg,
         ...(hasTrailing ? { connectingProcessId, trailingRequiredLabel: c.trailingLabel } : {}),
@@ -467,9 +513,9 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                 usePortal={false}
                 helperText={
                   !itemDcode
-                    ? "Source RM (locked until you pick a prime item)."
+                    ? "Pick a prime item first."
                     : rmLocked
-                      ? "RM is locked (set in Item RM Master)."
+                      ? "RM already locked."
                       : "Select one or more raw materials for this prime item."
                 }
               />

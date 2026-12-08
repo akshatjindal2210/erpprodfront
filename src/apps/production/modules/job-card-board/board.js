@@ -27,6 +27,7 @@ export function isShiftActiveOnDate(shift, ymd) {
   return days.map(Number).includes(js === 0 ? 7 : js);
 }
 
+/** Active shifts for ymd — order already set by BE (day_start sort). FE only filters. */
 export function shiftsForDate(shifts, ymd) {
   return (Array.isArray(shifts) ? shifts : []).filter((s) => isShiftActiveOnDate(s, ymd));
 }

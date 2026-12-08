@@ -84,12 +84,13 @@ const shiftOpsToList = (data) => {
  *   process.deptname = "Press Shop"
  *   emp A deptname   = "Press Shop"  → sky highlight
  *   emp B deptname   = "Assembly"    → no highlight
- *   QC picker: only exact dept "QC" (not "QC - SORTING") gets violet.
+ *   QC picker: only QC / Quality Assurance / QUALITY INCOMING.
  */
 const normDept = (v) => String(v || "").trim().toLowerCase();
+const QC_INSPECTOR_DEPTS = ["QC", "Quality Assurance", "QUALITY INCOMING"];
 const opOptionClassName = (item, processDept) =>
   processDept && normDept(item?.deptname) === normDept(processDept) ? "!bg-sky-100 !text-sky-900 font-semibold" : "";
-const qcOptionClassName = (item) => (normDept(item?.deptname) === "qc" ? "!bg-violet-50" : "");
+const qcOptionClassName = (item) => QC_INSPECTOR_DEPTS.some((d) => normDept(d) === normDept(item?.deptname)) ? "!bg-violet-50" : "";
 
 /**
  * JC plan stage chain (prod_plan rows ordered by stage_no).
@@ -226,10 +227,44 @@ const num = (v) => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 const today = () => dayjs().format("YYYY-MM-DD");
+const clockHm = () => dayjs().format("HH:mm");
 const dateBounds = (days) => {
   const max = today();
   const d = Number(days);
   return { min: d > 0 ? dayjs().subtract(d - 1, "day").format("YYYY-MM-DD") : "", max };
+};
+
+/** Now inside shift start–end (overnight: after start or before end). */
+const inShiftWindowHm = (nowHm, start, end) => {
+  const n = toHm(nowHm);
+  const a = toHm(start);
+  const b = toHm(end);
+  if (!n || !a || !b) return false;
+  if (a <= b) return n >= a && n <= b;
+  return n >= a || n <= b;
+};
+
+/**
+ * PE Date for current clock.
+ * Overnight shift still in morning end window → previous calendar day (same as manpower).
+ */
+const peDocdtForNow = (shift) => {
+  const todayStr = today();
+  const now = clockHm();
+  const overnight = !!shift?.overnight || isOvernightHm(shift?.start_time, shift?.end_time);
+  if (overnight && toHm(now) && toHm(shift?.end_time) && toHm(now) <= toHm(shift.end_time)) {
+    return addDaysYmd(todayStr, -1);
+  }
+  return todayStr;
+};
+
+/** Prefer the shift window that contains now; else first master row. */
+const pickShiftForNow = (list) => {
+  const now = clockHm();
+  const hit = (Array.isArray(list) ? list : []).find((s) => inShiftWindowHm(now, s.start_time, s.end_time));
+  const shift = hit || list?.[0] || null;
+  if (!shift) return { shift: null, docdt: today() };
+  return { shift, docdt: peDocdtForNow(shift) };
 };
 /** End date may only be start day or start + 1 day. */
 const clampEndYmd = (startYmd, endYmd) => {
@@ -442,27 +477,38 @@ function qtyField(v) {
   return v != null && v !== "" ? v : "";
 }
 
-function coilUidListFromEntry(row) {
+/** Hydrate selected coils from get/list row (API `coils` or JSON `coildocnos`). */
+function coilsFromEntry(row) {
   if (!row) return [];
-  const raw = [];
-  if (Array.isArray(row.coil_no_uids)) raw.push(...row.coil_no_uids);
-  const coilCsv = row.coildocnos ?? row.coil_uids;
-  if (typeof coilCsv === "string" && coilCsv.trim()) {
-    for (const part of coilCsv.split(",")) raw.push(part);
-  } else if (Array.isArray(coilCsv)) raw.push(...coilCsv);
-  if (Array.isArray(row.coils)) {
-    for (const c of row.coils) raw.push(typeof c === "string" ? c : c?.coil_no_uid);
+  let raw = Array.isArray(row.coils) ? row.coils : null;
+  if (!raw && typeof row.coildocnos === "string" && row.coildocnos.trim().startsWith("[")) {
+    try {
+      const p = JSON.parse(row.coildocnos.trim());
+      raw = Array.isArray(p) ? p : [];
+    } catch {
+      raw = [];
+    }
   }
-  if (row.coil_no_uid || row.coil) raw.push(row.coil_no_uid || row.coil);
-  return [...new Set(raw.map((u) => String(u || "").trim()).filter(Boolean))];
+  if (!raw?.length && typeof row.coildocnos === "string" && row.coildocnos.trim()) {
+    raw = row.coildocnos.split(",").map((u) => ({ coil_no_uid: u.trim() }));
+  }
+  return (raw || [])
+    .map((c) => {
+      const uid = String(typeof c === "string" ? c : c?.coil_no_uid || "").trim();
+      if (!uid) return null;
+      return {
+        coil_no_uid: uid,
+        qty: c?.qty != null && c?.qty !== "" ? Number(c.qty) : null,
+        lot: c?.lot != null && c?.lot !== "" ? Number(c.lot) : null,
+        consume: c?.consume === true,
+        label: uid,
+      };
+    })
+    .filter(Boolean);
 }
 
-function coilsFromEntry(row) {
-  return coilUidListFromEntry(row).map((coil_no_uid) => ({
-    coil_no_uid,
-    pe_status: "consumed",
-    label: coil_no_uid,
-  }));
+function coilUidListFromEntry(row) {
+  return coilsFromEntry(row).map((c) => c.coil_no_uid);
 }
 
 function toForm(row) {
@@ -523,11 +569,12 @@ const shiftOptionLabel = (s) => {
   const code = s?.code || `S${s?.id || "?"}`;
   const a = toHm(s?.start_time);
   const b = toHm(s?.end_time);
-  if (a && b) return `${code} · ${a}–${b}${s?.overnight ? " +1" : ""}`;
-  return code;
+  if (!a || !b) return code;
+  const tag = s?.overnight ? " +1" : s?.kind === "night" ? " night" : "";
+  return `${code} · ${a}–${b}${tag}`;
 };
 
-/** Date + start/end clocks from Shift Master for a given plan date. */
+/** Date + start/end clocks from Shift Master for a given plan date (day_start drives kind on API). */
 const timesFromShift = (s, docdt) => {
   const startDt = String(docdt || today()).slice(0, 10);
   const isOn = !!s?.overnight || isOvernightHm(s?.start_time, s?.end_time);
@@ -591,6 +638,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [shifts, setShifts] = useState([]);
+  /** Company day start from shifts API (Admin Console). */
+  const [dayStart, setDayStart] = useState("");
   const [jcMachines, setJcMachines] = useState([]);
   const [jcItems, setJcItems] = useState([]);
   /** Machine-scoped JC options: [{ pjobcardno, is_last_completed }]. */
@@ -824,35 +873,41 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       .then((res) => {
         if (!alive) return;
         const list = Array.isArray(res?.data) ? res.data : [];
+        const ds = String(res?.day_start || "").slice(0, 5);
+        setDayStart(ds);
         setShifts(list);
         if (!isExisting) {
-          // Only real Shift Master rows — no fake S1. Empty master → leave shift blank.
-          const s = list[0];
+          // Current clock window → Date + Start/End from Shift Master (kind uses day_start on API).
+          const { shift: s, docdt: rawDocdt } = pickShiftForNow(list);
+          let docdt = String(rawDocdt || today()).slice(0, 10);
+          if (dateRange.max && (!docdt || docdt > dateRange.max)) docdt = dateRange.max;
+          if (dateRange.min && docdt && docdt < dateRange.min) docdt = dateRange.min;
           if (!s) {
             setOvernight(false);
-            setForm((f) => ({ ...f, shift: null }));
+            setForm((f) => ({ ...f, shift: null, docdt: docdt || today() }));
             return;
           }
-          const t = timesFromShift(s, today());
-          setOvernight(t.overnight);
-          setForm((f) => {
-            const startDt = f.docdt || f.start_dt || t.start_dt;
-            const times = timesFromShift(s, startDt);
-            return {
-              ...f,
-              shift: Number(s.id) >= 1 ? Number(s.id) : null,
-              start_time: times.start_time,
-              end_time: times.end_time,
-              start_dt: times.start_dt,
-              end_dt: times.end_dt,
-            };
-          });
+          const times = timesFromShift(s, docdt);
+          setOvernight(times.overnight);
+          setForm((f) => ({
+            ...f,
+            docdt: times.start_dt,
+            shift: Number(s.id) >= 1 ? Number(s.id) : null,
+            start_time: times.start_time,
+            end_time: times.end_time,
+            start_dt: times.start_dt,
+            end_dt: times.end_dt,
+          }));
         } else if (editData?.shift != null) {
           const es = list.find((x) => Number(x.id) === Number(editData.shift));
           setOvernight(!!es?.overnight || isOvernightHm(es?.start_time, es?.end_time));
         }
       })
-      .catch(() => alive && setShifts([]));
+      .catch(() => {
+        if (!alive) return;
+        setShifts([]);
+        setDayStart("");
+      });
     return () => {
       alive = false;
     };
@@ -1679,7 +1734,12 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     return { data, total: data.length };
   };
 
-  const fetchQcEmployees = async (p = {}) => fetchEmployees(p, "QC");
+  const fetchQcEmployees = async (p = {}) => {
+    const res = await entryService.getEmployees({ ...p, deptnames: QC_INSPECTOR_DEPTS });
+    const raw = Array.isArray(res?.data) ? res.data : res?.data ? [res.data] : [];
+    const data = raw.map(mapEmpOp).filter((o) => o.emp_code);
+    return { data, total: Number(res?.total) || data.length };
+  };
 
   const getOperatorById = async (id) => {
     const hit = manpowerOps.find((r) => String(r.emp_code) === String(id));
@@ -2351,6 +2411,23 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         e.bin = binErr?.message || "Bin qty must equal OK qty.";
       }
     }
+    if (showCoilPick && selectedCoils.length) {
+      for (const c of selectedCoils) {
+        const uid = String(c.coil_no_uid || "").trim();
+        if (!(Number(c.qty) > 0)) {
+          e.coil = `${uid || "Coil"}: enter qty.`;
+          break;
+        }
+        if (!(Number(c.lot) > 0)) {
+          e.coil = `${uid || "Coil"}: lot is required.`;
+          break;
+        }
+        if (c.available_qty != null && Number(c.qty) > Number(c.available_qty) + 1e-9) {
+          e.coil = `${uid}: qty exceeds available ${c.available_qty}.`;
+          break;
+        }
+      }
+    }
     return e;
   };
 
@@ -2409,7 +2486,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         remark: form.remark || null,
         ...(showCoilPick
           ? {
-              coildocnos: selectedCoils.map((c) => c.coil_no_uid).filter(Boolean).join(",") || null,
+              coils: selectedCoils
+                .map((c) => ({
+                  coil_no_uid: String(c.coil_no_uid || "").trim(),
+                  qty: Number(c.qty),
+                  lot: Number(c.lot),
+                  consume: Boolean(c.consume),
+                }))
+                .filter((c) => c.coil_no_uid),
             }
           : {}),
       };
@@ -2570,6 +2654,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               }}
               className={`${cls(errors.docdt)} appearance-auto`}
             />
+            {dayStart ? (
+              <p className="text-[9px] font-medium text-slate-400">
+                Day starts at {toHm(dayStart)} — before that is still night
+              </p>
+            ) : null}
             <FieldErr msg={errors.docdt} />
           </div>
           <div className="space-y-1 min-w-0" data-field="shift">
@@ -3167,15 +3256,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               coilScanRef.current = fn;
             }}
             onCoilsChange={(list) => {
-              const rows = Array.isArray(list) ? list : [];
-              setSelectedCoils(rows);
-              setForm((f) => ({
-                ...f,
-                coil_no_uid: rows
-                  .map((c) => c.coil_no_uid)
-                  .filter(Boolean)
-                  .join(","),
-              }));
+              setSelectedCoils((prev) => {
+                const rows = typeof list === "function" ? list(prev) : Array.isArray(list) ? list : [];
+                setForm((f) => ({
+                  ...f,
+                  coil_no_uid: rows.map((c) => c.coil_no_uid).filter(Boolean).join(","),
+                }));
+                return rows;
+              });
             }}
             onScanSuccess={(uid, label) => {
               showScanSuccess(`coil-${uid}`, label || uid, 2000);

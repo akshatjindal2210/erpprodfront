@@ -1,6 +1,7 @@
 /**
  * Shift time helpers — DB: start_time, end_time, lunch.
  * Net hours match backend netShiftHours (shiftHours.util.js); LUNCH_MIN = 30.
+ * Day vs night uses company day_start from API (BE default only in app.config.js).
  */
 
 export const LUNCH_MIN = 30;
@@ -56,4 +57,15 @@ export function shiftTimeToInputValue(v) {
   const m = toMins(v);
   if (m == null) return "";
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Day vs night preview in Shift modal (order/kind for calendar come from BE API).
+ */
+export function classifyShiftKind(start, end, dayStart) {
+  if (isOvernight(start, end)) return "night";
+  const a = toMins(start);
+  const day = toMins(dayStart);
+  if (a != null && day != null && a < day) return "night";
+  return "day";
 }

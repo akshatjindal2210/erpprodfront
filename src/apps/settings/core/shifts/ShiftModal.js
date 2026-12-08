@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { X, Save, Clock } from "lucide-react";
 import { toast } from "react-toastify";
 import { shiftService } from "@/apps/settings/lib/services/shiftService";
-import { shiftTimeToInputValue, isOvernight, shiftHours, formatShiftTime, LUNCH_MIN } from "@/apps/settings/lib/utils/shiftTimeFormat";
+import { shiftTimeToInputValue, isOvernight, shiftHours, formatShiftTime, classifyShiftKind, LUNCH_MIN } from "@/apps/settings/lib/utils/shiftTimeFormat";
 import { FormLabel, OK_INPUT } from "@/ui/common/Constants";
 import { useEscapeKey } from "@/platform/hooks/system/useEscapeKey";
 import OverlayModal from "@/ui/primitives/OverlayModal";
@@ -12,7 +12,7 @@ import OverlayModal from "@/ui/primitives/OverlayModal";
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 
-export default function ShiftModal({ open, onClose, onSuccess, editData, mode = "add" }) {
+export default function ShiftModal({ open, onClose, onSuccess, editData, mode = "add", dayStart = "" }) {
   const isEdit = mode === "edit";
   const isClone = mode === "clone";
   const [loading, setLoading] = useState(false);
@@ -54,6 +54,11 @@ export default function ShiftModal({ open, onClose, onSuccess, editData, mode = 
   const nextDay = form.start_time && form.end_time && isOvernight(form.start_time, form.end_time);
   const hours =
     form.start_time && form.end_time ? shiftHours(form.start_time, form.end_time, form.lunch) : null;
+  const kind =
+    form.start_time && form.end_time
+      ? classifyShiftKind(form.start_time, form.end_time, dayStart)
+      : null;
+  const beforeDayStart = kind === "night" && !nextDay;
 
   const save = async (e) => {
     e.preventDefault();
@@ -122,6 +127,13 @@ export default function ShiftModal({ open, onClose, onSuccess, editData, mode = 
                 className={`${OK_INPUT} h-10 font-mono uppercase tracking-wide`}
               />
             </div>
+            {dayStart ? (
+              <p className="text-[10px] font-medium text-slate-400">
+                Day starts at{" "}
+                <span className="font-bold tabular-nums text-slate-600">{formatShiftTime(dayStart)}</span>
+                <span className="ml-1">— before that is still night</span>
+              </p>
+            ) : null}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <FormLabel required>Start</FormLabel>
@@ -142,6 +154,11 @@ export default function ShiftModal({ open, onClose, onSuccess, editData, mode = 
                 />
               </div>
             </div>
+            {beforeDayStart ? (
+              <p className="rounded-none border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-800">
+                This starts before {formatShiftTime(dayStart)}, so it is still night — not the start of the day.
+              </p>
+            ) : null}
             <div className="space-y-1">
               <FormLabel required>Active days</FormLabel>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5">
@@ -194,6 +211,15 @@ export default function ShiftModal({ open, onClose, onSuccess, editData, mode = 
               <p className="text-[11px] font-semibold text-slate-500">
                 <span className="font-black tabular-nums text-slate-800">{hours}h</span>
                 {nextDay ? <span className="ml-1 text-[9px] font-bold uppercase text-indigo-600">+1</span> : null}
+                {kind ? (
+                  <span
+                    className={`ml-1.5 text-[9px] font-bold uppercase tracking-wider ${
+                      kind === "night" ? "text-indigo-600" : "text-emerald-600"
+                    }`}
+                  >
+                    {kind}
+                  </span>
+                ) : null}
                 <span className="ml-1.5 text-slate-400">
                   {formatShiftTime(form.start_time)}
                   {nextDay ? " → " : " – "}
@@ -222,7 +248,7 @@ export default function ShiftModal({ open, onClose, onSuccess, editData, mode = 
               ) : (
                 <Save size={14} />
               )}
-              {editData ? "Update" : "Save"}
+              {isEdit ? "Update" : "Save"}
             </button>
           </div>
         </form>

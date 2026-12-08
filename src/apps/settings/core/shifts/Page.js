@@ -12,7 +12,7 @@ import AppListFooter from "@/ui/common/list/listPageFooter";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import { ROUTES } from "@/apps/settings/configuration/utils/routes";
 import { shiftService } from "@/apps/settings/lib/services/shiftService";
-import { formatShiftTime } from "@/apps/settings/lib/utils/shiftTimeFormat";
+import { formatShiftTime, classifyShiftKind } from "@/apps/settings/lib/utils/shiftTimeFormat";
 import ShiftModal from "@/apps/settings/core/shifts/ShiftModal";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { sortRowsByKey } from "@/platform/utils/list/listSearch";
@@ -61,6 +61,8 @@ export default function ShiftsPage() {
   const isSuperAdmin = normalizedRole === "super_admin";
 
   const [rows, setRows] = useState([]);
+  /** From shifts list API (`day_start`); BE default lives only in app.config.js. */
+  const [dayStart, setDayStart] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -84,6 +86,7 @@ export default function ShiftsPage() {
         sortBy: sortKey || "code",
         order: sortDir.toUpperCase(),
       });
+      setDayStart(String(res?.day_start || "").slice(0, 5));
       setRows(res?.data ?? []);
     } catch (err) {
       toast.error(err?.message || "Load failed");
@@ -151,6 +154,24 @@ export default function ShiftsPage() {
       "Code",
       "code",
       (v) => <span className="font-mono text-xs font-bold uppercase tracking-wide text-slate-800">{v}</span>,
+    ],
+    [
+      "Kind",
+      "kind",
+      (v, row) => {
+        const kind = v || classifyShiftKind(row?.start_time, row?.end_time, dayStart);
+        const night = kind === "night";
+        return (
+          <span
+            className={`text-[9px] font-bold uppercase tracking-wider ${
+              night ? "text-indigo-600" : "text-emerald-600"
+            }`}
+          >
+            {night ? "Night" : "Day"}
+          </span>
+        );
+      },
+      { width: "70px" },
     ],
     [
       "Start",
@@ -268,6 +289,16 @@ export default function ShiftsPage() {
               >
                 <RefreshCcw size={14} className={loading ? "animate-spin" : ""} />
               </button>
+
+              {dayStart ? (
+                <>
+                  <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1" />
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Day start{" "}
+                    <span className="ml-1 font-bold tabular-nums text-slate-700">{formatShiftTime(dayStart)}</span>
+                  </span>
+                </>
+              ) : null}
             </div>
           </div>
         </div>
@@ -312,6 +343,7 @@ export default function ShiftsPage() {
         <ShiftModal
           open={modalOpen}
           mode={modalMode}
+          dayStart={dayStart}
           onClose={() => {
             setModalOpen(false);
             setEditItem(null);

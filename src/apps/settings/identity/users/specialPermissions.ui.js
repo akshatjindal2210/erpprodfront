@@ -67,6 +67,6 @@ export const PRODUCTION_SPECIAL_PERMS = [
   {
     key: "pe_completed_jc",
     label: "PE — Completed JC",
-    desc: "Show last completed JC in Production Entry (green). Enter qty into bin after Complete. Super admin always allowed.",
+    desc: "Show last completed JC in Production Entry (green). Normal Add = running JC only; this special = running + last completed. Enter qty into bin after Complete. Super admin always allowed.",
   },
 ];

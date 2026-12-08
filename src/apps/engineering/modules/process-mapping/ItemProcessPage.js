@@ -10,7 +10,7 @@ import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import ActionButton from "@/ui/primitives/ActionButton";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
-import AppListFooter from "@/ui/common/list/listPageFooter";
+import AppListFooter, { appListFooterFromClientFilter } from "@/ui/common/list/listPageFooter";
 import { auditHeaders } from "@/platform/utils/list/auditListUi";
 import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPageToolbar";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
@@ -18,10 +18,10 @@ import DataTable from "@/ui/primitives/DataTable";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
-import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
+import { applyClientSearch, buildTableSearchParts, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { PROCESS_STAGE } from "@/apps/engineering/modules/process-master/processStages";
 
-const DEFAULT_PARAMS = { pageSize: 1000, sortKey: "item_dcode", sortDir: "asc" };
+const DEFAULT_PARAMS = { pageSize: 1000, sortKey: "item_code", sortDir: "asc" };
 
 const stageSummary = (plan, trailNoun = "Connecting") => {
   const stages = (plan?.stages || [])
@@ -81,56 +81,6 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
     setDisplayLimit(100);
   }, [tempSearch]);
 
-  const filteredRows = useMemo(() => {
-    let data = allRows;
-    if (String(tempSearch || "").trim()) {
-      data = applyClientSearch(allRows, tempSearch, { skipSort: !!params.sortKey });
-    }
-    return sortRowsByKey(data, params.sortKey, params.sortDir);
-  }, [allRows, tempSearch, params.sortKey, params.sortDir]);
-
-  const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
-  const totalItems = filteredRows.length;
-  const selectedRecord = useMemo(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
-  const getSelectedRow = useCallback(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
-  const selectedHasProcess = Boolean(selectedRecord?.process_summary);
-
-  const openModal = useCallback((mode, row = null) => {
-    setEditItem(row);
-    setModalMode(mode);
-    setModalOpen(true);
-  }, []);
-
-  const openApproveDrawer = useCallback(
-    (row) => {
-      if (!row?.process_summary) return toast.info("Save a process first, then approve.");
-      if (row?.is_approved) return toast.info("Already approved. Edit before approving again.");
-      if (row) openModal("approve", row);
-    },
-    [openModal]
-  );
-
-  const { openNewModal, openEditModal, tableHotkeyProps } = useListDrawerHotkeys({
-    module: MODULE,
-    modalOpen: modalOpen || !!deleteItem,
-    selectedId: selected,
-    getSelectedRow,
-    openAdd: useCallback(() => openModal("add"), [openModal]),
-    openEdit: useCallback((row) => openModal("edit", row), [openModal]),
-    openApprove: openApproveDrawer,
-    canApproveSelection: useCallback(
-      () => Boolean(selected && selectedRecord && selectedHasProcess && !selectedRecord.is_approved),
-      [selected, selectedRecord, selectedHasProcess]
-    ),
-    onApproveBlocked: useCallback(() => {
-      if (!selectedHasProcess) toast.info("Save a process first, then approve.");
-      else if (selectedRecord?.is_approved) toast.info("Already approved. Edit before approving again.");
-      else toast.info("Select a pending row to open approve (Ctrl+A).");
-    }, [selectedRecord, selectedHasProcess]),
-    openDelete: useCallback((row) => setDeleteItem(row), []),
-    canDeleteSelection: useCallback(() => !!selected && selectedHasProcess, [selected, selectedHasProcess]),
-  });
-
   const HEADERS = useMemo(() => {
     const code = (cls) => (v) => <span className={`font-bold uppercase text-[11px] tracking-tight ${cls}`}>{v || "—"}</span>;
     const text = (v) => (
@@ -182,6 +132,96 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
     ];
   }, [isFg]);
 
+  const filteredRows = useMemo(() => {
+    let data = allRows;
+    if (String(tempSearch || "").trim()) {
+      data = applyClientSearch(allRows, tempSearch, {
+        getParts: (row) => [
+          ...buildTableSearchParts(row, HEADERS),
+          row.item_code,
+          row.item_desc,
+          row.prime_item_code,
+          row.rm_item_code,
+          row.rm_item_desc,
+          row.process_summary,
+          row.prime_summary,
+          row.approved_by_name,
+          row.is_approved ? "approved" : "pending",
+        ].filter((v) => v != null && String(v).trim() !== ""),
+        skipSort: !!params.sortKey,
+      });
+    }
+    return sortRowsByKey(data, params.sortKey, params.sortDir);
+  }, [allRows, tempSearch, params.sortKey, params.sortDir, HEADERS]);
+
+  const items = useMemo(() => filteredRows.slice(0, displayLimit), [filteredRows, displayLimit]);
+  const totalItems = filteredRows.length;
+  const selectedRecord = useMemo(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
+  const getSelectedRow = useCallback(() => filteredRows.find((r) => r.id === selected), [filteredRows, selected]);
+  const selectedHasProcess = Boolean(selectedRecord?.process_summary);
+
+  // Drop selection when the row is filtered out of the current search.
+  useEffect(() => {
+    if (selected == null) return;
+    if (!filteredRows.some((r) => r.id === selected)) setSelected(null);
+  }, [filteredRows, selected]);
+
+  const footerFilter = useMemo(
+    () =>
+      appListFooterFromClientFilter({
+        tempSearch,
+        sourceRows: allRows,
+        filteredRows,
+      }),
+    [tempSearch, allRows, filteredRows]
+  );
+
+  const openModal = useCallback((mode, row = null) => {
+    setEditItem(row);
+    setModalMode(mode);
+    setModalOpen(true);
+  }, []);
+
+  const openExistingAsView = useCallback((row) => {
+    setEditItem(row);
+    setModalMode("view");
+    if (row?.id != null) setSelected(row.id);
+  }, []);
+
+  const openApproveDrawer = useCallback(
+    (row) => {
+      if (!row?.process_summary) return toast.info("Save a process first, then approve.");
+      if (row?.is_approved) return toast.info("Already approved. Edit before approving again.");
+      if (row) openModal("approve", row);
+    },
+    [openModal]
+  );
+
+  const { openNewModal, openEditModal, tableHotkeyProps } = useListDrawerHotkeys({
+    module: MODULE,
+    modalOpen: modalOpen || !!deleteItem,
+    selectedId: selected,
+    getSelectedRow,
+    openAdd: useCallback(() => openModal("add"), [openModal]),
+    openEdit: useCallback((row) => openModal("edit", row), [openModal]),
+    openApprove: openApproveDrawer,
+    canApproveSelection: useCallback(
+      () => Boolean(selected && selectedRecord && selectedHasProcess && !selectedRecord.is_approved),
+      [selected, selectedRecord, selectedHasProcess]
+    ),
+    onApproveBlocked: useCallback(() => {
+      if (!selectedHasProcess) toast.info("Save a process first, then approve.");
+      else if (selectedRecord?.is_approved) toast.info("Already approved. Edit before approving again.");
+      else toast.info("Select a pending row to open approve (Ctrl+A).");
+    }, [selectedRecord, selectedHasProcess]),
+    openDelete: useCallback((row) => setDeleteItem(row), []),
+    // Prime: any selected row (RM-only or with process). Finish: needs process (list rows always have it).
+    canDeleteSelection: useCallback(
+      () => Boolean(selected && selectedRecord && (!isFg || selectedHasProcess)),
+      [selected, selectedRecord, isFg, selectedHasProcess]
+    ),
+  });
+
   const { exporting, handleExport, exportDisabled } = useListPageExport({
     moduleName: title,
     rows: filteredRows,
@@ -215,8 +255,16 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
                   onClick={() => openApproveDrawer(selectedRecord)}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
                 />
-                <ActionButton module={MODULE} action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected || !selectedHasProcess} onClick={() => setDeleteItem(selectedRecord)}
-                  className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0" />
+                <ActionButton
+                  module={MODULE}
+                  action="delete"
+                  variant="danger"
+                  label="Delete"
+                  icon={Trash2}
+                  disabled={!selected || (isFg && !selectedHasProcess)}
+                  onClick={() => setDeleteItem(selectedRecord)}
+                  className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
+                />
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
                 <button
                   onClick={() => fetchRows()}
@@ -240,10 +288,16 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
             onReset={() => {
               setTempSearch("");
               setParams(DEFAULT_PARAMS);
+              setSelected(null);
+              setDisplayLimit(100);
             }}
             searchValue={tempSearch}
             onSearchChange={setTempSearch}
-            searchPlaceholder={isFg ? "Search finish item, prime item, RM or process" : "Search prime item, RM or process"}
+            searchPlaceholder={
+              isFg
+                ? "Search finish item, prime, RM, process or status"
+                : "Search prime item, RM, process or status"
+            }
             searchLabel={`Search ${title}`}
             searchVariant="quick"
           />
@@ -292,6 +346,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
           selectedRecord={selectedRecord}
           selectionLabel={(row) => row?.item_code || "—"}
           onClearSelection={() => setSelected(null)}
+          {...footerFilter}
         />
       </div>
 
@@ -305,6 +360,7 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
           }}
           editData={editItem}
           mode={modalMode}
+          onOpenExisting={openExistingAsView}
         />
       )}
       {deleteItem && (
@@ -323,7 +379,9 @@ export default function ItemProcessPage({ type, module: MODULE, service, title, 
           warningMessage={
             isFg
               ? "Deletes only the Finish process."
-              : "Deletes this item's RM, Prime process and all its Finish processes."
+              : selectedHasProcess || deleteItem?.process_summary
+                ? "Deletes this item's RM, Prime process and all its Finish processes."
+                : "Deletes this RM mapping."
           }
         />
       )}

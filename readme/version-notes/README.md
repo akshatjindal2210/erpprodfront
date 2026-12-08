@@ -4,6 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
+| [v5.2.12.md](./v5.2.12.md) | Production Entry — completed JC rules · coil **lot / qty / consume → IPR** |
 | [v5.2.11.md](./v5.2.11.md) | IMS Stock Adjustment Approve + ERP buttons · **Shortage Cancel** (Pending/Approved/Rejected) · **Item RM CRUD + approval** · **Engineering Add/Prime delete rules** · Issue Request Issued after balance return · list sort keeps filters · `E7` location display · QC report PDF / Reject Reason · **ERP & Hikvision writes blocked outside production** |
 | [v5.2.10.md](./v5.2.10.md) | Eng Clone preview · Plan clash msgs · Task edit SA-only · Board/Calendar load `.1h` + real process names · **IMS Box Finder RM report** (JC → MRN/Heat/Vendor/Print) |
 | [v5.2.9.md](./v5.2.9.md) | **Entry↔Bin** OK qty · Bin Manage · Location QR · Shortage audit · CL Attribute · **Board** free DnD / lean Plan Table / **RM Wire `item_code`** |

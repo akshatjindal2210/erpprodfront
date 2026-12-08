@@ -64,6 +64,30 @@ export function ConfigFormRow({ row, draft, setDraft, disabled }) {
     );
   }
 
+  if (row.value_type === "time") {
+    const raw = String(value || "").trim();
+    const m = raw.match(/^(\d{1,2}):(\d{2})/);
+    const timeValue = m
+      ? `${String(Number(m[1])).padStart(2, "0")}:${m[2]}`
+      : "";
+    return (
+      <div className="space-y-1 min-w-0 max-w-xs">
+        <label htmlFor={`cfg-${row.key}`} className={CONFIG_LABEL}>
+          {label}
+        </label>
+        <input
+          id={`cfg-${row.key}`}
+          type="time"
+          disabled={disabled}
+          className={CONFIG_INPUT}
+          value={timeValue}
+          onChange={(e) => setDraft((d) => ({ ...d, [row.key]: e.target.value }))}
+        />
+        {help ? <p className="text-[10px] text-slate-400 leading-snug ml-1">{help}</p> : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1 min-w-0">
       {row.key === "company_address" ? (

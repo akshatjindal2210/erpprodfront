@@ -16,6 +16,12 @@ export const ADMIN_CONSOLE_APP_CONFIG = {
         ["company_address"],
       ],
     },
+    {
+      id: "shifts",
+      title: "Shift / day start",
+      description: "What time does the day start? Before this is still night.",
+      layout: [["day_start"]],
+    },
   ],
 };
 

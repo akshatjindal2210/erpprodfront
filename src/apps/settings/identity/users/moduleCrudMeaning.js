@@ -86,7 +86,7 @@ export const MODULE_PERM_DICTIONARY = [
     route: "/production/dashboard/production-entry",
     connected: ["prod_entry", "bins", "special: pe_completed_jc"],
     flags: { ...DEFAULT_CRUD_FLAGS, authorize: "— not used" },
-    note: "Authorize may be granted on the user, but PE has no separate Approve button.",
+    note: "Add = running JC only. Special pe_completed_jc = running + last completed (green). Authorize may be granted, but PE has no separate Approve button.",
     specialKeys: ["production.pe_completed_jc"],
   },
 ];

@@ -1053,13 +1053,19 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
       >
         <Search
           size={13}
-          style={triggerStyle?.color ? { color: triggerStyle.color } : undefined}
-          className={`shrink-0 self-center ${open ? "text-indigo-500" : "text-slate-400"}`}
+          style={triggerStyle?.color && !disabled ? { color: triggerStyle.color } : undefined}
+          className={`shrink-0 self-center ${disabled ? "text-slate-300" : open ? "text-indigo-500" : "text-slate-400"}`}
         />
 
         <div className={`flex min-w-0 flex-1 items-center gap-1 ${multiTagsMode ? "flex-wrap py-0.5" : "overflow-hidden"}`}>
           {multiCompactMode && selectedCount > 0 ? (
-            <span className="shrink-0 inline-flex items-center rounded border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 tabular-nums">
+            <span
+              className={`shrink-0 inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                disabled
+                  ? "border-slate-200 bg-slate-200/80 text-slate-500"
+                  : "border-indigo-100 bg-indigo-50 text-indigo-700"
+              }`}
+            >
               {selectedCount} selected
             </span>
           ) : null}
@@ -1068,20 +1074,26 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
             ? selected.slice(0, maxVisibleTags).map((item) => (
                 <span
                   key={item[dataKey]}
-                  className="inline-flex max-w-full sm:max-w-[45%] items-center gap-1 rounded border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700"
+                  className={`inline-flex max-w-full sm:max-w-[45%] items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                    disabled
+                      ? "border-slate-200 bg-slate-200/80 text-slate-500"
+                      : "border-indigo-100 bg-indigo-50 text-indigo-700"
+                  }`}
                 >
                   <span className="truncate">{getDisplayLabel(item, labelKey)}</span>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleSelect(item);
-                    }}
-                    className="shrink-0 hover:text-rose-500 transition-colors"
-                  >
-                    <X size={10} />
-                  </button>
+                  {!disabled ? (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelect(item);
+                      }}
+                      className="shrink-0 hover:text-rose-500 transition-colors"
+                    >
+                      <X size={10} />
+                    </button>
+                  ) : null}
                 </span>
               ))
             : null}
@@ -1096,9 +1108,10 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
             ref={inputRef}
             type="text"
             value={searchText}
-            style={triggerStyle?.color ? { color: triggerStyle.color, caretColor: triggerStyle.color } : undefined}
+            style={triggerStyle?.color && !disabled ? { color: triggerStyle.color, caretColor: triggerStyle.color } : undefined}
             onMouseDown={(e) => e.stopPropagation()}
             onChange={(e) => {
+              if (disabled) return;
               const next = normalizeInput(e.target.value);
               fetchSeqRef.current += 1;
               setSearch(next);
@@ -1112,25 +1125,33 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
             }}
             onKeyDown={handleKeyDown}
             placeholder={
-              multiCompactMode
-                ? selectedCount > 0
-                  ? "Search to add…"
-                  : allOptionLabel
-                : multiTagsMode && selectedCount > 0
-                  ? "Add more…"
-                  : placeholder
+              disabled
+                ? ""
+                : multiCompactMode
+                  ? selectedCount > 0
+                    ? "Search to add…"
+                    : allOptionLabel
+                  : multiTagsMode && selectedCount > 0
+                    ? "Add more…"
+                    : placeholder
             }
             disabled={disabled}
             autoComplete="off"
             className={`${multiCompactMode ? "min-w-0" : "min-w-[4.5rem]"} flex-1 self-center bg-transparent outline-none ${
               multiTagsMode ? "min-h-7 leading-normal py-0.5" : "truncate min-h-7"
-            } ${isToolbar ? LIST_PAGE_FILTER_VALUE_CLASS : "text-sm font-normal text-slate-800"} placeholder:text-slate-400${uppercase ? " uppercase" : ""}`}
+            } ${
+              isToolbar
+                ? LIST_PAGE_FILTER_VALUE_CLASS
+                : disabled
+                  ? "text-sm font-normal text-slate-500"
+                  : "text-sm font-normal text-slate-800"
+            } placeholder:text-slate-400${uppercase ? " uppercase" : ""}`}
           />
         </div>
 
         <div
-          className="flex shrink-0 items-center self-center gap-1 border-l border-slate-100 pl-1.5 sm:pl-2"
-          style={triggerStyle?.color ? { borderColor: triggerStyle.color, opacity: 0.85 } : undefined}
+          className={`flex shrink-0 items-center self-center gap-1 border-l pl-1.5 sm:pl-2 ${disabled ? "border-slate-200" : "border-slate-100"}`}
+          style={triggerStyle?.color && !disabled ? { borderColor: triggerStyle.color, opacity: 0.85 } : undefined}
         >
           {(searchText || (allowFreeText && value)) && !disabled && (
             <button
@@ -1145,8 +1166,8 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
           )}
           <ChevronDown
             size={14}
-            style={triggerStyle?.color ? { color: triggerStyle.color } : undefined}
-            className={`text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+            style={triggerStyle?.color && !disabled ? { color: triggerStyle.color } : undefined}
+            className={`transition-transform duration-200 ${disabled ? "text-slate-300" : open ? "rotate-180 text-slate-400" : "text-slate-400"}`}
           />
         </div>
       </div>
