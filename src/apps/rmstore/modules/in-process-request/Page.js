@@ -338,27 +338,15 @@ export default function InProcessRequestPage() {
             return !key || !reassignPendingCoils.has(key);
           })
           .map((row) => {
-            // Pending display = balance/target JC; keep source_* for reassign save (Register snapshot).
+            // Pending display = balance JC. source_* = Issue / consumed hop — never the joined label.
             const assignments = Array.isArray(row.job_card_assignments) ? row.job_card_assignments : [];
             const balance = assignments.find((a) => a?.kind === "balance");
             const consumed = assignments.find((a) => a?.kind === "consumed");
-            const sourceJc = String(
-              row.reassign_source_pjobcardno || consumed?.pjobcardno || row.pjobcardno || ""
-            ).trim();
-            const sourceMac = String(
-              consumed?.macname || row.macname_label || row.macname || ""
-            ).trim();
-            const currentJc = String(
-              balance?.pjobcardno || row.reassign_target_pjobcardno || row.pjobcardno || ""
-            ).trim();
-            const currentMac = String(
-              row.pending_jc_macname ||
-                balance?.macname ||
-                row.reassign_target_macname ||
-                row.macname_label ||
-                row.macname ||
-                ""
-            ).trim();
+            const balanceJc = String(balance?.pjobcardno || row.reassign_target_pjobcardno || "").trim();
+            const sourceJc = String(row.reassign_source_pjobcardno || consumed?.pjobcardno || (balanceJc ? "" : row.pjobcardno) || "").trim();
+            const sourceMac = String(row.reassign_source_macname || consumed?.macname || (balanceJc ? "" : row.macname) || "").trim();
+            const currentJc = String(balance?.pjobcardno || row.reassign_target_pjobcardno || row.pjobcardno || "").trim();
+            const currentMac = String(row.pending_jc_macname || balance?.macname || row.reassign_target_macname || row.macname_label || row.macname || "").trim();
             return {
               ...row,
               _pendingKind: PENDING_KIND.SHOP_FLOOR,

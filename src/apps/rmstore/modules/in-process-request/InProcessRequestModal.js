@@ -259,9 +259,9 @@ function mapCoilRow(c, extras = {}) {
       out_uid: c.out_uid ?? null,
       pjobcardno: c.pjobcardno || null,
       macname: c.macname || null,
-      // Source = Issue / first hop — never reassign target (balance JC).
+      // Source = Issue / consumed hop. Display macname may be the balance machine.
       source_pjobcardno: c.source_pjobcardno || c.reassign_source_pjobcardno || c.pjobcardno || null,
-      source_macname: c.source_macname || c.macname || null,
+      source_macname: c.source_macname || c.reassign_source_macname || c.macname || null,
       fg_item_code: c.fg_item_code || null,
       fg_item_desc: c.fg_item_desc || null,
       status: c.status,
@@ -1822,8 +1822,8 @@ export default function InProcessRequestModal({
           ? Number(c.consumed_qty ?? original) || 0
           : Number(c.qty) || 0;
       const applyReassign = isUpdateStatusFlow && reassignEnabled && idx === 0;
-      const sourceJc = String(c.source_pjobcardno || c.pjobcardno || "").trim();
-      const sourceMac = String(c.source_macname || c.macname || "").trim();
+      const sourceJc = String((applyReassign ? c.source_pjobcardno || c.reassign_source_pjobcardno : c.source_pjobcardno || c.pjobcardno) || "").trim();
+      const sourceMac = String((applyReassign ? c.source_macname || c.reassign_source_macname : c.source_macname || c.macname) || "").trim();
       const rowReassignWire = applyReassign ? String(c.item_code || "").trim() : "";
       return {
         coil_no_uid: c.coil_no_uid,
