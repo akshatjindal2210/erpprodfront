@@ -169,11 +169,11 @@ export function binPairsFieldToRows(text, side) {
     });
 }
 
-/** Parse `id:qty, id:qty` → [{ id, ok_qty }] for edit preload (source of truth). */
+/** Parse `id:qty, id:qty` → [{ id, ok_qty }] (merge same id). */
 export function parseIdQtyPairs(text) {
   const raw = String(text || "").trim();
   if (!raw) return [];
-  const out = [];
+  const byId = new Map();
   for (const part of raw.split(",")) {
     const s = part.trim();
     if (!s) continue;
@@ -182,9 +182,9 @@ export function parseIdQtyPairs(text) {
     const id = Number(m[1]);
     const ok_qty = Math.max(0, Math.floor(Number(m[2]) || 0));
     if (!(id > 0) || !(ok_qty > 0)) continue;
-    out.push({ id, ok_qty });
+    byId.set(id, (byId.get(id) || 0) + ok_qty);
   }
-  return out;
+  return [...byId.entries()].map(([id, ok_qty]) => ({ id, ok_qty }));
 }
 
 export function assertStartBinHasQty(bin, needQty = null) {
@@ -203,7 +203,7 @@ function jcNorm(v) {
     .toUpperCase();
 }
 
-/** Mirror backend PE bin process filter (run / next vs current process). */
+/** Mirror backend: Output = Free | same JC+run; Input = same JC + next_proc. */
 export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } = {}) {
   const code = String(bin?.code || "").trim() || "Bin";
   const want = String(jc || "").trim();
@@ -230,9 +230,15 @@ export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } =
     return;
   }
 
+  // Output: free OK; same JC only when run_proc matches.
   const vacant = !hold && !(qty > 0);
   if (vacant) return;
-  if (!(qty > 0) && hold && want && jcNorm(hold) === jcNorm(want)) return;
+  if (hold && want && jcNorm(hold) === jcNorm(want)) {
+    if (trayRun > 0 && trayRun !== run) {
+      throw new Error(`${code} is for run process ${trayRun}, not ${run}. Pick a free or matching Output bin.`);
+    }
+    return;
+  }
   if (trayRun > 0 && trayRun !== run) {
     throw new Error(`${code} is for run process ${trayRun}, not ${run}. Pick a free or matching Output bin.`);
   }

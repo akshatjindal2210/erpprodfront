@@ -259,11 +259,13 @@ function mapCoilRow(c, extras = {}) {
       out_uid: c.out_uid ?? null,
       pjobcardno: c.pjobcardno || null,
       macname: c.macname || null,
-      source_pjobcardno: c.source_pjobcardno || c.reassign_target_pjobcardno || c.pjobcardno || null,
-      source_macname: c.source_macname || c.reassign_target_macname || c.macname || null,
+      // Source = Issue / first hop — never reassign target (balance JC).
+      source_pjobcardno: c.source_pjobcardno || c.reassign_source_pjobcardno || c.pjobcardno || null,
+      source_macname: c.source_macname || c.macname || null,
       fg_item_code: c.fg_item_code || null,
       fg_item_desc: c.fg_item_desc || null,
       status: c.status,
+      pending_store_in_ipr_uid: c.pending_store_in_ipr_uid ?? null,
       source: extras.source || c.source || null,
       is_seed_scan: Boolean(extras.is_seed_scan ?? c.is_seed_scan),
     };
@@ -1278,15 +1280,15 @@ export default function InProcessRequestModal({
             showScanToast("error", "coil-status", iprStoreInScanError(coil, uid));
             return;
           }
+          if (coil.pending_store_in_ipr_uid) {
+            showScanToast(
+              "error",
+              "store-in-pending",
+              `Coil ${uid} is already in Store In Pending (IPR #${coil.pending_store_in_ipr_uid}). Receive that entry first — do not submit again.`
+            );
+            return;
+          }
           if (reqType === IPR_REQUEST_TYPE.STORE_IN) {
-            if (coil.pending_store_in_ipr_uid) {
-              showScanToast(
-                "error",
-                "store-in-pending",
-                `Coil ${uid} is already in Store In Pending (IPR #${coil.pending_store_in_ipr_uid}). Partial consume balance is queued automatically.`
-              );
-              return;
-            }
             const shopQty = Number(coil.qty) || 0;
             if (shopQty <= 0) {
               showScanToast(
@@ -2432,6 +2434,17 @@ export default function InProcessRequestModal({
                   onReassignToggle={(enabled) => {
                     if (readOnly) return;
                     const active = Boolean(enabled);
+                    if (active) {
+                      const pendingUid = coils[0]?.pending_store_in_ipr_uid;
+                      if (pendingUid) {
+                        showScanToast(
+                          "error",
+                          "reassign-store-in-pending",
+                          `Coil has Store In Pending (IPR #${pendingUid}). Receive balance first — cannot reassign.`
+                        );
+                        return;
+                      }
+                    }
                     setReassignEnabled(active);
                     if (!active) {
                       setErrors((prev) => ({

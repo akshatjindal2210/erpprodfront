@@ -211,9 +211,11 @@ export function countScannedFulfillmentByPacking(packingGroups = [], scannedBoxI
     const box = boxIndex.get(uid);
     if (!box) continue;
     const key = packingKey(box.packing_number);
-    const cur = byPacking.get(key) || { standard: 0, loose: 0 };
-    if (isLooseBox(box)) cur.loose += 1;
-    else cur.standard += 1;
+    const cur = byPacking.get(key) || { standard: 0, loose: 0, looseQty: 0 };
+    if (isLooseBox(box)) {
+      cur.loose += 1;
+      cur.looseQty += Number(box.qty) || 0;
+    } else cur.standard += 1;
     byPacking.set(key, cur);
   }
   return byPacking;

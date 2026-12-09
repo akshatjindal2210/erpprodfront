@@ -36,6 +36,11 @@ export default function SmartSelectInput({
   qrOn = false,
   onToggleQr,
   className = "",
+  getOptionClassName,
+  isOptionDisabled,
+  getOptionDisabledLabel,
+  getOptionBadges,
+  getOptionStyle,
 }) {
   const any = enableDropdown || enableType || enableLaser || enableQr;
   const [pickKey, setPickKey] = useState(0);
@@ -99,6 +104,11 @@ export default function SmartSelectInput({
                 fetchService={fetchService}
                 getByIdService={getByIdService}
                 onEnterSearch={enableType ? handleEnter : undefined}
+                getOptionClassName={getOptionClassName}
+                isOptionDisabled={isOptionDisabled}
+                getOptionDisabledLabel={getOptionDisabledLabel}
+                getOptionBadges={getOptionBadges}
+                getOptionStyle={getOptionStyle}
               />
             ) : enableType ? (
               <div className={`relative ${disabled || scanning ? "pointer-events-none opacity-60" : ""}`}>

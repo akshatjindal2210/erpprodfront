@@ -34,7 +34,7 @@ import { appConfigService } from "@/apps/settings/lib/services/appConfigService"
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
 import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, assertTrayEligibleForPe, binPairsFieldToRows, binQtyDisplayRows,
-  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, parseIdQtyPairs, primaryBinOkSum, sumBinOkQty } from "./entryBinLedger";
+  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, parseIdQtyPairs, sumBinOkQty } from "./entryBinLedger";
 import EntryBinPickPanel from "./EntryBinPickPanel";
 import EntryCoilPickPanel from "./EntryCoilPickPanel";
 
@@ -496,11 +496,18 @@ function coilsFromEntry(row) {
     .map((c) => {
       const uid = String(typeof c === "string" ? c : c?.coil_no_uid || "").trim();
       if (!uid) return null;
+      const qty = c?.qty != null && c?.qty !== "" ? Number(c.qty) : null;
+      const consumed = c?.consume === true;
       return {
         coil_no_uid: uid,
-        qty: c?.qty != null && c?.qty !== "" ? Number(c.qty) : null,
+        qty,
+        available_qty: qty,
         lot: c?.lot != null && c?.lot !== "" ? Number(c.lot) : null,
-        consume: c?.consume === true,
+        // Keep consume flag for save; UI shows unchecked when locked.
+        consume: consumed,
+        consumeLocked: consumed,
+        status: consumed ? "consumed" : "pending",
+        heat_no: c?.heat_no ? String(c.heat_no).trim() : null,
         label: uid,
       };
     })
@@ -717,13 +724,24 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const inputBinSelected = !inputEnabled || inputBins.length > 0;
   const showQtyRow = isView || (showAfterJc && hasMachine && inputBinSelected);
   const entryOkQty = Math.max(0, (qtyOrZero(form.prd_qty) ?? 0) - (qtyOrZero(form.rej_qty) ?? 0));
+  const entryOkQtyRef = useRef(entryOkQty);
+  entryOkQtyRef.current = entryOkQty;
   const prdLocked = !isView && lockI4Qty && i4FromApi && Number(form.i4qty) > 0;
   /** MID/END: stage-1 stock on Input bin(s) — Total Production / OK cannot exceed this. */
   const inputStockQty =
     (binMode === "transfer" || binMode === "relieve") && inputBins.length
       ? inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0)
       : null;
-  const binOkSum = primaryBinOkSum(binMode, inputBins, outputBins);
+  // Banner: for MID (transfer) prefer the side that does not match OK so "must match" is clear.
+  const binOkSum = (() => {
+    if (binMode === "assign") return sumBinOkQty(outputBins);
+    if (binMode === "relieve") return sumBinOkQty(inputBins);
+    const inSum = sumBinOkQty(inputBins);
+    const outSum = sumBinOkQty(outputBins);
+    if (inSum !== entryOkQty) return inSum;
+    if (outSum !== entryOkQty) return outSum;
+    return inSum;
+  })();
   const binOkMismatch =
     needsBinFlow && binsReady && entryBinQtyMismatch(binMode, inputBins, outputBins, entryOkQty);
   const showBinQtyInputs = binsReady && entryOkQty > 0;
@@ -751,7 +769,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     outputBinsRef.current = outputBins;
   }, [outputBins]);
 
-  /** Scale/keep bin OK shares when produce / reject / bin count changes. */
+  /**
+   * Keep bin OK in sync with produce − reject (create + edit).
+   * 1 bin → always full OK (Input changes when Total Production / Reject / OK changes).
+   * 2+ bins → if sum already matches OK keep; else scale to new OK (edit) or equal-split (create).
+   */
   useEffect(() => {
     if (!needsBinFlow) return;
     const prd = qtyOrZero(form.prd_qty);
@@ -759,25 +781,50 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const rej = qtyOrZero(form.rej_qty) ?? 0;
     const ok = Math.max(0, prd - rej);
     if (!(ok > 0)) return;
+
+    const scaleToOk = (prev) => {
+      const sum = sumBinOkQty(prev);
+      if (!(sum > 0)) return applySplitQtyToBins(prev, ok);
+      const next = prev.map((b, i) => {
+        if (i === prev.length - 1) return b;
+        const share = Math.floor(((Number(b.ok_qty) || 0) * ok) / sum);
+        return { ...b, ok_qty: Math.max(0, share) };
+      });
+      const used = next.slice(0, -1).reduce((s, b) => s + Math.max(0, Math.floor(Number(b.ok_qty) || 0)), 0);
+      const last = next[next.length - 1];
+      next[next.length - 1] = { ...last, ok_qty: Math.max(0, ok - used) };
+      return next;
+    };
+
     const keepOrSplit = (prev) => {
       if (!prev.length) return prev;
-      // 1 bin on this side → always the full OK qty (input & output both show same OK on 1↔1 transfer).
+      // 1 bin → always OK qty (edit Input updates when qty fields change).
       if (prev.length === 1) {
         const only = prev[0];
         if (Number(only.ok_qty) === ok) return prev;
         return [{ ...only, ok_qty: ok }];
       }
       if (sumBinOkQty(prev) === ok && prev.every((b) => Number(b.ok_qty) > 0)) return prev;
-      return applySplitQtyToBins(prev, ok);
+      // Edit: keep ratio when OK changes. Create: equal split.
+      return isEdit ? scaleToOk(prev) : applySplitQtyToBins(prev, ok);
     };
+
     if (binMode === "assign" || binMode === "transfer") {
-      setOutputBins(keepOrSplit);
+      setOutputBins((prev) => {
+        const next = keepOrSplit(prev);
+        outputBinsRef.current = next;
+        return next;
+      });
     }
     if (binMode === "relieve" || binMode === "transfer") {
-      setInputBins(keepOrSplit);
+      setInputBins((prev) => {
+        const next = keepOrSplit(prev);
+        inputBinsRef.current = next;
+        return next;
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsBinFlow, binMode, form.prd_qty, form.rej_qty, inputBins.length, outputBins.length]);
+  }, [needsBinFlow, isEdit, binMode, form.prd_qty, form.rej_qty, inputBins.length, outputBins.length]);
 
   const selectedOperatorIds = useMemo(
     () =>
@@ -1035,9 +1082,12 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     (async () => {
       try {
         const jc = String(editData?.jc || editData?.pjobcardno || "").trim();
+        // Prefer produce − reject (same as OK qty UI); fall back to saved oqty.
+        const formPrd = Math.max(0, Math.floor(Number(editData?.prd_qty ?? editData?.pqty) || 0));
+        const formRej = Math.max(0, Math.floor(Number(editData?.rej_qty ?? editData?.rqty) || 0));
         const formOk = Math.max(
           0,
-          Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0)
+          formPrd > 0 ? formPrd - Math.min(formRej, formPrd) : Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0)
         );
 
         // Prefer saved entry fields — not equal-split guesswork.
@@ -1048,39 +1098,53 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           const res = await entryService.getBins(editData.docno);
           if (!alive) return;
           const lines = Array.isArray(res?.data) ? res.data : [];
+          const inMap = new Map();
+          const outMap = new Map();
+          const addPair = (map, id, q, code) => {
+            if (!(id > 0) || !(q > 0)) return;
+            const prev = map.get(id) || { id, ok_qty: 0, code: "" };
+            map.set(id, {
+              id,
+              ok_qty: prev.ok_qty + q,
+              code: String(code || prev.code || "").trim(),
+            });
+          };
           for (const line of lines) {
             const side = String(line.type || "").toLowerCase();
             const q = Math.max(0, Math.floor(Number(line.qty) || 0));
             if (side === "in" || side === "relieve") {
-              const id = Number(line.inbin || line.start_bin || line.id) || 0;
-              if (id > 0 && q > 0) inPairs.push({ id, ok_qty: q, code: line.label || line.start_code });
+              addPair(inMap, Number(line.inbin || line.start_bin || line.id) || 0, q, line.label || line.start_code);
             } else if (side === "out" || side === "assign") {
-              const id = Number(line.outbin || line.end_bin || line.id) || 0;
-              if (id > 0 && q > 0) outPairs.push({ id, ok_qty: q, code: line.label || line.end_code });
+              addPair(outMap, Number(line.outbin || line.end_bin || line.id) || 0, q, line.label || line.end_code);
             } else if (side === "transfer") {
-              const inId = Number(line.inbin || line.start_bin) || 0;
-              const outId = Number(line.outbin || line.end_bin) || 0;
-              if (inId > 0 && q > 0) inPairs.push({ id: inId, ok_qty: q, code: line.start_code || line.label });
-              if (outId > 0 && q > 0) outPairs.push({ id: outId, ok_qty: q, code: line.end_code || line.label });
+              addPair(inMap, Number(line.inbin || line.start_bin) || 0, q, line.start_code || line.label);
+              addPair(outMap, Number(line.outbin || line.end_bin) || 0, q, line.end_code || line.label);
             }
           }
+          inPairs = [...inMap.values()];
+          outPairs = [...outMap.values()];
         }
 
         const hydrate = async (pair, { credit = false } = {}) => {
           const id = Number(pair.id) || 0;
           const ok_qty = Math.max(0, Math.floor(Number(pair.ok_qty) || 0));
-          let code = String(pair.code || "").trim() || (id ? `#${id}` : "");
+          let code = String(pair.code || "").trim();
           let live = 0;
           let pjobcardno = jc || null;
-          try {
-            const scanned = await entryService.scanBin(code.startsWith("#") ? id : code || id);
-            const b = scanned?.data || scanned || {};
-            live = Math.max(0, Number(b.qty) || 0);
-            if (b.code) code = String(b.code).trim();
-            if (b.pjobcardno) pjobcardno = String(b.pjobcardno).trim();
-          } catch {
-            /* keep */
+          // Always scan with a STRING (id or code). Passing a number spreads to {} and fails → "#406".
+          const scanKey = id > 0 ? String(id) : code;
+          if (scanKey) {
+            try {
+              const scanned = await entryService.scanBin(scanKey);
+              const b = scanned?.data || scanned || {};
+              live = Math.max(0, Number(b.qty) || 0);
+              if (b.code) code = String(b.code).trim();
+              if (b.pjobcardno) pjobcardno = String(b.pjobcardno).trim();
+            } catch {
+              /* keep */
+            }
           }
+          if (!code) code = id ? `#${id}` : "";
           return {
             id,
             code,
@@ -1098,9 +1162,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         for (const p of outPairs) outs.push(await hydrate(p, { credit: false }));
         if (!alive) return;
 
-        // 1↔1 transfer: both sides must show the same OK qty.
-        if (ins.length === 1 && outs.length === 1 && formOk > 0) {
+        // 1 bin on a side → that side must equal OK (create/edit).
+        if (formOk > 0 && ins.length === 1) {
           ins[0] = { ...ins[0], ok_qty: formOk, qty: (ins[0].live || 0) + formOk };
+        }
+        if (formOk > 0 && outs.length === 1) {
           outs[0] = { ...outs[0], ok_qty: formOk };
         }
 
@@ -2063,24 +2129,42 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     outputBinsRef.current = next;
     setOutputBins(next);
   };
-  /** 2 bins → type one, other = OK − typed. 3+ → manual (Split equal still available). */
+  /** 2 bins → type one, other = OK − typed. 1 bin → always full OK. 3+ → manual (Split still available). */
   const setBinQty = (side, id, qty) => {
     const raw = String(qty ?? "").trim();
     const n = raw === "" ? "" : Math.max(0, Math.floor(Number(raw) || 0));
-    const need = Math.max(0, Math.floor(Number(entryOkQty) || 0));
+    const need = Math.max(0, Math.floor(Number(entryOkQtyRef.current) || Number(entryOkQty) || 0));
+    const tid = Number(id);
     const patch = (prev) => {
-      if (prev.length !== 2) {
-        return prev.map((b) => (Number(b.id) === Number(id) ? { ...b, ok_qty: n } : b));
+      const list = Array.isArray(prev) ? prev : [];
+      // Single bin must equal OK — never allow a different qty (causes "must match").
+      if (list.length === 1) {
+        const only = list[0];
+        if (Number(only.ok_qty) === need) return list;
+        return [{ ...only, ok_qty: need }];
       }
-      const typed = n === "" ? 0 : n;
-      const rest = n === "" ? "" : Math.max(0, need - typed);
-      return prev.map((b) => {
-        if (Number(b.id) === Number(id)) return { ...b, ok_qty: n };
-        return { ...b, ok_qty: rest };
-      });
+      if (list.length === 2 && need > 0) {
+        // Empty typed field → clear other too; otherwise other = OK − typed.
+        const rest = n === "" ? "" : Math.max(0, need - n);
+        return list.map((b) =>
+          Number(b.id) === tid ? { ...b, ok_qty: n } : { ...b, ok_qty: rest }
+        );
+      }
+      return list.map((b) => (Number(b.id) === tid ? { ...b, ok_qty: n } : b));
     };
-    if (side === "in") setInputBins(patch);
-    else setOutputBins(patch);
+    if (side === "in") {
+      setInputBins((prev) => {
+        const next = patch(prev);
+        inputBinsRef.current = next;
+        return next;
+      });
+    } else {
+      setOutputBins((prev) => {
+        const next = patch(prev);
+        outputBinsRef.current = next;
+        return next;
+      });
+    }
     if (errors.bin) clearErr("bin");
   };
 
@@ -2414,16 +2498,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (showCoilPick && selectedCoils.length) {
       for (const c of selectedCoils) {
         const uid = String(c.coil_no_uid || "").trim();
-        if (!(Number(c.qty) > 0)) {
-          e.coil = `${uid || "Coil"}: enter qty.`;
+        const consumed =
+          String(c.status || "").toLowerCase() === "consumed" || c.consumeLocked === true;
+        if (!consumed && !(Number(c.available_qty ?? c.qty) > 0)) {
+          e.coil = `${uid || "Coil"}: no qty.`;
           break;
         }
         if (!(Number(c.lot) > 0)) {
-          e.coil = `${uid || "Coil"}: lot is required.`;
-          break;
-        }
-        if (c.available_qty != null && Number(c.qty) > Number(c.available_qty) + 1e-9) {
-          e.coil = `${uid}: qty exceeds available ${c.available_qty}.`;
+          e.coil = `${uid || "Coil"}: lot required.`;
           break;
         }
       }
@@ -2489,7 +2571,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               coils: selectedCoils
                 .map((c) => ({
                   coil_no_uid: String(c.coil_no_uid || "").trim(),
-                  qty: Number(c.qty),
+                  qty: Number(c.available_qty ?? c.qty) || 0,
                   lot: Number(c.lot),
                   consume: Boolean(c.consume),
                 }))
@@ -2498,10 +2580,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           : {}),
       };
 
-      // Create + edit: live tray sync via bin_flow (skip on edit when qty/bins unchanged)
+      // Create + edit: always send bin_flow so tray ledger stays in sync
       if (needsBinFlow) {
         try {
-          const flow = buildProdEntryBinFlow({
+          body.bin_flow = buildProdEntryBinFlow({
             okQty: Math.max(0, prd - rej),
             binMode,
             inputBins,
@@ -2510,16 +2592,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             machine: form.machine,
             stage: procStage,
           });
-          if (!isEdit) {
-            body.bin_flow = flow;
-          } else {
-            const prevOk = Math.max(0, Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0));
-            const nextOk = Math.max(0, prd - rej);
-            const sameBins =
-              String(binFields.inbin || "") === String(editData?.inbin || "") &&
-              String(binFields.outbin || "") === String(editData?.outbin || "");
-            if (!(nextOk === prevOk && sameBins)) body.bin_flow = flow;
-          }
         } catch (binErr) {
           throw new Error(binErr?.message || "Bin check failed.");
         }

@@ -1237,10 +1237,11 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
     );
     if (!hit) return;
     const pk = packingKey(hit.packing_number);
-    const counts = scannedCountsByPackingRef.current.get(pk) || { standard: 0, loose: 0 };
-    const isLoose = isFnLooseBox(hit.box);
-    if (isLoose) counts.loose = Math.max(0, counts.loose - 1);
-    else counts.standard = Math.max(0, counts.standard - 1);
+    const counts = scannedCountsByPackingRef.current.get(pk) || { standard: 0, loose: 0, looseQty: 0 };
+    if (isFnLooseBox(hit.box)) {
+      counts.loose = Math.max(0, counts.loose - 1);
+      counts.looseQty = Math.max(0, (counts.looseQty || 0) - (Number(hit.box?.qty) || 0));
+    } else counts.standard = Math.max(0, counts.standard - 1);
     scannedCountsByPackingRef.current.set(pk, counts);
   }, []);
 
@@ -1613,7 +1614,7 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
       }
 
       const packKeyVal = packingKey(targetGroup.packing_number);
-      const counts = scannedCountsByPackingRef.current.get(packKeyVal) || { standard: 0, loose: 0 };
+      const counts = scannedCountsByPackingRef.current.get(packKeyVal) || { standard: 0, loose: 0, looseQty: 0 };
       const isLoose = isFnLooseBox(boxData);
       const limit = isLoose ? Number(targetGroup.loose_box) || 0 : Number(targetGroup.box) || 0;
       const alreadyScannedCount = isLoose ? counts.loose : counts.standard;
@@ -1628,9 +1629,19 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
         return;
       }
 
+      // Loose only: sum qty cannot exceed FN loose_box_qty
+      const needLooseQty = Number(targetGroup.loose_box_qty) || 0;
+      const addLooseQty = Number(boxData.qty) || 0;
+      if (isLoose && needLooseQty > 0 && (counts.looseQty || 0) + addLooseQty > needLooseQty) {
+        showScanToast("error", `loose-qty-${targetGroup.packing_number}`, `Loose qty max ${needLooseQty} for packing #${targetGroup.packing_number}.`);
+        return;
+      }
+
       scannedBoxIdsRef.current.add(canonicalBoxId);
-      if (isLoose) counts.loose += 1;
-      else counts.standard += 1;
+      if (isLoose) {
+        counts.loose += 1;
+        counts.looseQty = (counts.looseQty || 0) + addLooseQty;
+      } else counts.standard += 1;
       scannedCountsByPackingRef.current.set(packKeyVal, counts);
 
       const tabIdx = packingGroups.findIndex(

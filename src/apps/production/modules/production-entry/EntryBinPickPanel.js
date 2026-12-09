@@ -35,12 +35,14 @@ function BinChipList({
 }) {
   if (!bins?.length) return null;
   const twoBins = bins.length === 2;
+  const oneBinLocked = bins.length === 1;
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-2 py-1">
         <p className="min-w-0 truncate text-[9px] font-bold uppercase tracking-wide text-slate-400">
           {title}
           {showQty && twoBins ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· type 1 → other auto</span> : null}
+          {showQty && oneBinLocked ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· = OK qty</span> : null}
         </p>
         <div className="flex items-center gap-2 shrink-0">
           {showQty && onEqualSplit && bins.length > 2 ? (
@@ -67,19 +69,27 @@ function BinChipList({
           const stock = b.live != null ? Number(b.live) : Number(b.qty) || 0;
           const stockKg = b.kg != null ? Number(b.kg) : qtyKg(gweight, stock);
           const okKg = qtyKg(gweight, b.ok_qty);
+          const label = String(b.code || "").trim() || (b.id ? `#${b.id}` : "—");
           return (
             <div key={b.id} className="flex items-center gap-1.5 px-2 py-1 hover:bg-slate-50/80">
               <span className="w-3.5 shrink-0 text-[9px] font-bold tabular-nums text-slate-400">{idx + 1}</span>
               <p className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold uppercase text-indigo-600">
-                {b.code}
-                {stock > 0 ? (
+                {label}
+                {/* 1 bin locked: show like View — CODE  qty · kg */}
+                {showQty && oneBinLocked && Number(b.ok_qty) > 0 ? (
+                  <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
+                    {b.ok_qty}
+                    {okKg != null ? ` · ${okKg}kg` : ""}
+                  </span>
+                ) : null}
+                {!oneBinLocked && stock > 0 ? (
                   <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
                     stock {stock}
                     {stockKg != null ? ` · ${stockKg}kg` : ""}
                   </span>
                 ) : null}
               </p>
-              {showQty ? (
+              {showQty && !oneBinLocked ? (
                 <div className="flex shrink-0 items-center gap-1">
                   <input
                     type="number"

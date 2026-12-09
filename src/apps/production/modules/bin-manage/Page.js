@@ -570,32 +570,27 @@ export default function BinManagePage() {
         "Run Process",
         "run_proc_name",
         (_v, row) => {
-          const et = String(row?.entrytype || "").toLowerCase();
-          if (et !== "production" || !row?.pjobcardno) return cell(null);
+          // production + transfer bins both carry PE run/next via ref
+          if (!row?.pjobcardno) return cell(null);
           return cell(row.run_proc_name || (row.run_proc != null ? String(row.run_proc) : null));
         },
         {
           width: "130px",
           copyValue: (r) =>
-            String(r?.entrytype || "").toLowerCase() === "production" && r?.pjobcardno
-              ? r.run_proc_name || (r.run_proc != null ? String(r.run_proc) : "")
-              : "",
+            r?.pjobcardno ? r.run_proc_name || (r.run_proc != null ? String(r.run_proc) : "") : "",
         },
       ],
       [
         "Next Process",
         "next_proc_name",
         (_v, row) => {
-          const et = String(row?.entrytype || "").toLowerCase();
-          if (et !== "production" || !row?.pjobcardno) return cell(null);
+          if (!row?.pjobcardno) return cell(null);
           return cell(row.next_proc_name || (row.next_proc != null ? String(row.next_proc) : null));
         },
         {
           width: "130px",
           copyValue: (r) =>
-            String(r?.entrytype || "").toLowerCase() === "production" && r?.pjobcardno
-              ? r.next_proc_name || (r.next_proc != null ? String(r.next_proc) : "")
-              : "",
+            r?.pjobcardno ? r.next_proc_name || (r.next_proc != null ? String(r.next_proc) : "") : "",
         },
       ],
       [
