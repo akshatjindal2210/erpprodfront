@@ -177,7 +177,10 @@ export default function QcHoldPrintStickersDrawer({ open, onClose, editData, ini
 
       try {
         const meta = buildQcHoldStickerPrintMeta(hold, packingMeta, row);
-        const printRes = await printSingleQcHoldSticker({ boxUid: row.box_uid, stickerMeta: meta });
+        const printRes = await printSingleQcHoldSticker({
+          boxUid: row.box_uid,
+          stickerMeta: meta,
+        });
         if (!printRes?.ok) {
           if (printRes?.reason === "popup_blocked") toast.warning("Allow pop-ups to print stickers.");
           else toast.error("Could not print sticker.");
@@ -209,7 +212,7 @@ export default function QcHoldPrintStickersDrawer({ open, onClose, editData, ini
     setPrintingAll(true);
     try {
       const printRes = await printQcHoldCompletionStickers({
-        packingNo: hold.packing_number,
+        packingNo: hold.packing_number ?? editData?.packing_number,
         boxUids: uids,
         stickerMeta: stickerMetaBase,
       });
@@ -228,7 +231,7 @@ export default function QcHoldPrintStickersDrawer({ open, onClose, editData, ini
     } finally {
       setPrintingAll(false);
     }
-  }, [canPrintStickers, hold, stickerRows, printingAll, stickerMetaBase]);
+  }, [canPrintStickers, hold, stickerRows, printingAll, stickerMetaBase, editData?.packing_number]);
 
   const printAllHotkeyRef = useRef(handlePrintAll);
   printAllHotkeyRef.current = handlePrintAll;

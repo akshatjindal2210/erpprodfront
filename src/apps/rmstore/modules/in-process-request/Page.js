@@ -338,13 +338,9 @@ export default function InProcessRequestPage() {
             return !key || !reassignPendingCoils.has(key);
           })
           .map((row) => {
-            // Pending display = balance JC. source_* = Issue / consumed hop — never the joined label.
+            // IPR Pending: JC only — no "(qty)" suffix (Coils list keeps full pjobcardno_label).
             const assignments = Array.isArray(row.job_card_assignments) ? row.job_card_assignments : [];
             const balance = assignments.find((a) => a?.kind === "balance");
-            const consumed = assignments.find((a) => a?.kind === "consumed");
-            const balanceJc = String(balance?.pjobcardno || row.reassign_target_pjobcardno || "").trim();
-            const sourceJc = String(row.reassign_source_pjobcardno || consumed?.pjobcardno || (balanceJc ? "" : row.pjobcardno) || "").trim();
-            const sourceMac = String(row.reassign_source_macname || consumed?.macname || (balanceJc ? "" : row.macname) || "").trim();
             const currentJc = String(balance?.pjobcardno || row.reassign_target_pjobcardno || row.pjobcardno || "").trim();
             const currentMac = String(row.pending_jc_macname || balance?.macname || row.reassign_target_macname || row.macname_label || row.macname || "").trim();
             return {
@@ -353,8 +349,6 @@ export default function InProcessRequestPage() {
               coil_count: 1,
               pjobcardno: currentJc || null,
               macname: currentMac || null,
-              source_pjobcardno: sourceJc || null,
-              source_macname: sourceMac || null,
               ...(row.pending_rm_item_code
                 ? {
                     item_code: row.pending_rm_item_code,
@@ -600,24 +594,8 @@ export default function InProcessRequestPage() {
       [
         "Machine",
         "macname",
-        (v, row) => {
-          const mac =
-            v ||
-            row?.macname ||
-            (Array.isArray(row?.coils)
-              ? row.coils.find((c) => String(c?.macname || "").trim())?.macname
-              : null);
-          return renderCoilCompactCell(mac, "font-bold text-slate-800 uppercase");
-        },
-        {
-          width: "110px",
-          copyValue: (row) =>
-            row?.macname ||
-            (Array.isArray(row?.coils)
-              ? row.coils.find((c) => String(c?.macname || "").trim())?.macname
-              : null) ||
-            "—",
-        },
+        (v) => renderCoilCompactCell(v, "font-bold text-slate-800 uppercase"),
+        { width: "110px", copyValue: (row) => row?.macname ?? "—" },
       ],
       [
         "RM Item",

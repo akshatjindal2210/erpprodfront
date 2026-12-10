@@ -182,7 +182,7 @@ function timelineDotClass(action) {
   if (key === "CREATE") return "bg-indigo-500 border-indigo-200";
   if (key === "SUBMIT") return "bg-amber-500 border-amber-200";
   if (key === "APPROVE") return "bg-emerald-500 border-emerald-200";
-  if (key === "UPDATE" || key === "MODIFY") return "bg-blue-500 border-blue-200";
+  if (key === "UPDATE" || key === "MODIFY" || key === "EDIT") return "bg-blue-500 border-blue-200";
   if (key === "DELETE") return "bg-rose-500 border-rose-200";
   return "bg-slate-400 border-slate-200";
 }

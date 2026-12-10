@@ -28,7 +28,7 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { applyClientSearch, fetchAllListPages, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { useAppliedListSearch } from "@/ui/common/list/useAppliedListSearch";
-import { QC_HOLD_CARD_CONFIG, QC_HOLD_HEADERS, QC_HOLD_STATUS_TABS, QC_HOLD_TX_ACTION_FILTER_OPTIONS, QC_HOLD_TX_CARD_CONFIG, QC_HOLD_TX_HEADERS, buildQcHoldApiFilters, canEditQcHoldRow, canPrintQcHoldStickersRow, getQcHoldEmptyState, matchesQcHoldPendingFilter, matchesQcHoldTxActionFilter, qcHoldPendingFilterOptions, qcHoldSearchParts, qcHoldTxSearchParts } from "./qcHoldColumns";
+import { QC_HOLD_CARD_CONFIG, QC_HOLD_HEADERS, QC_HOLD_STATUS_TABS, QC_HOLD_TX_ACTION_FILTER_OPTIONS, QC_HOLD_TX_CARD_CONFIG, QC_HOLD_TX_HEADERS, buildQcHoldApiFilters, canEditQcHoldRow, canPrintQcHoldStickersRow, canPrintQcHoldTxRow, getQcHoldEmptyState, matchesQcHoldPendingFilter, matchesQcHoldTxActionFilter, qcHoldPendingFilterOptions, qcHoldSearchParts, qcHoldTxSearchParts } from "./qcHoldColumns";
 
 const LIST_PAGE_SIZE = 1000;
 const DISPLAY_CHUNK = 100;
@@ -158,14 +158,37 @@ export default function QcHoldMaterialPage() {
   }, []);
 
   const openPrintStickers = useCallback(() => {
-    if (!selectedRecord || !canPrintQcHoldStickersRow(selectedRecord)) return;
+    if (isTxTab) {
+      if (!canPrintQcHoldTxRow(selectedRecord)) {
+        toast.info("Select an APPROVE row to print stickers.");
+        return;
+      }
+      setPrintDrawerData({
+        hold: {
+          hold_id: Number(selectedRecord.entity_id),
+          packing_number: selectedRecord.packing_number || null,
+        },
+        submission: null,
+        stickers: null,
+      });
+      setPrintDrawerOpen(true);
+      return;
+    }
+
+    if (!canPrintQcHoldStickersRow(selectedRecord)) {
+      toast.info("Select a hold with pass qty to print stickers.");
+      return;
+    }
     setPrintDrawerData({
       hold: selectedRecord,
-      submission: selectedRecord.pending_submission || null,
+      submission:
+        selectedRecord.pending_submission ||
+        selectedRecord.last_approved_submission ||
+        null,
       stickers: null,
     });
     setPrintDrawerOpen(true);
-  }, [selectedRecord]);
+  }, [selectedRecord, isTxTab]);
 
   const getSelectedRow = useCallback(() => selectedRecord, [selectedRecord]);
 
@@ -346,7 +369,18 @@ export default function QcHoldMaterialPage() {
                       className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
                     />
                   </>
-                ) : null}
+                ) : (
+                  <ActionButton
+                    module="qc_hold_material"
+                    action="view"
+                    variant="outline"
+                    label="Print Stickers"
+                    icon={Printer}
+                    disabled={!selectedId || !canPrintQcHoldTxRow(selectedRecord)}
+                    onClick={openPrintStickers}
+                    className="rounded-none h-9 bg-emerald-50 text-[11px] font-bold uppercase px-4 border-emerald-300 text-emerald-700 shadow-none shrink-0"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => fetchData()}

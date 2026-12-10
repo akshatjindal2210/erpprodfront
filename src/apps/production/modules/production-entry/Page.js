@@ -22,6 +22,7 @@ import { auditPair } from "@/platform/utils/list/auditListUi";
 import { isMobileDevice } from "@/platform/utils/pwa/pwa";
 import { entryService } from "@/apps/production/lib/services/entry";
 import EntryModal from "./EntryModal";
+import RouteCard from "./RouteCard";
 
 const MODULE = "production_entry";
 const BTN = "rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0";
@@ -252,6 +253,7 @@ export default function ProductionEntryPage() {
                   className={`${BTN} bg-white border-slate-300`}
                 />
                 <ActionButton module={MODULE} action="edit" variant="outline" label="Edit" icon={Edit3} disabled={!selected} record={selectedRecord} onClick={openEditModal} className={`${BTN} bg-white border-slate-300`} />
+                <RouteCard jc={selectedRecord?.pjobcardno || selectedRecord?.jc || ""} />
                 <ActionButton module={MODULE} action="delete" variant="danger" label="Delete" icon={Trash2} disabled={!selected} onClick={() => setDeleteItem(selectedRecord)} className={BTN} />
                 <div className="hidden sm:block w-px h-6 bg-slate-300 mx-1 shrink-0" />
                 <button type="button" onClick={fetchRows} className="h-9 px-3 border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 rounded-none flex items-center justify-center gap-2 text-[11px] font-bold uppercase shadow-none shrink-0">

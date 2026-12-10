@@ -362,8 +362,8 @@ export default function CoilFinderDetailsSection({ coil }) {
       <Panel
         icon={History}
         iconClass="text-indigo-600"
-        title="Journey"
-        sub="Top to bottom · newest first"
+        title="Coil ledger / Journey"
+        sub="Store In · Out · Consume · Reassign · Balance · newest first"
         count={`${events.length} events`}
       >
         <JourneyTimeline events={events} />

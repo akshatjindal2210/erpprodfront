@@ -34,6 +34,7 @@ export function qcHoldPendingFilterOptions() {
 export const QC_HOLD_TX_ACTION_FILTER_OPTIONS = [
   { label: "All", value: "all" },
   { label: "Create", value: "CREATE" },
+  { label: "Edit", value: "UPDATE" },
   { label: "Submit", value: "SUBMIT" },
   { label: "Approve", value: "APPROVE" },
   { label: "Delete", value: "DELETE" },
@@ -190,6 +191,11 @@ export function canPrintQcHoldStickersRow(row) {
     return (Number(row.completed_qty) || 0) > 0;
   }
   return (Number(row.completed_qty) || 0) > 0;
+}
+
+/** Transaction tab — print from APPROVE row only. */
+export function canPrintQcHoldTxRow(row) {
+  return String(row?.action_type || "").toUpperCase() === "APPROVE" && Number(row?.entity_id) > 0;
 }
 
 export function getQcHoldEmptyState(statusTab, pendingFilter, txActionFilter) {
@@ -377,6 +383,7 @@ function txEventLabel(row) {
   if (fromLog) return fromLog;
   const action = String(row?.action_type || "").toUpperCase();
   if (action === "CREATE") return "Put on hold";
+  if (action === "UPDATE") return "Hold edited";
   if (action === "SUBMIT") return "Submitted — awaiting approval";
   if (action === "APPROVE") return "Approved";
   if (action === "DELETE") return "Hold deleted";

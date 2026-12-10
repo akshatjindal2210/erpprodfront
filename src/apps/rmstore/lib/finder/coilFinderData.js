@@ -9,6 +9,8 @@ import { formatFgWireSplitLine, formatPjobcardnoDisplay, resolveCoilJobCardLabel
 const TX_SKIP = new Set([
   "count", "coil_count", "total_qty", "qty", "coil_no_uids", "coil_no_uid", "coil_sticker_entries", "action",
   "item_dcode", "itemdcode", "register_locations", "reassign_lines", "reassign", "reassign_revert",
+  "ledger_lines", "shop_floor_balance", "full_consume", "partial", "leftover_store_in",
+  "consume_balance_receive", "incremental", "returned_count", "request_type",
   // Already on the row / badge / reference — hide in journey (IMS box finder style)
   "out_uid", "in_uid", "entry_type", "entryType", "source_module", "mrn_uid", "sa_id", "ipr_uid", "qc_uid",
   "heat_no", "item_code", "item_desc", "acc_code", "acc_name", "per_coil_qty", "pjobcardno", "job_card_no", "macname",
@@ -19,12 +21,34 @@ function formatReassignJourneyLine(ln) {
   const src = formatPjobcardnoDisplay(ln.source_pjobcardno) || "—";
   const tgt = formatPjobcardnoDisplay(ln.target_pjobcardno) || "—";
   const parts = [`${src} → ${tgt}`];
+  if (ln.source_macname || ln.target_macname) {
+    const sm = String(ln.source_macname || "—").trim();
+    const tm = String(ln.target_macname || "—").trim();
+    parts.push(`${sm} → ${tm}`);
+  }
   const cut = Number(ln.consumed_qty);
   const bal = Number(ln.balance_qty);
-  if (Number.isFinite(cut) && cut > 0) parts.push(`wire cut ${cut}`);
+  if (Number.isFinite(cut) && cut > 0) parts.push(`consumed ${cut}`);
   if (Number.isFinite(bal) && bal > 0) parts.push(`balance ${bal}`);
   if (ln.out_uid != null && String(ln.out_uid).trim() !== "") parts.push(`OUT-${ln.out_uid}`);
   return parts.join(" · ");
+}
+
+/** Consume / return / balance receive — one line for Coil Finder ledger. */
+function formatLedgerJourneyLine(ln) {
+  if (!ln || typeof ln !== "object") return "—";
+  const parts = [];
+  const jc = formatPjobcardnoDisplay(ln.pjobcardno || ln.source_pjobcardno);
+  if (jc) parts.push(jc);
+  if (ln.macname || ln.source_macname) parts.push(String(ln.macname || ln.source_macname).trim());
+  const orig = Number(ln.original_qty);
+  const cut = Number(ln.consumed_qty);
+  const bal = Number(ln.balance_qty);
+  if (Number.isFinite(orig) && orig > 0) parts.push(`issued ${orig}`);
+  if (Number.isFinite(cut) && cut > 0) parts.push(`consumed ${cut}`);
+  if (ln.balance_qty != null && ln.balance_qty !== "" && Number.isFinite(bal)) parts.push(`balance ${bal}`);
+  if (ln.balance_status) parts.push(String(ln.balance_status));
+  return parts.join(" · ") || "—";
 }
 
 function printStatusLabel(coil) {
@@ -180,13 +204,38 @@ function buildTxEvent(row, typeLabels, focusUid) {
   if (stickers.length) {
     lines.push({ label: "Coil Sticker No.", stickers, focusUid: focusUid || null });
   }
+  if (d.ipr_uid != null && String(d.ipr_uid).trim() !== "") {
+    push(lines, "IPR", `IPR-${d.ipr_uid}`);
+  }
   if (txType === "ipr_reassign" && Array.isArray(d.reassign_lines) && d.reassign_lines.length) {
     d.reassign_lines.forEach((ln, idx) => {
       push(lines, d.reassign_lines.length > 1 ? `Reassign ${idx + 1}` : "Reassign", formatReassignJourneyLine(ln));
     });
   }
   if (txType === "ipr_reassign_revert" && d.reassign_revert === true) {
-    push(lines, "Note", "Reassign approval was reverted");
+    push(lines, "Note", "Reassign undone");
+  }
+  if (Array.isArray(d.ledger_lines) && d.ledger_lines.length) {
+    d.ledger_lines.forEach((ln, idx) => {
+      push(
+        lines,
+        d.ledger_lines.length > 1 ? `Ledger ${idx + 1}` : "Ledger",
+        formatLedgerJourneyLine(ln)
+      );
+    });
+  } else if (Array.isArray(d.shop_floor_balance) && d.shop_floor_balance.length) {
+    // Legacy partial-consume rows (before ledger_lines).
+    d.shop_floor_balance.forEach((ln, idx) => {
+      push(
+        lines,
+        d.shop_floor_balance.length > 1 ? `Balance ${idx + 1}` : "Balance",
+        formatLedgerJourneyLine({
+          ...ln,
+          balance_qty: ln.remaining_qty ?? ln.balance_qty,
+          balance_status: "Store In Pending",
+        })
+      );
+    });
   }
   const jc = d.pjobcardno || d.job_card_no;
   if (jc) push(lines, "Job Card", formatPjobcardnoDisplay(jc));

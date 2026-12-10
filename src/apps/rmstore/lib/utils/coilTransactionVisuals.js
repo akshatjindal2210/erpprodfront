@@ -12,8 +12,8 @@ function parseDetails(raw) {
 
 export function resolveCoilTxTypeLabel(type, row, typeLabels = {}) {
   if (!type) return "—";
+  const details = parseDetails(row?.details);
   if (type === "store_out" || type === "store_out_revert") {
-    const details = parseDetails(row?.details);
     const entryType = String(details?.entry_type || "").trim().toLowerCase();
     if (entryType === "rm_rejection") {
       return type === "store_out_revert"
@@ -21,9 +21,21 @@ export function resolveCoilTxTypeLabel(type, row, typeLabels = {}) {
         : "Store Out — Vendor Return";
     }
     if (type === "store_out_revert") {
+      if (details?.consume_balance_receive) return "Store In — Balance received";
       return typeLabels.store_out_revert || "Store Out Revert — Shop Floor";
     }
     return typeLabels.store_out || "Store Out — Shop Floor";
+  }
+  if (type === "consume") {
+    if (details?.leftover_store_in) return "IPR — Consumed + Balance (Store In)";
+    if (details?.consume_balance_receive && details?.incremental) {
+      return "IPR — Extra consume on receive";
+    }
+    if (details?.full_consume) return "IPR — Fully consumed";
+    return typeLabels.consume || "IPR — Consumed";
+  }
+  if (type === "ipr_reassign") {
+    return typeLabels.ipr_reassign || "IPR — Reassign";
   }
   return typeLabels[type] || String(type).replace(/_/g, " ");
 }
