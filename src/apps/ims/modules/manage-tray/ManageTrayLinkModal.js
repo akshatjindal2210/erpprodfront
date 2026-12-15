@@ -524,7 +524,7 @@ export default function ManageTrayLinkModal({ open, onClose, onSuccess, record, 
           : isReceiveEdit
             ? `Add/remove trays, Save — ${linkedCount} line(s)`
             : isRegisterEdit
-              ? `List change karo, Save — ${linkedCount} line(s)`
+              ? `Change the list, then Save — ${linkedCount} line(s)`
               : `${record?.packing_number || "—"} · ${linkedCount}/${required || "?"} on tray`
       }
       maxWidth="max-w-2xl"

@@ -2,23 +2,22 @@
 @plugin "@tailwindcss/typography";
 @import "../apps/ims/lib/config/inwardUi.theme.css";
 
+/* App is light-only: same colors on every PC, even when Windows / browser is in Dark mode.
+   color-scheme keeps native inputs, date pickers, dropdowns and scrollbars light too. */
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  color-scheme: light;
 }
+
+/* `dark:` classes apply only under a `.dark` class (never set), not from the OS dark setting. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 html, body {

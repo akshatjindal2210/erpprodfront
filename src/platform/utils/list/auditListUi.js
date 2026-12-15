@@ -31,7 +31,7 @@ export function auditTimeHeader(label, key, { width = "150px", align = "left", h
   return [label, key, when || hideKey ? render : (v) => auditTimeCell(v, align), { width, align, copyValue }];
 }
 
-/** Custom DB keys — name/time alag ho to bhi chalega */
+/** Supports custom DB keys when name and timestamp fields differ. */
 export function auditPair(label, nameKey, timeKey, opts = {}) {
   const { hideUnlessNameKey, ...rest } = opts;
   const timeOpts = hideUnlessNameKey != null ? { ...rest, hideUnlessNameKey } : rest;

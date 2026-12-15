@@ -7,6 +7,8 @@ export const ROUTES = {
   HRMS_ATTENDANCE: `${HRMS}/attendance`,
   HRMS_OT_APPROVAL: `${HRMS}/ot-approval`,
   HRMS_EMPLOYEES: `${HRMS}/employees`,
+  HRMS_JOB_OPENINGS: `${HRMS}/job-openings`,
+  HRMS_JOB_APPLICATIONS: `${HRMS}/job-applications`,
   HRMS_GATE_PASS: `${HRMS}/gate-pass`,
   HRMS_LEAVE: `${HRMS}/leave`,
   HRMS_LOAN: `${HRMS}/loan`,

@@ -42,8 +42,10 @@ function normalizeStatus(raw) {
   return PROCESS_STATUS_VALUES.includes(status) ? status : PROCESS_STATUS.PENDING;
 }
 
-export function machineStatusKey(processId, machineId) {
-  return `${Number(processId)}:${Number(machineId) || 0}`;
+/** "proccode:maccode", or "stage|proccode:maccode" when the stage is known (a process may repeat in another stage). */
+export function machineStatusKey(processId, machineId, stageNo = null) {
+  const base = `${Number(processId)}:${Number(machineId) || 0}`;
+  return Number(stageNo) > 0 ? `${Number(stageNo)}|${base}` : base;
 }
 
 function normalizeMachines(rawMachines, stageStatus) {
@@ -119,7 +121,7 @@ export function machineStatusRows(plan) {
     const machines = stage.machines || [];
     if (!machines.length) {
       out.push({
-        key: machineStatusKey(stage.process_id, 0),
+        key: machineStatusKey(stage.process_id, 0, stage.stage_no),
         stageNo: stage.stage_no,
         processId: stage.process_id,
         processName: stage.process_name,
@@ -131,7 +133,7 @@ export function machineStatusRows(plan) {
     }
     for (const m of machines) {
       out.push({
-        key: machineStatusKey(stage.process_id, m.machine_id),
+        key: machineStatusKey(stage.process_id, m.machine_id, stage.stage_no),
         stageNo: stage.stage_no,
         processId: stage.process_id,
         processName: stage.process_name,

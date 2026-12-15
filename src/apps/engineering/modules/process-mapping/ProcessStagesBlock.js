@@ -15,17 +15,23 @@ export const ALL_MC_ID = "all";
 export const isAllMcPick = (machines) => asList(machines).some((m) => String(m?.machine_id ?? m).toLowerCase() === ALL_MC_ID);
 export const allMcOption = () => ({ machine_id: ALL_MC_ID, machine_label: "All" });
 
-const RM_CONFIG_KEY = "prime_item_rm_wire_selectable";
-
-/** App config `prime_item_rm_wire_selectable`: true → RM dropdown; false / null → prime item's RM shown locked. */
-export async function fetchRmSelectable() {
+/**
+ * Engineering app config (one request):
+ * - `rmSelectable` (`prime_item_rm_wire_selectable`): true → RM dropdown; false / null → prime item's RM shown locked.
+ * - `repeatMid` (`eng_repeat_mid_process`): true → a MID process can be picked again in another stage.
+ */
+export async function fetchEngSettings() {
   try {
     const res = await appConfigService.list("engineering");
-    const item = asList(res?.data ?? res).find((r) => String(r?.config_key ?? r?.key ?? "") === RM_CONFIG_KEY);
-    const val = String(item?.config_value ?? item?.value ?? "").trim().toLowerCase();
-    return val === "true" ? true : val === "false" ? false : null;
+    const rows = asList(res?.data ?? res);
+    const read = (key) => {
+      const item = rows.find((r) => String(r?.config_key ?? r?.key ?? "") === key);
+      const val = String(item?.config_value ?? item?.value ?? "").trim().toLowerCase();
+      return val === "true" ? true : val === "false" ? false : null;
+    };
+    return { rmSelectable: read("prime_item_rm_wire_selectable"), repeatMid: read("eng_repeat_mid_process") === true };
   } catch {
-    return null;
+    return { rmSelectable: null, repeatMid: false };
   }
 }
 
@@ -227,7 +233,11 @@ export function buildProcessPayload(stages, itemDcode) {
   };
 }
 
-/** Stage editor. Same process id once only — other stages, trailing, or `reservedIds` (prime → finish). */
+/**
+ * Stage editor. Same process id once only — other stages, trailing, or `reservedIds` (prime → finish).
+ * `repeatMid` (setting `eng_repeat_mid_process`): a MID process may also be picked in another stage
+ * (never twice in one stage; reserved / connecting stay blocked).
+ */
 export default function ProcessStagesBlock({
   stages,
   onChange,
@@ -247,6 +257,7 @@ export default function ProcessStagesBlock({
   trailingLabel = "Connecting Stage",
   trailingBadge = "C",
   reservedIds = null,
+  repeatMid = false,
 }) {
   // Pass functional updaters through — never apply against a stale `stages` prop.
   const setStages = (next) => {
@@ -254,11 +265,9 @@ export default function ProcessStagesBlock({
     else onChange(next);
   };
   const connectingValue = Number(connectingId) > 0 ? Number(connectingId) : null;
-  const taken = new Set([
-    ...asList(reservedIds).map(String),
-    ...(connectingValue ? [String(connectingValue)] : []),
-    ...stages.flatMap((s) => asList(s.processIds).map(String)),
-  ]);
+  /** Never reusable: prime processes (on finish) + the connecting process. */
+  const locked = new Set([...asList(reservedIds).map(String), ...(connectingValue ? [String(connectingValue)] : [])]);
+  const taken = new Set([...locked, ...stages.flatMap((s) => asList(s.processIds).map(String))]);
   // Connecting Stage = stage CONNECTIVITY only. End Stage = stage END + FG flag.
   const trailingQuery = {
     approved: true,
@@ -461,6 +470,8 @@ export default function ProcessStagesBlock({
     const id = String(item?.proccode ?? item?.id);
     if (sIdx >= 0 && asList(stages[sIdx]?.processIds).some((x) => String(x) === id)) return false;
     if (sIdx < 0 && connectingValue && String(connectingValue) === id) return false;
+    // Setting on: a MID process used in another stage stays pickable here.
+    if (repeatMid && sIdx >= 0 && Number(item?.stage) === PROCESS_STAGE.MID) return locked.has(id);
     return taken.has(id);
   };
 

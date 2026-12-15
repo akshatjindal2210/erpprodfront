@@ -114,8 +114,9 @@ const qcOptionClassName = (item) => QC_INSPECTOR_DEPTS.some((d) => normDept(d) =
  * Fallback: plan stage_no order only.
  * at_end = last step (UI label "End").
  */
-const resolveNextFromPlan = (plan, { runProc, maccode, route } = {}) => {
+const resolveNextFromPlan = (plan, { runProc, runStage, maccode, route } = {}) => {
   const run = num(runProc);
+  const wantStage = num(runStage);
   const mac = num(maccode);
   const chain = Array.isArray(route) ? route : [];
 
@@ -125,26 +126,41 @@ const resolveNextFromPlan = (plan, { runProc, maccode, route } = {}) => {
       (Number(a.proccode) || 0) - (Number(b.proccode) || 0) ||
       (Number(a.maccode) || 0) - (Number(b.maccode) || 0)
   );
+  // A process may repeat in another stage (even on the same machine): among matching lines
+  // prefer Running, then not Complete, then the first.
+  const pick = (match) => {
+    const hits = rows.filter(match);
+    const st = (r) => String(r.status || "").trim().toLowerCase();
+    const best = hits.find((r) => st(r) === "running") || hits.find((r) => st(r) !== "complete") || hits[0];
+    return best ? rows.indexOf(best) : -1;
+  };
   let idx = -1;
-  if (mac > 0 && run > 0) {
-    idx = rows.findIndex((r) => Number(r.maccode) === mac && Number(r.proccode) === run);
+  if (wantStage > 0 && run > 0) {
+    idx = pick((r) => num(r.stage_no) === wantStage && Number(r.proccode) === run && (!(mac > 0) || Number(r.maccode) === mac));
+    if (idx < 0) idx = pick((r) => num(r.stage_no) === wantStage && Number(r.proccode) === run);
   }
-  if (idx < 0 && mac > 0) idx = rows.findIndex((r) => Number(r.maccode) === mac);
-  if (idx < 0 && run > 0) idx = rows.findIndex((r) => Number(r.proccode) === run);
+  if (idx < 0 && mac > 0 && run > 0) idx = pick((r) => Number(r.maccode) === mac && Number(r.proccode) === run);
+  if (idx < 0 && mac > 0) idx = pick((r) => Number(r.maccode) === mac);
+  if (idx < 0 && run > 0) idx = pick((r) => Number(r.proccode) === run);
   const line = idx >= 0 ? rows[idx] : null;
   const run_proc = num(line?.proccode) || run || null;
+  const run_stage = num(line?.stage_no) || wantStage || null;
 
   if (chain.length && run_proc > 0) {
-    const cIdx = chain.findIndex((r) => Number(r.proccode) === run_proc);
+    let cIdx = run_stage > 0 ? chain.findIndex((r) => Number(r.proccode) === run_proc && num(r.stage_no) === run_stage) : -1;
+    if (cIdx < 0) cIdx = chain.findIndex((r) => Number(r.proccode) === run_proc);
     if (cIdx >= 0) {
+      const stepStage = num(chain[cIdx].stage_no) || run_stage;
       if (cIdx >= chain.length - 1) {
-        return { line, run_proc, next_proc: null, next_name: null, at_end: true, mac: num(line?.maccode) || mac || null };
+        return { line, run_proc, run_stage: stepStage, next_proc: null, next_stage: null, next_name: null, at_end: true, mac: num(line?.maccode) || mac || null };
       }
       const next = chain[cIdx + 1];
       return {
         line,
         run_proc,
+        run_stage: stepStage,
         next_proc: num(next.proccode),
+        next_stage: num(next.stage_no),
         next_name: next.procname || null,
         at_end: false,
         mac: num(line?.maccode) || mac || null,
@@ -152,39 +168,55 @@ const resolveNextFromPlan = (plan, { runProc, maccode, route } = {}) => {
     }
   }
 
-  if (idx < 0) return { line: null, run_proc, next_proc: null, next_name: null, at_end: false, mac: mac || null };
+  if (idx < 0) return { line: null, run_proc, run_stage, next_proc: null, next_stage: null, next_name: null, at_end: false, mac: mac || null };
 
+  // Next = first line of a later stage (it may be the same process again).
   const curStage = Number(line.stage_no);
-  let next_proc = null;
-  if (Number.isFinite(curStage)) {
-    const hit = rows.find((r) => Number(r.stage_no) > curStage && Number(r.proccode) !== run_proc);
-    next_proc = num(hit?.proccode);
-  }
-  if (!(next_proc > 0)) {
+  let nextRow = null;
+  if (Number.isFinite(curStage) && curStage > 0) nextRow = rows.find((r) => Number(r.stage_no) > curStage) || null;
+  if (!nextRow) {
     for (let i = idx + 1; i < rows.length; i++) {
       if (Number(rows[i].proccode) !== run_proc) {
-        next_proc = num(rows[i].proccode);
+        nextRow = rows[i];
         break;
       }
     }
   }
+  const next_proc = num(nextRow?.proccode);
   return {
     line,
     run_proc,
+    run_stage,
     next_proc: next_proc || null,
+    next_stage: next_proc > 0 ? num(nextRow?.stage_no) : null,
     next_name: null,
     at_end: !(next_proc > 0),
     mac: num(line.maccode) || mac || null,
   };
 };
 
-const planLineForRunProc = (plan, { prevRunProc, runProc, route } = {}) => {
+/**
+ * Bin stage check — only when the run process repeats on the route; else none (process only, as before).
+ * prev_stage = route step before run_stage (input bins come from there).
+ */
+const binStageCheck = (route, runProc, runStage) => {
+  const steps = Array.isArray(route) ? route : [];
+  const none = { run_stage: null, prev_stage: null };
+  if (steps.filter((r) => num(r.proccode) === num(runProc)).length < 2) return none;
+  const idx = steps.findIndex((r) => num(r.stage_no) === num(runStage));
+  if (idx < 0) return none;
+  return { run_stage: num(runStage), prev_stage: idx > 0 ? num(steps[idx - 1].stage_no) : null };
+};
+
+const planLineForRunProc = (plan, { prevRunProc, prevRunStage, runProc, runStage, route } = {}) => {
   const rows = Array.isArray(plan) ? plan : [];
   const run = num(runProc);
-  const prevStage = Number(rows.find((r) => Number(r.proccode) === num(prevRunProc))?.stage_no);
-  // Prefer exact next stage matching the process we will run; else any row with that process.
+  const wantStage = num(runStage);
+  const prevStage = num(prevRunStage) || num(rows.find((r) => Number(r.proccode) === num(prevRunProc))?.stage_no);
+  // Prefer the stage the previous entry pointed to; else next stage after the previous one; else any row with that process.
   const line =
-    (Number.isFinite(prevStage)
+    (wantStage > 0 ? rows.find((r) => num(r.stage_no) === wantStage && Number(r.proccode) === run) : null) ||
+    (prevStage > 0
       ? rows.find((r) => Number(r.stage_no) === prevStage + 1 && Number(r.proccode) === run) ||
         rows.find((r) => Number(r.stage_no) === prevStage + 1)
       : null) ||
@@ -192,10 +224,17 @@ const planLineForRunProc = (plan, { prevRunProc, runProc, route } = {}) => {
     null;
   const resolved = resolveNextFromPlan(rows, {
     runProc: num(line?.proccode) || run,
+    runStage: num(line?.stage_no) || wantStage,
     maccode: num(line?.maccode),
     route,
   });
-  return { line, next_proc: resolved.next_proc, at_end: resolved.at_end, mac: resolved.mac || num(line?.maccode) };
+  return {
+    line,
+    run_stage: resolved.run_stage,
+    next_proc: resolved.next_proc,
+    at_end: resolved.at_end,
+    mac: resolved.mac || num(line?.maccode),
+  };
 };
 
 const MODULE = "production_entry";
@@ -347,6 +386,8 @@ const EMPTY = {
   machine: null,
   run_proc: null,
   next_proc: null,
+  /** JC plan / route stage of the run process (a process may repeat in another stage). Next stage = from the route. */
+  run_stage: null,
   operator_id: "",
   operator: "",
   qc_person_id: "",
@@ -544,6 +585,7 @@ function toForm(row) {
     machine: num(row.machine),
     run_proc: num(row.run_proc ?? row.rproc),
     next_proc: num(row.next_proc ?? row.nproc),
+    run_stage: num(row.run_stage ?? row.rstage),
     operator_id: row.operator_id || row.opid || "",
     operator: row.operator || row.opname || "",
     qc_person_id: row.qc_person_id || row.qcid || "",
@@ -1217,21 +1259,25 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       // Same as Add: process stage drives bin UI (START/MID/END), not default MID.
       let run = num(editData?.run_proc);
       let next = num(editData?.next_proc);
+      let runStage = num(editData?.run_stage ?? editData?.rstage);
       let atEnd = false;
       if (jc) {
         try {
           const loaded = await loadPlan(jc, {
             run_proc: run || undefined,
+            run_stage: runStage || undefined,
             maccode: mac || undefined,
             itemdcode: num(editData?.itemdcode) || undefined,
           });
           if (!alive) return;
           const resolved = resolveNextFromPlan(loaded.plan || [], {
             runProc: run,
+            runStage,
             maccode: mac,
             route: loaded.route || jcRouteRef.current,
           });
           if (!(run > 0) && resolved.run_proc) run = resolved.run_proc;
+          if (!(runStage > 0)) runStage = num(loaded.run_stage) || resolved.run_stage || null;
           // Prefer Eng route next (Connecting / Finish End) when missing on row
           if (loaded.next_proc > 0 || loaded.at_end) {
             next = loaded.next_proc || null;
@@ -1257,7 +1303,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       if (run > 0 || next > 0 || atEnd) {
         setForm((f) => ({
           ...f,
-          ...(run > 0 ? { run_proc: run } : {}),
+          ...(run > 0 ? { run_proc: run, run_stage: runStage || null } : {}),
           next_proc: next > 0 ? next : null,
         }));
       }
@@ -1383,18 +1429,26 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         jc,
         itemdcode: extra.itemdcode ?? form.itemdcode ?? undefined,
         run_proc: extra.run_proc ?? undefined,
+        run_stage: extra.run_stage ?? undefined,
         maccode: extra.maccode ?? undefined,
       });
       const plan = Array.isArray(res?.data) ? res.data : [];
       jcPlanRef.current = plan;
       jcRouteRef.current = Array.isArray(res?.route) ? res.route : [];
       setJcMachines([...new Set(plan.map((r) => Number(r.maccode)).filter((n) => n > 0))]);
-      return { plan, route: jcRouteRef.current, next_proc: res?.next_proc ?? null, next_name: res?.next_name ?? null, at_end: !!res?.at_end };
+      return {
+        plan,
+        route: jcRouteRef.current,
+        run_stage: res?.run_stage ?? null,
+        next_proc: res?.next_proc ?? null,
+        next_name: res?.next_name ?? null,
+        at_end: !!res?.at_end,
+      };
     } catch {
       jcPlanRef.current = [];
       jcRouteRef.current = [];
       setJcMachines([]);
-      return { plan: [], route: [], next_proc: null, next_name: null, at_end: false };
+      return { plan: [], route: [], run_stage: null, next_proc: null, next_name: null, at_end: false };
     }
   };
 
@@ -1416,7 +1470,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         itemdcode: null,
         item_label: "",
         gweight: null,
-        ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null }),
+        ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null, run_stage: null }),
       }));
       clearErr("jc");
       return;
@@ -1432,7 +1486,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       itemdcode: num(prime?.itemdcode) || num(hit?.itemdcode),
       item_label: prime?.label || hit?.item_label || "",
       gweight: Number.isFinite(gw) && gw > 0 ? gw : null,
-      ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null }),
+      ...(keepMachine ? {} : { machine: null, cavity: "", cycle: "", maci40: "", run_proc: null, next_proc: null, run_stage: null }),
     }));
     if (!keepMachine) {
       setRunProcDept("");
@@ -1724,6 +1778,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         /* keep */
       }
     }
+    const run_stage = resolved.run_stage || null;
     // Prefer server-resolved next when loadPlan was asked with run/mac
     if (loaded.next_proc > 0 || loaded.at_end) {
       next_proc = loaded.next_proc || null;
@@ -1731,7 +1786,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       if (loaded.next_name) setNextProcLabel(loaded.next_name);
     }
     setNextIsEnd(at_end && !(next_proc > 0));
-    setForm((f) => ({ ...f, run_proc, next_proc: next_proc || null }));
+    setForm((f) => ({ ...f, run_proc, run_stage, next_proc: next_proc || null }));
     await loadProcessDept(run_proc);
     const stage = await loadProcStage(run_proc);
     if (!isEdit) resetPhoneBins(stage);
@@ -1831,6 +1886,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         maci40: "",
         run_proc: null,
         next_proc: null,
+        run_stage: null,
         operator_id: "",
         operator: "",
         jc: "",
@@ -1911,6 +1967,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         at_end = !!resolved.at_end;
       }
     }
+    const run_stage = resolved.run_stage || null;
 
     const mp = await loadManpowerOps(maccode, docdt, f.shift, { tryAllShifts: false });
     setOvernight(overnightFromShiftId(f.shift, mp.shiftMeta));
@@ -1925,6 +1982,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       cycle: num(m.maccycletime) || "",
       maci40: String(m.industry_4_0 || "").trim(),
       run_proc,
+      run_stage,
       next_proc: next_proc || null,
       ...(linkedJc ? { jc: linkedJc } : {}),
     }));
@@ -2003,6 +2061,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           jc: jcNo,
           role: scanRole,
           run_proc: num(form.run_proc),
+          run_stage: num(form.run_stage),
         });
         if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
         const bin = res?.data;
@@ -2252,6 +2311,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     jc: form.jc,
     machine: form.machine,
     run_proc: form.run_proc,
+    ...binStageCheck(jcRouteRef.current, form.run_proc, form.run_stage),
     inputEnabled,
     outputEnabled,
     onAddInput: addInputBin,
@@ -2294,10 +2354,19 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         run_proc,
         itemdcode: num(itemHit?.itemdcode) || num(row.itemdcode) || undefined,
       });
-      const { line, next_proc, at_end, mac: planMac } = planLineForRunProc(loaded.plan || [], {
+      const route = loaded.route || jcRouteRef.current;
+      // Previous entry's next step on the route = this entry's run stage (a process may repeat in another stage).
+      const prevNextStage = resolveNextFromPlan(loaded.plan || [], {
+        runProc: row.run_proc,
+        runStage: row.run_stage ?? row.rstage,
+        route,
+      }).next_stage;
+      const { line, run_stage, next_proc, at_end, mac: planMac } = planLineForRunProc(loaded.plan || [], {
         prevRunProc: row.run_proc,
+        prevRunStage: row.run_stage ?? row.rstage,
         runProc: run_proc,
-        route: loaded.route || jcRouteRef.current,
+        runStage: prevNextStage,
+        route,
       });
       setNextIsEnd(!!at_end && !(next_proc > 0));
       if (at_end && !(next_proc > 0)) setNextProcLabel("End");
@@ -2336,6 +2405,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             cycle: num(m.maccycletime) || "",
             maci40: String(m.industry_4_0 || "").trim(),
             run_proc,
+            run_stage: run_stage || null,
             next_proc,
             // Fresh qty / QC — do not copy from previous entry.
             prd_qty: "",
@@ -2549,6 +2619,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         endtime: toTsSql(endDay, endHm),
         run_proc: form.run_proc || null,
         next_proc: form.next_proc || null,
+        run_stage: form.run_proc ? form.run_stage || null : null,
         operator_id: form.operator_id || null,
         operator: form.operator || null,
         qc_person_id: form.qc_person_id || qcEmpCode || null,

@@ -33,7 +33,7 @@ import { formatDocDate } from "@/platform/utils/core/utilHelper";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
-import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
+import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_CODE_COL, RM_DESC_COL, rmSearchParts, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
@@ -137,6 +137,8 @@ const REGISTER_HEADERS = [
     </div>
   ), { width: "300px", sortable: false, copyValue: (row) => itemsText(row.items) }],
   ["Total Qty", "qty", (v) => <span className="font-black text-slate-800 text-[11px] tabular-nums">{Number(v ?? 0).toLocaleString()}</span>, { width: "100px", align: "center" }],
+  RM_CODE_COL,
+  RM_DESC_COL,
   RM_REQUIRED_COL,
   RM_AVAILABLE_COL,
   ["Process Plan", "process_plan", (v) => <span className="text-[10px] text-slate-600 truncate block" title={processPlanText(v)}>{processPlanText(v)}</span>, { width: "260px", sortable: false, copyValue: (row) => processPlanText(row.process_plan) }],
@@ -971,7 +973,7 @@ function ShortageTab({
           }}
           searchValue={list.search}
           onSearchChange={list.setSearch}
-          searchPlaceholder="Search prime item, item code..."
+          searchPlaceholder="Search prime item, item code, RM..."
           searchLabel="Search Shortage"
         />
       </ListPageFilterStrip>
@@ -1666,7 +1668,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     if (deferredSearch.trim()) {
       data = applyClientSearch(data, deferredSearch, {
         skipSort: true,
-        getParts: (c) => [c.job_card_no, c.prime_item_code, c.prime_item_desc, c.status, ...(c.items || []).map((it) => it.item_code)],
+        getParts: (c) => [c.job_card_no, c.prime_item_code, c.prime_item_desc, c.status, ...(c.items || []).map((it) => it.item_code), ...rmSearchParts(c)],
       });
     }
     return sortRowsByKey(data, sort.sortKey, sort.sortDir);

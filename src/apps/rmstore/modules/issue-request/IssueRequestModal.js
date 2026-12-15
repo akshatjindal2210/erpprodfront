@@ -1215,7 +1215,7 @@ export default function IssueRequestModal({
           if (!isView) {
             hydrated.forEach((row, idx) => {
               if (row.pjobcardno) {
-                void applyProductionMappingRef.current(idx, row, { resetIssue: false }); // ✅ ref use karo
+                void applyProductionMappingRef.current(idx, row, { resetIssue: false }); // Use the ref to avoid a stale callback.
               }
             });
           }

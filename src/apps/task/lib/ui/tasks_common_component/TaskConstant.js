@@ -41,7 +41,7 @@ const STAT_CARDS = [
 ];
 
 
-// ── STAT_CARDS se derive ────────────────────────────────────────────────────
+// ── Derived from STAT_CARDS ─────────────────────────────────────────────────
 const SC             = Object.fromEntries(STAT_CARDS.map((c) => [c.key, c]));
 const STAT_COLOR_MAP = Object.fromEntries(STAT_CARDS.map((c) => [c.key, c.barColor]));
 const STAT_BG_MAP    = Object.fromEntries(STAT_CARDS.map((c) => [c.key, c.rowBg]));

@@ -4,6 +4,8 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
+| [v5.2.14.md](./v5.2.14.md) | HRMS **Job Openings** · **Employee Master** · Route Card **Qty = PE OK** · PE **Coil/Bin dropdown speed** · RM IPR · Attendance |
+| [v5.2.13.md](./v5.2.13.md) | Coil Finder ledger / Journey · IMS QC Hold Material TX log |
 | [v5.2.12.md](./v5.2.12.md) | Production Entry — completed JC rules · coil **lot / qty / consume → IPR** |
 | [v5.2.11.md](./v5.2.11.md) | IMS Stock Adjustment Approve + ERP buttons · **Shortage Cancel** (Pending/Approved/Rejected) · **Item RM CRUD + approval** · **Engineering Add/Prime delete rules** · Issue Request Issued after balance return · list sort keeps filters · `E7` location display · QC report PDF / Reject Reason · **ERP & Hikvision writes blocked outside production** |
 | [v5.2.10.md](./v5.2.10.md) | Eng Clone preview · Plan clash msgs · Task edit SA-only · Board/Calendar load `.1h` + real process names · **IMS Box Finder RM report** (JC → MRN/Heat/Vendor/Print) |

@@ -10,8 +10,8 @@ import { entryService } from "@/apps/production/lib/services/entry";
 const MODULE = "production_entry";
 const BTN = "rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0 bg-white border-slate-300";
 
-/** Print the selected JC root card. Layout and stages come from the backend HTML. */
-export default function RouteCard({ jc }) {
+/** Print the selected JC root card. Qty = PE OK qty (selected entry when docno set). */
+export default function RouteCard({ jc, docno = null }) {
   const [printing, setPrinting] = useState(false);
   const jcNo = String(jc || "").trim();
 
@@ -19,7 +19,7 @@ export default function RouteCard({ jc }) {
     if (!jcNo || printing) return;
     setPrinting(true);
     try {
-      const res = await entryService.getRouteCard(jcNo);
+      const res = await entryService.getRouteCard(jcNo, { docno });
       const opened = res?.html ? printFromBackendHtml(res.html, { title: res.print_title || "ROOT CARD" }) : false;
       if (!opened) toast.error("Could not print root card.");
     } catch (err) {

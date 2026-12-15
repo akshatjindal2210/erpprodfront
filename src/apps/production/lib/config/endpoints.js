@@ -100,6 +100,7 @@ export const ENDPOINTS = {
     APPROVE: "/production/entry/approve",
     DELETE: "/production/entry/delete",
     ROUTE_CARD: "/production/entry/route-card",
+    ROUTE_CARD_SCAN: "/production/entry/route-card/scan",
   },
   BIN_MANAGE: {
     LIST: "/production/bin-manage/list",

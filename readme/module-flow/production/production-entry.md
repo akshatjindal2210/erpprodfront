@@ -4,6 +4,7 @@ Module: `PRODUCTION > PRODUCTION ENTRY`
 Paths: `frontend/.../production-entry/`, `backend/.../modules/entry/`
 
 **Board / Calendar (planning Done is from `prod_plan_log`, not Entry):** [job-card-board.md](./job-card-board.md) · [production-planning-flow.md](./production-planning-flow.md)
+**Same process in two stages (`rstage`, stage-wise route / bins):** [repeat-process-stage.md](./repeat-process-stage.md)
 
 ### Shift-end cron
 

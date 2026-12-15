@@ -1605,13 +1605,20 @@ async function loadMachines(moduleName = PLANNING_MODULE) {
  * Do NOT union all Machine Master machines of the process — that lets a card
  * move e.g. H-3 → H-1 and hours/shifts recalculate with the wrong rates.
  */
+/** Plan stage of this card: same process, and the card's own stage when it has one (a process may repeat in another stage). */
+function isCardStage(card, stage) {
+  if (Number(stage?.process_id) !== Number(card?.processId)) return false;
+  const stageNo = Number(card?.stage_no);
+  return !(stageNo > 0) || Number(stage?.stage_no) === stageNo;
+}
+
 export function allowedMachineIdsForCard(card, machines = []) {
   const processId = Number(card?.processId);
   if (!Number.isFinite(processId) || processId <= 0) return new Set();
   const ids = new Set();
   const plan = Array.isArray(card?.process_plan) ? card.process_plan : [];
   for (const stage of plan) {
-    if (Number(stage?.process_id) !== processId) continue;
+    if (!isCardStage(card, stage)) continue;
     for (const m of stage?.machines || []) {
       if (m?.machine_id != null) ids.add(String(m.machine_id));
     }
@@ -1635,7 +1642,7 @@ export function canMoveCardToMachine(card, toMachineId, machines = []) {
 export function preferredMachineIdForCard(card, machines = []) {
   const processId = Number(card?.processId);
   const plan = Array.isArray(card?.process_plan) ? card.process_plan : [];
-  const stage = plan.find((s) => Number(s?.process_id) === processId);
+  const stage = plan.find((s) => isCardStage(card, s));
   const fromJc = (stage?.machines || []).map((m) => Number(m.machine_id)).filter((id) => id > 0);
   if (fromJc.length) return fromJc[0];
   const m = machines.find((x) => Number(x.processId) === processId);

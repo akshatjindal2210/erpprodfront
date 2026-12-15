@@ -95,6 +95,8 @@ export const MODULES = {
     { name: "hrms_attendance", label: "Attendance" },
     { name: "hrms_ot_approval", label: "OT Approval" },
     { name: "hrms_employee", label: "Employee Master" },
+    { name: "hrms_job_opening", label: "Job Openings" },
+    { name: "hrms_job_application", label: "Job Applications" },
     { name: "hrms_gate_pass", label: "Gate Pass" },
     { name: "hrms_leave", label: "Leave" },
     { name: "hrms_loan", label: "Loan" },

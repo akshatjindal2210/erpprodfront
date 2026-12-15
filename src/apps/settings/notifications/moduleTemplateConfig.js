@@ -37,6 +37,7 @@ export const EMPTY_AUDIENCE = {
   attributes: { all: false, ids: [] },
   roles: { all: false, ids: [] },
   users: { all: false, ids: [] },
+  record_users: { all: false, ids: [] },
 };
 
 /** Fresh audience object for forms (avoids mutating EMPTY_AUDIENCE). */
@@ -62,6 +63,8 @@ export function normalizeAudience(raw) {
     attributes: normalizeAudienceDim(src.attributes),
     roles: normalizeAudienceDim(src.roles),
     users: normalizeAudienceDim(src.users),
+    /** ids = record fields holding a user (e.g. assigned_user_id) — that user on the saved entry gets the message. */
+    record_users: normalizeAudienceDim(src.record_users),
   };
 }
 
@@ -71,7 +74,7 @@ export function isAudienceDimActive(dim) {
 
 export function audienceHasAny(audience) {
   const a = normalizeAudience(audience);
-  return AUDIENCE_DIM_OPTIONS.some((d) => isAudienceDimActive(a[d.key]));
+  return AUDIENCE_DIM_OPTIONS.some((d) => isAudienceDimActive(a[d.key])) || isAudienceDimActive(a.record_users);
 }
 
 function nameMap(list) {
@@ -108,6 +111,7 @@ export function recipientText(row, options) {
   pushDim("Attr", audience.attributes, (id) => attrNames.get(id) || id);
   pushDim("Role", audience.roles, (id) => roleLabel(id));
   pushDim("User", audience.users, (id) => userNames.get(id) || id);
+  pushDim("Record User", audience.record_users, (field) => field);
 
   return { type: "Audience", label: parts.join(" · ") || "-" };
 }

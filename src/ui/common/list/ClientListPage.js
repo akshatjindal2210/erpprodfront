@@ -37,6 +37,8 @@ export default function ClientListPage({
   tableHotkeyProps,
   /** Notify parent when row selection changes (for list hotkeys). */
   onSelectionChange,
+  /** Optional center of the footer, e.g. a color legend (`ListFooterColorLegend`). */
+  footerCenter = null,
 }) {
   const [viewMode, handleViewMode] = useViewMode();
 
@@ -131,6 +133,7 @@ export default function ClientListPage({
         selected={selected}
         selectedRecord={selectedRecord}
         selectionLabel={selectionLabel}
+        centerContent={footerCenter}
         onClearSelection={() => setSelected(null)}
       />
 

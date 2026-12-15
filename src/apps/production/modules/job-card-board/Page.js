@@ -387,7 +387,7 @@ function CardBody({ card, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, 
                 label="Act. Qty"
                 value={actQtyLine}
                 mono
-                title="Actual qty (bana) · shifts · hours from act start → end"
+                title="Actual quantity produced · shifts · hours from actual start → end"
                 valueClass="font-bold text-emerald-700"
               />
             ) : null}

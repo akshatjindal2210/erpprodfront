@@ -591,7 +591,12 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
     }
   }, [form.attributes]);
 
-  const dismissAttrPrompt = useCallback(() => setAttrPrompt(null), []);
+  // Apply popup → Cancel keeps the attribute on the user, just without its permissions.
+  // Remove popup → Cancel keeps the attribute selected (unchanged).
+  const dismissAttrPrompt = useCallback(() => {
+    if (attrPrompt?.mode === "apply") setForm((f) => ({ ...f, attributes: attrPrompt.next }));
+    setAttrPrompt(null);
+  }, [attrPrompt]);
 
   const confirmAttrPrompt = useCallback(async () => {
     if (!attrPrompt) return;
@@ -628,11 +633,11 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
   /** Close the confirm dialog first; only then close the drawer. */
   const handleDrawerClose = useCallback(() => {
     if (attrPrompt) {
-      setAttrPrompt(null);
+      dismissAttrPrompt();
       return;
     }
     onClose?.();
-  }, [attrPrompt, onClose]);
+  }, [attrPrompt, dismissAttrPrompt, onClose]);
 
   const fetchTaskUsers = useCallback(
     (params) =>
@@ -1719,7 +1724,7 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
             <p className="text-xs text-slate-500 leading-snug">
               {attrPrompt.mode === "remove"
                 ? "Clears this attribute, then re-applies remaining ones. Cancel keeps it selected."
-                : "Turns on this attribute’s modules/apps only. Existing permissions on other apps stay. Cancel leaves the attribute unselected."}
+                : "Apply turns on this attribute’s modules/apps (other apps stay). Cancel adds the attribute without its permissions."}
             </p>
           </div>
           <div className="px-5 py-4 border-t border-slate-100 flex justify-end gap-3">

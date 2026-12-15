@@ -197,6 +197,8 @@ export function resolveCardProcessId(card) {
       if (hit) return Number(stage.process_id) || 0;
     }
   }
+  // No machine yet → this plan line's own process (e.g. HEAT TREATMENT), not the JC's first stage.
+  if (Number(card?.processId) > 0) return Number(card.processId);
   const rows = processStatusRows(plan);
   if (rows.length) return Number(rows[0].processId) || 0;
   if (card?.process_ids?.length) return Number(card.process_ids[0]) || 0;
@@ -311,8 +313,9 @@ export function buildProcessMachineRows(
       if (named) group.processName = named;
 
       // Stage machines only under their own process (NF-1 stays under Nut Forging).
-      const stage = plan.find((s) => Number(s.process_id) === Number(p.processId));
-      for (const m of stage?.machines || []) {
+      // A process may repeat in another stage → take the machines of every stage with it.
+      const stageMachines = plan.filter((s) => Number(s.process_id) === Number(p.processId)).flatMap((s) => s.machines || []);
+      for (const m of stageMachines) {
         const id = Number(m.machine_id);
         if (!id) continue;
         if (!allowScopedMachine(id)) continue;
@@ -981,7 +984,7 @@ function ShiftCell({
                   canAddNextJc
                     ? `Waste ${fmtH(freeHrs)} — click to put next JC in these hours (Setting allow)`
                     : !settingAllow
-                      ? `Waste ${fmtH(freeHrs)} — Setting off on ${shiftCode}, next JC nahi`
+                      ? `Waste ${fmtH(freeHrs)} — Setting is off for ${shiftCode}; no next JC`
                       : `Waste ${fmtH(freeHrs)}`
                 }
                 onClick={(e) => {

@@ -137,11 +137,21 @@ function ConditionValueSelect({ moduleId, field, value, onChange, disabled }) {
   );
 }
 
-function AudienceDropdown({ label, rows, allLabel, dim, onChange, disabled }) {
-  const { fetchService, getByIdService } = useMemo(
-    () => makeStaticServices(rows, allLabel),
-    [rows, allLabel]
-  );
+/** allowCustom: typing a name not in the list offers "Use field: <name>" (any record field, nested too). */
+function AudienceDropdown({ label, rows, allLabel, dim, onChange, disabled, allowCustom = false }) {
+  const { fetchService, getByIdService } = useMemo(() => {
+    const base = makeStaticServices(rows, allLabel);
+    if (!allowCustom) return base;
+    return {
+      fetchService: async (params = {}) => {
+        const res = await base.fetchService(params);
+        const q = String(params.search || "").trim();
+        const isNew = /^[a-z_][a-z0-9_]*$/i.test(q) && !rows.some((r) => r.id === q);
+        return isNew ? { ...res, data: [{ id: q, name: `Use field: ${q}` }, ...res.data] } : res;
+      },
+      getByIdService: async (id) => (await base.getByIdService(id)) ?? (id ? { id: String(id), name: String(id) } : null),
+    };
+  }, [rows, allLabel, allowCustom]);
 
   return (
     <SearchableSelect
@@ -228,6 +238,20 @@ export default function NotificationTemplateModal({ slot, options, onClose, onSu
     if (!selectedModuleName) return [];
     return options?.record_variables_by_module?.[selectedModuleName] ?? [];
   }, [selectedModuleName, options]);
+
+  /** Record fields that can hold a user for this module (backend list, e.g. assigned_user_id, requested_by). */
+  const recordUserFieldRows = useMemo(
+    () => (options?.record_user_fields_by_module?.[selectedModuleName] ?? []).map((k) => ({ id: k, name: k })),
+    [options, selectedModuleName]
+  );
+  const supportsRecordUsers = recordUserFieldRows.length > 0;
+  /** Module adds its own per-user variables (e.g. audit → {{my_locations}}). */
+  const hasRecordUserVars = (options?.record_user_var_modules ?? []).includes(selectedModuleName);
+  /** Audience that is actually saved: record users only where the module supports them. */
+  const savedAudience = useMemo(() => {
+    const a = normalizeAudience(form.audience);
+    return { ...a, record_users: { all: false, ids: supportsRecordUsers ? a.record_users.ids : [] } };
+  }, [form.audience, supportsRecordUsers]);
 
   const conditionFieldRows = useMemo(() => {
     const seen = new Set();
@@ -320,7 +344,7 @@ export default function NotificationTemplateModal({ slot, options, onClose, onSu
     if (!form.module_id) e.module_id = "Select a module";
     if (!String(form.name).trim()) e.name = "Template name is required";
     if (!form.trigger_events.length) e.trigger_events = "Select a trigger event";
-    if (!audienceHasAny(form.audience)) e.audience = "Select at least one recipient";
+    if (!audienceHasAny(savedAudience)) e.audience = "Select at least one recipient";
     if (!form.pwa_enabled && !form.email_enabled && form.send_via === "none") e.channels = "Enable PWA, Email, or WhatsApp";
     if (!String(form.message).trim()) e.message = "Message is required";
 
@@ -339,7 +363,7 @@ export default function NotificationTemplateModal({ slot, options, onClose, onSu
         name: form.name.trim(),
         subject: form.subject.trim(),
         message: form.message.trim(),
-        audience: normalizeAudience(form.audience),
+        audience: savedAudience,
         conditions: (form.conditions || []).filter((c) => String(c.field || "").trim()),
         condition_logic: form.condition_logic === "OR" ? "OR" : "AND",
       };
@@ -532,6 +556,17 @@ export default function NotificationTemplateModal({ slot, options, onClose, onSu
                 disabled={disabled}
               />
             ))}
+            {supportsRecordUsers && (
+              <AudienceDropdown
+                label="Record User"
+                rows={recordUserFieldRows}
+                allLabel={null}
+                allowCustom
+                dim={form.audience.record_users}
+                onChange={(dim) => setAudienceDim("record_users", dim)}
+                disabled={disabled}
+              />
+            )}
           </div>
           {errors.audience && (
             <p className={ERR_TXT}>
@@ -726,7 +761,15 @@ export default function NotificationTemplateModal({ slot, options, onClose, onSu
             <div className="space-y-1.5 pt-1">
               <p className="text-[9px] text-slate-500 font-medium">System variables</p>
               <div className="flex flex-wrap gap-1.5">
-                {SYSTEM_VARIABLES.map((v) => (
+                {[
+                  ...SYSTEM_VARIABLES,
+                  ...(hasRecordUserVars
+                    ? [
+                        { key: "my_locations", label: "Assigned user: their own locations" },
+                        { key: "my_location_count", label: "Assigned user: number of their locations" },
+                      ]
+                    : []),
+                ].map((v) => (
                   <button
                     key={v.key}
                     type="button"

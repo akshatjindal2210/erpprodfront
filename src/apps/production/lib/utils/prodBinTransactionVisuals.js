@@ -1,4 +1,4 @@
-/** Labels for append-only prod_bin_tx_log (PE + Bin Manage history). Event log — not a running ledger. */
+/** Labels for append-only prod_bin_transaction_log (PE + Bin Manage history). One row per bin: aqty (in) / mqty (out). */
 
 export const BIN_TX_TYPES = {
   ASSIGN: "assign",
@@ -39,104 +39,50 @@ export function getBinTxTypeBadgeClass(type) {
   return BIN_TX_TYPE_BADGE[key] || "bg-slate-50 text-slate-600 border-slate-200";
 }
 
-/** PE notes: PE#123|action=apply · Bin Manage delete: action=delete|reg#… */
-export function parseBinTxNote(note) {
-  const raw = String(note || "").trim();
-  if (!raw) return { pe: null, action: null, reg: null };
-  const pe = (raw.match(/PE#(\d+)/i) || [])[1] || null;
-  const action = (raw.match(/action=([a-z_]+)/i) || [])[1]?.toLowerCase() || null;
-  const reg = (raw.match(/reg#(\d+)/i) || [])[1] || null;
-  return {
-    pe: pe ? Number(pe) : null,
-    action,
-    reg: reg ? Number(reg) : null,
-  };
-}
-
+/** Ref label from columns only — no note parsing. */
 export function binTxSourceLabel(row) {
   const src = String(row?.source || "").toLowerCase();
-  const meta = parseBinTxNote(row?.note);
   const ref = Number(row?.sourceref ?? row?.source_ref) > 0 ? Number(row.sourceref ?? row.source_ref) : null;
-  const pe = meta.pe || (src === BIN_TX_SOURCES.PRODUCTION_ENTRY ? ref : null);
 
-  if (src === BIN_TX_SOURCES.PRODUCTION_ENTRY || pe) {
-    const act = meta.action === "reverse" ? "reverse" : meta.action || "apply";
-    return pe ? `PE #${pe} · ${act}` : `PE · ${act}`;
+  if (src === BIN_TX_SOURCES.PRODUCTION_ENTRY) {
+    return ref ? `Production Entry · #${ref}` : "Production Entry";
   }
-
-  if (String(row?.type || "").toLowerCase() === "delete" || meta.action === "delete") {
-    const reg = meta.reg || ref;
-    return reg ? `Bin Manage · delete #${reg}` : "Bin Manage · delete";
+  if (String(row?.type || "").toLowerCase() === BIN_TX_TYPES.DELETE) {
+    return ref ? `Bin Manage · delete #${ref}` : "Bin Manage · delete";
   }
-
   return ref ? `Bin Manage · #${ref}` : "Bin Manage";
 }
 
-/**
- * Event direction for log qty (add / minus / move).
- * assign apply → +add · assign reverse → −minus
- * relieve apply → −minus · relieve reverse → +add
- * transfer → move · delete → minus
- */
-export function binTxQtyDirection(row) {
-  const type = String(row?.type || "").toLowerCase().trim();
-  const action = parseBinTxNote(row?.note).action;
-  const isReverse = action === "reverse";
-
-  if (type === BIN_TX_TYPES.ASSIGN) return isReverse ? "minus" : "add";
-  if (type === BIN_TX_TYPES.RELIEVE) return isReverse ? "add" : "minus";
-  if (type === BIN_TX_TYPES.DELETE) return "minus";
-  if (type === BIN_TX_TYPES.TRANSFER) return "move";
-  return null;
+/** Legacy encoded notes (PE#…|action=apply|in=…|out=…) — hide; not user remarks. */
+function isLegacyEncodedNote(note) {
+  const n = String(note || "");
+  return /(?:^|\|)action=(?:apply|reverse)\b/i.test(n) || /\|(?:in|out)=/i.test(n);
 }
 
-export function binTxQtyDisplay(row) {
-  const raw = row?.qty;
-  const qty = raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
-  if (qty == null) {
-    return { text: "—", dir: null, className: "text-slate-400 tabular-nums text-[11px]" };
-  }
-  const dir = binTxQtyDirection(row);
-  if (dir === "add") {
-    return {
-      text: `+${qty}`,
-      dir,
-      className: "text-emerald-700 font-bold tabular-nums text-[11px]",
-    };
-  }
-  if (dir === "minus") {
-    return {
-      text: `−${qty}`,
-      dir,
-      className: "text-rose-700 font-bold tabular-nums text-[11px]",
-    };
-  }
-  return {
-    text: String(qty),
-    dir: dir || null,
-    className: "text-slate-800 tabular-nums text-[11px] font-semibold",
-  };
+/** Plain note / remark — display only, no parse / no apply·reverse. */
+export function binTxNoteText(row) {
+  const n = String(row?.note || "").trim();
+  if (!n || isLegacyEncodedNote(n)) return "—";
+  return n;
 }
 
-/** Job card no as stored — e.g. JC-14322. */
 export function binTxJcText(row) {
   return String(row?.pjobcardno || "").trim() || "—";
 }
 
-/** Bin path only: transfer shows start → end; assign/relieve shows the tray code. */
+/** Bin path from columns only (startcode / endcode / bincode). */
 export function binTxBinText(row) {
-  const note = String(row?.note || "");
-  const noteIn = (note.match(/(?:^|\|)in=([^|]+)/i) || [])[1]?.trim() || "";
-  const noteOut = (note.match(/(?:^|\|)out=([^|]+)/i) || [])[1]?.trim() || "";
   const start = String(
-    row?.startcode || row?.data?.startcode || row?.data?.start_code || row?.start_bin_code || noteIn || ""
+    row?.startcode || row?.data?.startcode || row?.data?.start_code || row?.start_bin_code || ""
   ).trim();
   const end = String(
-    row?.endcode || row?.data?.endcode || row?.data?.end_code || row?.end_bin_code || noteOut || ""
+    row?.endcode || row?.data?.endcode || row?.data?.end_code || row?.end_bin_code || ""
   ).trim();
+  const code = String(row?.bincode || row?.data?.bincode || "").trim();
   if (start && end && start !== end) return `${start} → ${end}`;
   if (end) return end;
   if (start) return start;
+  if (code) return code;
   return "—";
 }
 

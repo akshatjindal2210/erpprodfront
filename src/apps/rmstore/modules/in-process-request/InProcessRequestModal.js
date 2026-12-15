@@ -61,6 +61,11 @@ const INITIAL_SNACK = { open: false, variant: "success", title: "", message: "",
 
 /** Same accent tokens as IMS QC Pending  type picker. */
 const TYPE_PICKER_ACCENT = {
+  emerald: {
+    card: "border-emerald-300 bg-emerald-50/60 hover:border-emerald-400 hover:bg-emerald-50",
+    title: "text-emerald-900",
+    banner: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  },
   amber: {
     card: "border-amber-300 bg-amber-50/60 hover:border-amber-400 hover:bg-amber-50",
     title: "text-amber-900",
@@ -89,11 +94,19 @@ const TYPE_PICKER_ACCENT = {
 };
 
 const IPR_FLOW = {
+  GENERATE_ROOT_CARD: "generate_root_card",
   REJECTION: "rejection",
   UPDATE_STATUS: "update_status",
 };
 
 const FLOW_OPTIONS = [
+  {
+    id: IPR_FLOW.GENERATE_ROOT_CARD,
+    title: "Generate Root Card",
+    description: "Create a new root card for the coil",
+    accent: "emerald", // Green shade ke liye ("emerald" ya "green")
+    Icon: FileText,
+  },
   {
     id: IPR_FLOW.REJECTION,
     title: "In-process Rejection",
@@ -346,6 +359,7 @@ export default function InProcessRequestModal({
   onSuccess,
   editData = null,
   mode = "add",
+  onGenerateRootCard,
 }) {
   const canAccess = useCanAccess();
   const canApprove = canAccess(MODULE, "authorize").allowed;
@@ -1476,6 +1490,10 @@ export default function InProcessRequestModal({
 
   const selectRequestFlow = (flow) => {
     if (readOnly) return;
+    if (flow === IPR_FLOW.GENERATE_ROOT_CARD && onGenerateRootCard) {
+      onGenerateRootCard();
+      return;
+    }
     setRequestFlow(flow);
     setRequestFlowPicked(true);
 
@@ -2175,7 +2193,7 @@ export default function InProcessRequestModal({
               <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">
                 Select a request flow
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {visibleFlowOptions.map((option) => {
                   const cardAccent = TYPE_PICKER_ACCENT[option.accent] || TYPE_PICKER_ACCENT.indigo;
                   const Icon = option.Icon;
@@ -2216,7 +2234,7 @@ export default function InProcessRequestModal({
                   Only coils currently on the shop floor (issued via Job Card Store Out) can be scanned here.
                 </p>
               )}
-              <div className="space-y-2 bg-indigo-50/40 p-2 rounded-lg border border-indigo-100 shadow-sm">
+              <div className="space-y-2 border border-slate-200 bg-slate-50 p-3 rounded-none">
                 {scanControls("indigo", { gate: true })}
                 {keyboardType ? (
                   <div className="flex w-full min-w-0 gap-1.5">
@@ -2245,7 +2263,7 @@ export default function InProcessRequestModal({
                           setManualCoilId("");
                         }
                       }}
-                      className="h-9 px-3 bg-indigo-600 text-white rounded-lg text-[10px] font-bold uppercase shrink-0 disabled:opacity-50"
+                      className="h-9 px-3 bg-indigo-600 text-white rounded-xl text-xs font-bold uppercase shrink-0 disabled:opacity-50"
                     >
                       {validatingCoil ? <Loader2 size={14} className="animate-spin" /> : "Load"}
                     </button>

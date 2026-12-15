@@ -11,7 +11,7 @@ export const ENGINEERING_APP_CONFIG = {
       id: "engineering",
       title: "Application settings",
       description: "Engineering app-level options.",
-      layout: [["prime_item_rm_wire_selectable"]],
+      layout: [["prime_item_rm_wire_selectable","eng_repeat_mid_process",""]],
     },
   ],
 };

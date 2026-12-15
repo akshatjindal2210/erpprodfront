@@ -206,6 +206,7 @@ function buildLocationListRow(audit, loc) {
         : false
       : null,
     is_submitted: closed,
+    complete_remarks: loc.complete_remarks ?? null,
     reassigned_at: loc.reassigned_at ?? null,
     start_date: audit.start_date,
     end_date: audit.end_date,

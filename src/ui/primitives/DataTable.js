@@ -46,7 +46,7 @@ function isFixedRight(config = {}) {
   return config.fixedRight === true || config.fixed === "right";
 }
 
-/** Phone par scroll karne ke liye column config par `mobileUnfixed: true` set karo. */
+/** Set `mobileUnfixed: true` in the column config to allow horizontal scrolling on phones. */
 function unfreezeColOnMobile(config = {}) {
   if (!config.mobileUnfixed) return false;
   return isFixedLeft(config) || isFixedRight(config);
@@ -156,6 +156,9 @@ function scrollTargetIntoView(targetEl, container, padding) {
     if (!moved) break;
   }
 }
+
+/** Root of the list table the user last pressed the mouse in — only that table answers Ctrl+C. */
+let lastPressedTableRoot = null;
 
 /** Arrow navigation after user clicked inside a list table (no focus ring on the container). */
 function isListTableKeyboardContext(target, tableEngaged) {
@@ -291,6 +294,10 @@ export default function DataTable({
   const rowElRefs = useRef(new Map());
   /** Set on mousedown inside this table; cleared when clicking outside — drives arrow keys without focusing the wrapper. */
   const tableEngagedRef = useRef(false);
+  const tableRootRef = useRef(null);
+  const markTablePressed = useCallback(() => {
+    lastPressedTableRoot = tableRootRef.current;
+  }, []);
 
   const registerRowRef = useCallback((id, el) => {
     const key = String(id);
@@ -666,6 +673,12 @@ export default function DataTable({
     if (anchorCell) savedCellFocusRef.current = anchorCell;
   }, [anchorCell]);
 
+  /** Last row the user was on — survives a list reload that clears the parent's selection. */
+  const lastSelectedIdRef = useRef(null);
+  useEffect(() => {
+    if (selectedId != null && selectedId !== "") lastSelectedIdRef.current = selectedId;
+  }, [selectedId]);
+
   const selectRowByIndex = useCallback(
     (rowIndex) => {
       if (!showSelection || rowIndex < 0 || rowIndex >= data.length) return;
@@ -777,14 +790,8 @@ export default function DataTable({
     };
   }, [viewMode, data.length, captureScrollPositions]);
 
-  const resolveFocusCol = useCallback(
-    (rowIndex) => {
-      const saved = savedCellFocusRef.current;
-      if (saved?.row === rowIndex) return saved.col ?? 0;
-      return 0;
-    },
-    []
-  );
+  /** Keep the column the user was on (the row index may move after a reload). */
+  const resolveFocusCol = useCallback(() => savedCellFocusRef.current?.col ?? 0, []);
 
   /** Page open / list data refresh: first cell, or keep parent `selectedId` row if still in data. */
   useEffect(() => {
@@ -799,7 +806,16 @@ export default function DataTable({
 
     const rowIdx = findSelectedRowIndex();
     if (rowIdx >= 0) {
-      focusCell(rowIdx, resolveFocusCol(rowIdx), false, false);
+      focusCell(rowIdx, resolveFocusCol(), false, false);
+      return;
+    }
+    // Save / close reloaded the list and the page cleared its selection: go back to the same row.
+    // Multi-select: focus the cell only — never re-tick rows the page cleared on purpose.
+    const lastId = lastSelectedIdRef.current;
+    const lastIdx =
+      lastId == null ? -1 : data.findIndex((item, i) => String(getId(item, i)) === String(lastId));
+    if (lastIdx >= 0) {
+      focusCell(lastIdx, resolveFocusCol(), multiSelect, false);
       return;
     }
     if (autoFocusFirstRow) {
@@ -807,7 +823,7 @@ export default function DataTable({
     } else {
       focusCell(0, 0, true, false);
     }
-  }, [data, cellSelectActive, headers.length, findSelectedRowIndex, focusCell, resolveFocusCol, autoFocusFirstRow, getId]);
+  }, [data, cellSelectActive, headers.length, findSelectedRowIndex, focusCell, resolveFocusCol, autoFocusFirstRow, getId, multiSelect]);
 
   /** Infinite scroll append: restore scroll, then keep keyboard/selection row visible. */
   useLayoutEffect(() => {
@@ -870,7 +886,7 @@ export default function DataTable({
     if (rowIdx < 0) return;
 
     if (cellSelectActive) {
-      focusCell(rowIdx, resolveFocusCol(rowIdx));
+      focusCell(rowIdx, resolveFocusCol());
       return;
     }
     if (showSelection) {
@@ -912,6 +928,13 @@ export default function DataTable({
   const handleDataCellPointer = useCallback(
     (e, rowIndex, colIndex) => {
       if (!cellSelectActive || e.button !== 0) return;
+
+      // preventDefault below stops the browser moving focus, so a focused search box would keep
+      // the caret (typing lands there) and swallow Ctrl+C. Release it — the table owns the keys now.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && isHotkeyTypingTarget(active)) active.blur();
+      // Same reason: an old text selection would stay and Ctrl+C would copy that instead of the cell.
+      window.getSelection()?.removeAllRanges();
 
       const currentId = getId(data[rowIndex], rowIndex);
 
@@ -1219,6 +1242,9 @@ export default function DataTable({
 
        if (!mod || e.altKey || e.shiftKey || key !== "c") return;
        if (!s.allowCopy) return;
+       // Several tables can be mounted (tabs, drawers): only the one last clicked copies,
+       // otherwise another table overwrites the clipboard with its own selection.
+       if (lastPressedTableRoot?.isConnected && lastPressedTableRoot !== tableRootRef.current) return;
 
        const selection = window.getSelection();
        if (selection && selection.toString().length > 0) return;
@@ -1355,7 +1381,7 @@ export default function DataTable({
   // --- 4. TABLE VIEW ---
   if (viewMode === "table") { 
     return (
-      <div data-list-table-root className="relative flex flex-col flex-1 min-h-0 w-full bg-white overflow-hidden isolate">
+      <div data-list-table-root ref={tableRootRef} onMouseDownCapture={markTablePressed} className="relative flex flex-col flex-1 min-h-0 w-full bg-white overflow-hidden isolate">
         {showCenterFetchOverlay && (
           <div
             className="absolute inset-0 z-[90] flex items-center justify-center bg-white/85 backdrop-blur-[1px]"
@@ -1653,7 +1679,7 @@ export default function DataTable({
 
   // --- 5. CARD VIEW ---
   return (
-    <div data-list-table-root className="relative flex flex-col flex-1 min-h-0 w-full bg-slate-50/50 overflow-hidden isolate">
+    <div data-list-table-root ref={tableRootRef} onMouseDownCapture={markTablePressed} className="relative flex flex-col flex-1 min-h-0 w-full bg-slate-50/50 overflow-hidden isolate">
       {showCenterFetchOverlay && (
         <div
           className="absolute inset-0 z-[90] flex items-center justify-center bg-slate-50/90 backdrop-blur-[1px]"

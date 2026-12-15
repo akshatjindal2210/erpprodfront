@@ -108,6 +108,19 @@ export const RM_AVAILABLE_COL = [
   { width: "120px", align: "right", copyValue: (row) => rmKgText(row.rm_available_kg) ?? "—" },
 ];
 
+/** One RM column from API `rm_details` — several RM shown comma-separated, same order in both columns. */
+function rmDetailCol(label, key, cls, width) {
+  const textOf = (row) => (row.rm_details || []).map((r) => r[key] || "—").join(", ") || "—";
+  return [label, `rm_details_${key}`, (_, row) => {
+    const text = textOf(row);
+    if (text === "—") return <span className="text-slate-400 text-[10px]">—</span>;
+    return <span className={`text-[10px] truncate block ${cls}`} title={text}>{text}</span>;
+  }, { width, sortable: false, copyValue: textOf }];
+}
+
+export const RM_CODE_COL = rmDetailCol("RM Item", "rm_item_code", "font-bold text-slate-800 uppercase", "130px");
+export const RM_DESC_COL = rmDetailCol("RM Description", "rm_item_desc", "text-slate-500 italic", "220px");
+
 /** Plain text cell with tooltip, e.g. text("text-slate-500 italic"). */
 function text(cls) {
   return function TextCell(v) {
@@ -347,7 +360,7 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     headers = [jobCardNo, prime, qty];
     if (showRm) headers.push(rmJobCard);
     if (showTooling) headers.push(toolingJobCard);
-    headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, desc, items, status);
+    headers.push(RM_CODE_COL, RM_DESC_COL, RM_REQUIRED_COL, RM_AVAILABLE_COL, desc, items, status);
   } else {
     headers = showRm
       ? [expand, prime, desc, rm, qty, weight, status]
@@ -376,6 +389,9 @@ const CHILD_HEADERS = [
   ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400">{formatDateTime(v)}</span>, { width: "150px", copyValue: (row) => formatDateTime(row.created_at) }],
 ];
 
+/** RM code + description for quick search (from API `rm_details`). */
+export const rmSearchParts = (row) => (row.rm_details || []).flatMap((r) => [r.rm_item_code, r.rm_item_desc]);
+
 const searchParts = (row) => [
   row.job_card_no,
   row.prime_item_code,
@@ -383,6 +399,7 @@ const searchParts = (row) => [
   row.accepted_remark,
   row.tooling_remark,
   ...(row.item_codes || []),
+  ...rmSearchParts(row),
 ];
 
 const toolingSearchParts = (row) => [row.prime_item_code, row.prime_item_desc, row.tooling_remark];

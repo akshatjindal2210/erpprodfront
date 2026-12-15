@@ -3,6 +3,7 @@
 One table, one row per item. Used by **Prime Process Master**, **Finish Process Master**, Maintain JC, and Production Entry.
 
 Related shorter note (RM picker only): [prime-process-rm.md](./prime-process-rm.md)
+Same MID process in more than one stage (setting `eng_repeat_mid_process`): [repeat-process-stage.md](../production/repeat-process-stage.md)
 
 ---
 

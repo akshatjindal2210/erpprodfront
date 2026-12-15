@@ -115,6 +115,8 @@ export default function EntryCoilPickPanel({
   const input = useInputSettings({ enabled: open });
   const [scanning, setScanning] = useState(false);
   const nextLotRef = useRef(1);
+  const coilsRef = useRef(coils);
+  coilsRef.current = coils;
 
   useEffect(() => {
     if (!open || !jc) return;
@@ -190,20 +192,20 @@ export default function EntryCoilPickPanel({
   );
 
   const fetchCoils = useCallback(
-    async ({ search = "" } = {}) => {
+    async ({ search = "", limit = 50 } = {}) => {
       if (!jc) return { data: [], total: 0 };
       const res = await entryService.getCoilOptions({
         jc,
         search,
-        limit: 80,
+        limit: Math.min(80, Math.max(1, Number(limit) || 50)),
         exclude_docno: docno,
       });
       if (Number(res?.next_lot) > 0) nextLotRef.current = Number(res.next_lot);
-      const taken = new Set((coils || []).map(coilKey));
+      const taken = new Set((coilsRef.current || []).map(coilKey));
       const data = (Array.isArray(res?.data) ? res.data : []).filter((r) => !taken.has(coilKey(r)));
       return { data, total: data.length };
     },
-    [jc, docno, coils]
+    [jc, docno]
   );
 
   const reportCoilError = useCallback(

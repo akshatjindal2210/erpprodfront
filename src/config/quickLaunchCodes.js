@@ -81,6 +81,8 @@ export const QUICK_LAUNCH_CODES = [
   { code: "HEM",  label: "Employee Master",            route: ROUTES.HRMS_EMPLOYEES,          module: "hrms_employee",             app: "hrms" },
   { code: "HDA",  label: "Daily Attendance",           route: ROUTES.HRMS_ATTENDANCE,         module: "hrms_attendance",           app: "hrms" },
   { code: "HOA", label: "OT Approval",                route: ROUTES.HRMS_OT_APPROVAL,        module: "hrms_ot_approval",          app: "hrms" },
+  { code: "HRJO", label: "Job Openings",              route: ROUTES.HRMS_JOB_OPENINGS,       module: "hrms_job_opening",          app: "hrms" },
+  { code: "HRJA", label: "Job Applications",          route: ROUTES.HRMS_JOB_APPLICATIONS,   module: "hrms_job_application",          app: "hrms" },
   { code: "HGP", label: "Gate Pass",                  route: ROUTES.HRMS_GATE_PASS,          module: "hrms_gate_pass",            app: "hrms" },
   { code: "HLV", label: "Leave",                      route: ROUTES.HRMS_LEAVE,              module: "hrms_leave",                app: "hrms" },
   { code: "HLN", label: "Loan",                       route: ROUTES.HRMS_LOAN,               module: "hrms_loan",                 app: "hrms" },

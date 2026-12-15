@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 
 import { employeeService } from "@/apps/hrms/lib/services/hrms";
 import { EMPLOYEE_HEADERS } from "@/apps/hrms/lib/columns/employeeColumns";
+import { ListFooterColorLegend } from "@/ui/common/list/listPageFooter";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { hrmsSelectionLabel } from "@/apps/hrms/lib/hrmsSelectionLabel";
 import ClientListPage from "@/ui/common/list/ClientListPage";
@@ -14,6 +15,13 @@ import ActionButton from "@/ui/primitives/ActionButton";
 import EmployeeDetailModal from "@/apps/hrms/modules/employee/EmployeeDetailModal";
 
 const MODULE = "hrms_employee";
+
+/** Under the table: what the Photo cell colors mean. */
+const PHOTO_LEGEND = [
+  { label: "Synced", barColor: "" },
+  { label: "No pic", barColor: "#fbbf24" },
+  { label: "No data", barColor: "#fca5a5" },
+];
 
 function rowKey(row) {
   return row.emp_dcode ?? row.emp_code;
@@ -28,6 +36,7 @@ export default function EmployeePage() {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
 
+  // Backend sends each row ready: Machine status + photo version come from its machine snapshot.
   const loadData = useCallback(async () => {
     const body = await employeeService.list({ page: 1, limit: 50000, sortBy: "emp_code", order: "ASC" });
     return body?.data ?? [];
@@ -119,10 +128,9 @@ export default function EmployeePage() {
         noun="Employees"
         searchPlaceholder="Code, name, dept..."
         cardConfig={{
-          titleKey: "emp_code",
+          titleKey: "photo",
           badgeIndices: [7],
-          detailKeys: ["emp_name", "deptname", "brcode", "machine_sync_display", "emp_intime_display", "emp_outtime_display"],
-          footerKey: "emp_name",
+          detailKeys: ["deptname", "brcode", "emp_intime_display", "emp_outtime_display"],
         }}
         tableHotkeyProps={tableHotkeyProps}
         onSelectionChange={onSelectionChange}
@@ -166,6 +174,7 @@ export default function EmployeePage() {
           </>
         )}
         selectionLabel={hrmsSelectionLabel.employee}
+        footerCenter={<ListFooterColorLegend items={PHOTO_LEGEND} compact scrollStrip />}
       />
       <EmployeeDetailModal
         open={viewOpen}

@@ -150,8 +150,8 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
           lastHoursKey.current[index] = key;
           const hours = pickHoursFields(res.data || res);
           setRows((prev) => prev.map((item, i) => (i === index ? { ...item, ...hours } : item)));
-        } catch {
-          /* keep last backend hours */
+        } catch (err) {
+          toast.error(err?.message || "Hours calc failed.");
         }
       }, 200);
     },
@@ -177,13 +177,18 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
           lastHoursKey.current.manual = key;
           const hours = pickHoursFields(res.data || res);
           setManual((prev) => ({ ...prev, ...hours }));
-        } catch {
-          /* keep last backend hours */
+        } catch (err) {
+          toast.error(err?.message || "Hours calc failed.");
         }
       }, 200);
     },
     [calcHoursPayload, hoursKey]
   );
+
+  const patchManual = useCallback((update) => {
+    setManual((prev) => update(prev));
+    requestManualHours(update(manual));
+  }, [manual, requestManualHours]);
 
   const resetForm = useCallback((nextRecord) => {
     setEntryType(nextRecord ? (nextRecord.entry_type === "manual" ? "manual" : "automatic") : "");
@@ -289,13 +294,8 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
   );
 
   const patchRow = useCallback((index, patch, { recalcHours = false } = {}) => {
-    let nextRow = null;
-    setRows((prev) => {
-      const next = prev.map((row, i) => (i === index ? { ...row, ...patch } : row));
-      nextRow = next[index];
-      return next;
-    });
-    if (recalcHours && nextRow) requestRowHours(index, nextRow);
+    setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+    if (recalcHours && rows[index]) requestRowHours(index, { ...rows[index], ...patch });
     setFieldErrors((prev) => {
       if (!prev[index]) return prev;
       const next = { ...prev };
@@ -307,26 +307,21 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
       else next[index] = cleared;
       return next;
     });
-  }, [requestRowHours]);
+  }, [rows, requestRowHours]);
 
   const patchRowDateTime = useCallback((index, key, value) => {
-    let nextRow = null;
-    setRows((prev) => {
-      const next = prev.map((row, i) => {
-        if (i !== index) return row;
-        if (key === "in") {
-          const nextIn = normalizeInDateTime(value, date) || null;
-          const nextOut = row.out ? normalizeOutDateTime(row.out, date, nextIn) || null : null;
-          const syncShift = !(row.already_exists || row.id);
-          return withDerivedFields({ ...row, in: nextIn, out: nextOut }, { syncShift });
-        }
-        const nextOut = normalizeOutDateTime(value, date, row.in) || null;
-        return withDerivedFields({ ...row, out: nextOut }, { syncShift: false });
-      });
-      nextRow = next[index];
-      return next;
-    });
-    if (nextRow) requestRowHours(index, nextRow);
+    const apply = (row) => {
+      if (key === "in") {
+        const nextIn = normalizeInDateTime(value, date) || null;
+        const nextOut = row.out ? normalizeOutDateTime(row.out, date, nextIn) || null : null;
+        const syncShift = !(row.already_exists || row.id);
+        return withDerivedFields({ ...row, in: nextIn, out: nextOut }, { syncShift });
+      }
+      const nextOut = normalizeOutDateTime(value, date, row.in) || null;
+      return withDerivedFields({ ...row, out: nextOut }, { syncShift: false });
+    };
+    setRows((prev) => prev.map((row, i) => (i === index ? apply(row) : row)));
+    if (rows[index]) requestRowHours(index, apply(rows[index]));
     if (String(value || "").trim()) {
       setFieldErrors((prev) => {
         if (!prev[index]?.[key] && !(key === "in" && prev[index]?.out)) return prev;
@@ -337,7 +332,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
         return next;
       });
     }
-  }, [date, requestRowHours]);
+  }, [date, rows, requestRowHours]);
 
   const addEmptyRow = useCallback(() => {
     setRows((prev) => [...prev, { ...EMPTY_ROW }]);
@@ -462,40 +457,28 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
       toast.warning("Already saved for this date.");
       return;
     }
-    let filled = false;
-    let targetIndex = -1;
-    let nextRow = null;
-    setRows((prev) => {
-      if (prev.some((row) => parseEmpDcode(row.emp_dcode) === empDcode)) {
-        toast.warning("Already in list.");
-        return prev;
-      }
-      nextRow = buildManualRow(empDcode, item);
-      const emptyIdx = prev.findIndex((row) => !parseEmpDcode(row.emp_dcode));
-      filled = true;
-      if (emptyIdx >= 0) {
-        targetIndex = emptyIdx;
-        return prev.map((row, i) => (i === emptyIdx ? nextRow : row));
-      }
-      targetIndex = prev.length;
-      return [...prev, nextRow];
-    });
-    if (filled && targetIndex >= 0 && nextRow) requestRowHours(targetIndex, nextRow);
-    if (filled) {
-      setFieldErrors((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const key of Object.keys(next)) {
-          if (next[key]?.blank) {
-            delete next[key];
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
+    if (rows.some((row) => parseEmpDcode(row.emp_dcode) === empDcode)) {
+      toast.warning("Already in list.");
+      return;
     }
+    const nextRow = buildManualRow(empDcode, item);
+    const emptyIdx = rows.findIndex((row) => !parseEmpDcode(row.emp_dcode));
+    const targetIndex = emptyIdx >= 0 ? emptyIdx : rows.length;
+    setRows((prev) => (emptyIdx >= 0 ? prev.map((row, i) => (i === emptyIdx ? nextRow : row)) : [...prev, nextRow]));
+    requestRowHours(targetIndex, nextRow);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const key of Object.keys(next)) {
+        if (next[key]?.blank) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
     setAddEmployeeCode("");
-  }, [existingCodes, buildManualRow, requestRowHours]);
+  }, [rows, existingCodes, buildManualRow, requestRowHours]);
 
   const handleSubmit = async (statusOverride = null) => {
     if (isView) return onClose?.();
@@ -519,13 +502,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
         }
         if (manualErr.in || manualErr.out) {
           setFieldErrors({ manual: manualErr });
-          toast.warning(
-            manualErr.out === "before_in"
-              ? "Out must be after In."
-              : manualErr.out === "after_cutoff"
-                ? `Out cannot be after next day ${NIGHT_SHIFT_FROM}.`
-                : "In and Out both required."
-          );
+          toast.warning(typeof manualErr.out === "string" ? `${outErrorText(manualErr.out)}.` : "In and Out both required.");
           return;
         }
         setFieldErrors({});
@@ -595,13 +572,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
           const firstErr = errors[firstKey];
           const first = rows[Number(firstKey)];
           const who = first?.emp_code ? ` for ${first.emp_code}` : "";
-          toast.warning(
-            firstErr?.out === "before_in"
-              ? `Out must be after In${who}.`
-              : firstErr?.out === "after_cutoff"
-                ? `Out cannot be after next day ${NIGHT_SHIFT_FROM}${who}.`
-                : `In and Out both required${who}.`
-          );
+          toast.warning(typeof firstErr?.out === "string" ? `${outErrorText(firstErr.out)}${who}.` : `In and Out both required${who}.`);
           return;
         }
         setFieldErrors({});
@@ -647,11 +618,9 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
           const n = Object.keys(errors).length;
           const firstErr = errors[Object.keys(errors)[0]];
           toast.warning(
-            firstErr?.out === "before_in"
-              ? `Out must be after In — fix ${n} highlighted row${n > 1 ? "s" : ""}.`
-              : firstErr?.out === "after_cutoff"
-                ? `Out max next day ${NIGHT_SHIFT_FROM} — fix ${n} highlighted row${n > 1 ? "s" : ""}.`
-                : `${n} employee${n > 1 ? "s" : ""} missing In/Out time — fill highlighted rows.`
+            typeof firstErr?.out === "string"
+              ? `${outErrorText(firstErr.out)} — fix ${n} highlighted row${n > 1 ? "s" : ""}.`
+              : `${n} employee${n > 1 ? "s" : ""} missing In/Out time — fill highlighted rows.`
           );
           return;
         }
@@ -1090,11 +1059,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
                   </div>
                   <div>
                     <FormLabel>Shift</FormLabel>
-                    <select value={manual.shift} disabled={fieldsLocked} onChange={(e) => setManual((p) => {
-                      const next = { ...p, shift: e.target.value };
-                      requestManualHours(next);
-                      return next;
-                    })} className={`${FIELD} mt-1`}>
+                    <select value={manual.shift} disabled={fieldsLocked} onChange={(e) => patchManual((p) => ({ ...p, shift: e.target.value }))} className={`${FIELD} mt-1`}>
                       {SHIFTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                     </select>
                   </div>
@@ -1103,11 +1068,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
                     <select
                       value={normalizeDayType(manual.day_type)}
                       disabled={fieldsLocked}
-                      onChange={(e) => setManual((p) => {
-                        const next = { ...p, day_type: normalizeDayType(e.target.value) };
-                        requestManualHours(next);
-                        return next;
-                      })}
+                      onChange={(e) => patchManual((p) => ({ ...p, day_type: normalizeDayType(e.target.value) }))}
                       className={`${FIELD} mt-1`}
                     >
                       {DAY_TYPES.map((item) => (
@@ -1128,14 +1089,10 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
                       max={date ? dateRangeForIn(date).max : undefined}
                       onChange={(e) => {
                         const v = e.target.value;
-                        setManual((p) => {
+                        patchManual((p) => {
                           const nextIn = normalizeInDateTime(v, date) || "";
-                          const nextOut = p.out
-                            ? normalizeOutDateTime(p.out, date, nextIn) || ""
-                            : "";
-                          const next = { ...p, in: nextIn, out: nextOut };
-                          requestManualHours(next);
-                          return next;
+                          const nextOut = p.out ? normalizeOutDateTime(p.out, date, nextIn) || "" : "";
+                          return { ...p, in: nextIn, out: nextOut };
                         });
                         if (String(v || "").trim()) {
                           setFieldErrors((prev) => {
@@ -1170,11 +1127,7 @@ export default function AttendanceDrawer({ open, mode = "add", record = null, on
                       max={date ? dateRangeForOut(date, manual.in).max : undefined}
                       onChange={(e) => {
                         const v = e.target.value;
-                        setManual((p) => {
-                          const next = { ...p, out: normalizeOutDateTime(v, date, p.in) || "" };
-                          requestManualHours(next);
-                          return next;
-                        });
+                        patchManual((p) => ({ ...p, out: normalizeOutDateTime(v, date, p.in) || "" }));
                         if (String(v || "").trim()) {
                           setFieldErrors((prev) => {
                             if (!prev.manual?.out) return prev;

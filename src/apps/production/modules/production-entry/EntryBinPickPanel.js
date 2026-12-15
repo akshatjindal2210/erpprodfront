@@ -6,7 +6,7 @@
  * Full-width rows only — Input before Target Qty, Output last. Hide if not needed.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef } from "react";
 import { toast } from "react-toastify";
 import SmartSelectInput from "@/ui/common/forms/SmartSelectInput";
 import { useInputSettings } from "@/platform/hooks/input/useInputSettings";
@@ -136,6 +136,7 @@ function BinFieldBlock({
   jc,
   machine,
   run_proc,
+  run_stage = null,
   excludeIds,
   saving,
   scanning,
@@ -155,23 +156,43 @@ function BinFieldBlock({
   /** Phone: single scan row (`part="scan"`) — avoid duplicate QR on Input/Output blocks. */
   showPicker = true,
 }) {
+  const excludeRef = useRef(excludeIds);
+  excludeRef.current = excludeIds;
+  const gweightRef = useRef(gweight);
+  gweightRef.current = gweight;
+
   const fetchBins = useCallback(
-    async ({ search = "" } = {}) => {
+    async ({ search = "", limit = 50 } = {}) => {
       if (!jc) return { data: [], total: 0 };
       const res = await entryService.getBinOptions({
         jc,
         machine,
         role,
         run_proc,
+        run_stage,
         search,
-        limit: 80,
+        limit: Math.min(80, Math.max(1, Number(limit) || 50)),
       });
       const raw = Array.isArray(res?.data) ? res.data : [];
-      const exclude = new Set((excludeIds || []).map((id) => Number(id)));
-      const data = raw.filter((r) => !exclude.has(Number(r.id)));
+      const exclude = new Set((excludeRef.current || []).map((id) => Number(id)));
+      const gw = Number(gweightRef.current);
+      const data = raw
+        .filter((r) => !exclude.has(Number(r.id)))
+        .map((r) => {
+          // Enrich dropdown kg from form gweight (API skips IMS for speed).
+          if (!(Number(r.qty) > 0) || !(gw > 0) || r.kg != null) return r;
+          const kg = qtyKg(gw, r.qty);
+          if (kg == null) return r;
+          const code = String(r.code || "").trim() || `BIN ${r.id}`;
+          return {
+            ...r,
+            kg,
+            label: r.group === "same_jc" ? `${code} · ${r.qty} · ${kg} kg` : r.label,
+          };
+        });
       return { data, total: data.length };
     },
-    [jc, machine, role, run_proc, excludeIds]
+    [jc, machine, role, run_proc, run_stage]
   );
 
   return (
@@ -251,6 +272,8 @@ export default function EntryBinPickPanel({
   jc,
   machine,
   run_proc,
+  run_stage = null,
+  prev_stage = null,
   onAddInput,
   onAddOutput,
   inputEnabled,
@@ -269,7 +292,7 @@ export default function EntryBinPickPanel({
   const pickInput = (bin) => {
     if (!inputEnabled) return;
     try {
-      assertTrayEligibleForPe(bin, { jc, role: "input", run_proc });
+      assertTrayEligibleForPe(bin, { jc, role: "input", run_proc, run_stage, prev_stage });
       assertBinFreeForJc(bin, jc, "input");
       assertStartBinHasQty(bin);
       onAddInput(bin);
@@ -282,7 +305,7 @@ export default function EntryBinPickPanel({
   const pickOutput = (bin) => {
     if (!outputEnabled) return;
     try {
-      assertTrayEligibleForPe(bin, { jc, role: "output", run_proc });
+      assertTrayEligibleForPe(bin, { jc, role: "output", run_proc, run_stage, prev_stage });
       assertBinFreeForJc(bin, jc, "output");
       onAddOutput(bin);
       if (isTransfer) setPhoneScanTarget("start_bin");
@@ -324,6 +347,7 @@ export default function EntryBinPickPanel({
           jc={jc}
           machine={machine}
           run_proc={run_proc}
+          run_stage={run_stage}
           excludeIds={inputBins.map((b) => b.id)}
           saving={saving}
           scanning={scanning}
@@ -352,6 +376,7 @@ export default function EntryBinPickPanel({
           jc={jc}
           machine={machine}
           run_proc={run_proc}
+          run_stage={run_stage}
           excludeIds={[...outputBins, ...inputBins].map((b) => b.id)}
           saving={saving}
           scanning={scanning}

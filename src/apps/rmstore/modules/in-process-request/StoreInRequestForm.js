@@ -7,7 +7,7 @@ import LaserScanField from "@/ui/common/scan/LaserScanField";
 import { OK_INPUT } from "@/ui/common/Constants";
 import { getScanInputPlaceholder } from "@/platform/utils/device/deviceScanSettings";
 
-/** Store In — Store Out jaisa scanned coil list (sirf coil + details). */
+/** Store In — scanned coil list matching Store Out, limited to coil and detail fields. */
 export default function StoreInRequestForm({
   readOnly = false,
   isEdit = false,

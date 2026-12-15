@@ -2,6 +2,8 @@
 export function isHotkeyTypingTarget(target) {
   if (!target?.tagName) return false;
   const tag = target.tagName;
+  // Row checkboxes / radios / buttons take no text — list keys (Ctrl+C, arrows) must still work.
+  if (tag === "INPUT" && ["checkbox", "radio", "button", "submit", "reset"].includes(String(target.type).toLowerCase())) return false;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   return !!target.isContentEditable;
 }

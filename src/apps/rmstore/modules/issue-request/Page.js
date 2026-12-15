@@ -863,19 +863,13 @@ export default function IssueRequestPage() {
                 : ["macname", "item_code", "rm_item_code", "issue_qty", "coil_count", "shift"],
               footerKey: "created_at",
             }}
+            onLoadMore={() => {
+              if (!loading && items.length < totalItems) setDisplayLimit((n) => n + 100);
+            }}
+            hasMore={items.length < totalItems}
+            totalItems={totalItems}
             {...tableHotkeyProps}
           />
-          {totalItems > displayLimit && (
-            <div className="border-t border-slate-200 px-3 py-2 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setDisplayLimit((n) => n + 100)}
-                className="text-[11px] font-bold uppercase text-indigo-600 hover:text-indigo-800"
-              >
-                Show more ({displayLimit}/{totalItems})
-              </button>
-            </div>
-          )}
         </div>
 
         <AppListFooter

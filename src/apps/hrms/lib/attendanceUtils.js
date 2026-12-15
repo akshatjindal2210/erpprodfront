@@ -16,8 +16,6 @@ export const LUNCH_AUTO_MINUTES = LUNCH_AUTO_HOURS * 60;
 
 /** ≥ this → Shift B (keep in sync with BE attendanceCommon.js) */
 export const NIGHT_SHIFT_FROM = "17:00";
-/** Default night Out when missing; early same-day ignore (BE) */
-export const NIGHT_SHIFT_END = "08:00";
 
 /** Day codes */
 export const DAY_TYPE_MASTER = {
@@ -66,7 +64,7 @@ function nextYmd(date) {
   return d ? dayjs(d).add(1, "day").format("YYYY-MM-DD") : "";
 }
 
-/** Out max = next day before next night start (NIGHT_SHIFT_FROM). Shift A same-day enforced on BE save. */
+/** Out max = next day NIGHT_SHIFT_FROM (both shifts; 24h+ work allowed). */
 export function outMaxDateTime(date) {
   const n = nextYmd(ymd(date));
   return n ? `${n}T${NIGHT_SHIFT_FROM}` : "";

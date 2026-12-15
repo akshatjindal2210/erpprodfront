@@ -247,6 +247,7 @@ export default function AuditComparisonModal({
   const [actionLoading, setActionLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [resultRejected, setResultRejected] = useState(false);
+  const [completeRemarks, setCompleteRemarks] = useState("");
   const singleLocation = Boolean(locationRow);
 
   const loadReport = useCallback(async () => {
@@ -285,6 +286,7 @@ export default function AuditComparisonModal({
     setLoading(true);
     setReport(null);
     setResultRejected(false);
+    setCompleteRemarks("");
 
     (async () => {
       try {
@@ -409,8 +411,20 @@ export default function AuditComparisonModal({
     ],
   );
 
+  /** Remark saved when the location was completed. */
+  const savedCompleteRemarks =
+    locationRow?.complete_remarks ??
+    locations.find((l) => Number(l.location_id) === Number(resolvedLocationId))?.complete_remarks ??
+    "";
+  /** Same rule as the backend: required on a difference (missing / extra) or a reject. */
+  const remarkRequired = (stats.notScanned || 0) + (stats.extra || 0) > 0 || resultRejected;
+
   const handleCompleteLocation = async () => {
     if (!resolvedAuditId || !resolvedLocationId || !canManage) return;
+    if (remarkRequired && !completeRemarks.trim()) {
+      toast.error("Add a remark — this location has a difference or is rejected.");
+      return;
+    }
     if (
       !window.confirm(
         `Mark location ${auditLocDisplay(locationRow?.location_no, locationRow) === "—" ? "" : auditLocDisplay(locationRow?.location_no, locationRow)} as Complete?\n\nStatus will update only — no inventory adjustment.`
@@ -424,6 +438,7 @@ export default function AuditComparisonModal({
         audit_id: Number(resolvedAuditId),
         location_id: Number(resolvedLocationId),
         result_rejected: resultRejected,
+        complete_remarks: completeRemarks.trim(),
       });
       if (!res?.success) throw new Error(res?.message || "Failed to complete location");
       toast.success(res.message || "Location marked Complete");
@@ -698,6 +713,28 @@ export default function AuditComparisonModal({
             showLocation={showLocationCol}
             totalMatched={stats.matched}
           />
+
+          {/* Complete remark — last in the drawer: editable before Complete, read-only after */}
+          {singleLocation && (showCompleteLocation || savedCompleteRemarks) && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                Complete remark {showCompleteLocation && remarkRequired && <span className="text-rose-600">*</span>}
+              </label>
+              {showCompleteLocation ? (
+                <textarea
+                  value={completeRemarks}
+                  onChange={(e) => setCompleteRemarks(e.target.value)}
+                  maxLength={1000}
+                  rows={3}
+                  disabled={actionLoading}
+                  placeholder={remarkRequired ? "Why is there a difference / reject?" : "Notes for this location"}
+                  className="w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60"
+                />
+              ) : (
+                <p className="whitespace-pre-wrap text-sm text-slate-700">{savedCompleteRemarks}</p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </Drawer>

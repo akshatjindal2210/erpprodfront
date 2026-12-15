@@ -20,20 +20,20 @@ Stock here means tray live qty (`ims_tray_master`: `aqty − mqty`).
 
 - [ ] Create entry with OK qty **100** and required bins.
 - [ ] `prod_entry` has `inbin`/`outbin`; live tray moves.
-- [ ] `prod_bin_tx_log` gets PE row(s) (`source=production_entry`, `PE#…|action=apply`).
+- [ ] `prod_bin_transaction_log` gets PE row(s) (`source=production_entry`, `sourceref`=PE#; note = plain remark only).
 - [ ] Editable register `prod_bin_transaction` **unchanged**.
 - [ ] Activity Logs show **create**; `datec` / `userc` set.
 
 ### b) Edit qty 100 → 80 → tray net −20
 
 - [ ] Edit OK to **80**; live stock −20 vs post-add.
-- [ ] `prod_bin_tx_log` gets PE delta (`action=reverse` for the −20).
+- [ ] `prod_bin_transaction_log` gets PE delta (negative aqty/mqty for the −20).
 - [ ] Activity Logs show **update**; `datee` / `usere` set.
 
 ### c) Edit qty 100 → 150 → tray +50
 
 - [ ] Live stock +50 vs post-add.
-- [ ] `prod_bin_tx_log` gets PE delta (`action=apply` for the +50).
+- [ ] `prod_bin_transaction_log` gets PE delta (positive aqty/mqty for the +50).
 
 ### d) Edit only date/time
 

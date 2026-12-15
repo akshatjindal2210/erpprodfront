@@ -12,7 +12,7 @@ import { ENG_MODULES } from "@/apps/engineering/lib/config/modules";
 import { helperPerms } from "@/apps/engineering/lib/helpers/helperPerms";
 import { primeItemMasterService, primeItemMasterHelpers } from "@/apps/engineering/lib/services/primeItemMaster";
 import { finishProcessMasterService, finishProcessMasterHelpers } from "@/apps/engineering/lib/services/finishProcessMaster";
-import ProcessStagesBlock, { SELECT_H, asList, createNewStage, stagesFromJson, normalizeRmItems, stampItemRmOnStages, fetchRmSelectable, processFlags, allMcOption, hasEndProcess } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
+import ProcessStagesBlock, { SELECT_H, asList, createNewStage, stagesFromJson, normalizeRmItems, stampItemRmOnStages, fetchEngSettings, processFlags, allMcOption, hasEndProcess } from "@/apps/engineering/modules/process-mapping/ProcessStagesBlock";
 import ProcessMappingView from "@/apps/engineering/modules/process-mapping/ProcessMappingView";
 import ProcessItemHeader from "@/apps/engineering/modules/process-mapping/ProcessItemHeader";
 import { ItemProcessApprovalPanel, ItemProcessDrawerFooter, ItemProcessEditBanner, ItemProcessViewMeta, itemProcessDrawerTitle, persistItemProcessPlan, useItemProcessDrawerMode } from "@/apps/engineering/modules/process-mapping/itemProcessDrawerHelpers";
@@ -82,6 +82,8 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   const [primeConnectingId, setPrimeConnectingId] = useState(null);
   const [primeConnectingName, setPrimeConnectingName] = useState("");
   const [rmSelectable, setRmSelectable] = useState(null);
+  /** Setting `eng_repeat_mid_process`: a MID process may be picked in more than one stage. */
+  const [repeatMid, setRepeatMid] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeSubmit, setActiveSubmit] = useState(null);
   const [draftApproved, setDraftApproved] = useState(false);
@@ -177,7 +179,11 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    fetchRmSelectable().then((v) => alive && setRmSelectable(v));
+    fetchEngSettings().then((v) => {
+      if (!alive) return;
+      setRmSelectable(v.rmSelectable);
+      setRepeatMid(v.repeatMid);
+    });
     return () => { alive = false; };
   }, [open]);
 
@@ -553,6 +559,7 @@ export default function ItemProcessModal({ kind, open, onClose, onSuccess, editD
                     processSelectMode="tags"
                     processFilters={c.processFilters}
                     reservedIds={reservedIds}
+                    repeatMid={repeatMid}
                     readOnly={!itemDcode}
                     {...(hasTrailing
                       ? {

@@ -191,6 +191,7 @@ export const inProcessRequestService = {
 
   /** Distinct reasons used before — powers the reason suggest field. */
   getReasons: (params = {}) => api(E.REASONS, { method: "POST", body: params }),
+  /** Root card from a scan: { code } (machine / bin / coil / root card QR) or { jc } picked from a machine list. */
 
   /** Approved store-in requests waiting to be processed on Store In. */
   getPendingStoreIn: (perms) => api(E.PENDING_STORE_IN, { method: "POST", body: { ...perms } }),

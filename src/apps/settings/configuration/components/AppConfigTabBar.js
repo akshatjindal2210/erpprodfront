@@ -2,7 +2,7 @@
 
 import { APP_CONFIG_TABS } from "@/apps/settings/configuration/config/appConfigTabsRegistry";
 
-/** Bordered tabs — active wala content se juda dikhe. */
+/** Bordered tabs visually connect the active tab to its content. */
 export default function AppConfigTabBar({ activeId, onSelect }) {
   return (
     <div className="shrink-0 bg-slate-50 border-b border-slate-300 px-3 md:px-4 pt-2">

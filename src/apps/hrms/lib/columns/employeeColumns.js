@@ -1,13 +1,35 @@
-import { hrmsApproveCell, hrmsEmpCodeCell, hrmsEmpty, hrmsMachineSyncCell, hrmsNameCell, hrmsTimeCell } from "./hrmsListCells";
+import { hrmsApproveCell, hrmsEmpCodeCell, hrmsEmpty, hrmsNameCell, hrmsTimeCell } from "./hrmsListCells";
+import EmployeePhotoThumb from "@/apps/hrms/modules/employee/EmployeePhotoThumb";
 
 export const EMPLOYEE_HEADERS = [
   ["Emp Code", "emp_code", hrmsEmpCodeCell, { fixed: true, width: "100px" }],
+  [
+    "Photo",
+    "photo",
+    (_, row) => <EmployeePhotoThumb row={row} />,
+    {
+      width: "34px", // table stretches columns on wide screens → ~50px there, so the photo sits with little side space
+      cellClass: "!p-0 align-middle",
+      sortable: false,
+      copyValue: () => "",
+      export: false,
+      // Card view title: photo + code + name.
+      cardRender: (_, row) => (
+        <span className="flex items-center gap-3 min-w-0">
+          <EmployeePhotoThumb row={row} variant="card" />
+          <span className="min-w-0">
+            <span className="block font-mono text-indigo-600 text-xs">{row?.emp_code || "—"}</span>
+            <span className="block text-sm font-black text-slate-800">{row?.emp_name || "—"}</span>
+          </span>
+        </span>
+      ),
+    },
+  ],
   ["Name", "emp_name", hrmsNameCell, { width: "160px" }],
   ["Department", "deptname", hrmsEmpty, { width: "160px" }],
   ["Branch", "brcode", hrmsEmpty, { width: "80px" }],
   ["In Time", "emp_intime_display", hrmsTimeCell, { width: "90px" }],
   ["Out Time", "emp_outtime_display", hrmsTimeCell, { width: "90px" }],
-  ["Machine", "machine_sync_display", hrmsMachineSyncCell, { width: "100px" }],
   ["Status", "pauthorise", hrmsApproveCell, { width: "110px" }],
   ["OT Allow", "ot_allow", hrmsEmpty, { width: "80px" }],
 ];

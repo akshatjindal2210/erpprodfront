@@ -1,6 +1,6 @@
 /**
  * Production Entry bins — split OK qty, validate, save id:qty on entry, build live bin_flow.
- * Backend apply/reverse appends PE rows to prod_bin_tx_log (source=production_entry, sourceref=PE).
+ * Backend apply/reverse appends PE rows to prod_bin_transaction_log (source=production_entry, sourceref=PE).
  */
 
 function normBins(bins) {
@@ -203,12 +203,19 @@ function jcNorm(v) {
     .toUpperCase();
 }
 
-/** Mirror backend: Output = Free | same JC+run; Input = same JC + next_proc. */
-export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } = {}) {
+/**
+ * Mirror backend: Output = Free | same JC+run; Input = same JC + next_proc.
+ * `run_stage` = current stage; `prev_stage` = route step before it (input bins come from there).
+ * A process may repeat in another stage: when the bin and the run both know the stage, it must match too.
+ */
+export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc, run_stage = null, prev_stage = null } = {}) {
   const code = String(bin?.code || "").trim() || "Bin";
   const want = String(jc || "").trim();
   const side = String(role || "output").toLowerCase() === "input" ? "input" : "output";
   const run = Number(run_proc);
+  const runStage = Number(run_stage) > 0 ? Number(run_stage) : null;
+  const prevStage = Number(prev_stage) > 0 ? Number(prev_stage) : null;
+  const binStage = Number(bin?.run_stage) > 0 ? Number(bin.run_stage) : null;
   const hold = String(bin?.pjobcardno || "").trim();
   const qty = Number(bin?.live ?? bin?.qty) || 0;
   const trayRun = Number(bin?.run_proc);
@@ -224,6 +231,9 @@ export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } =
     if (trayNext > 0 && trayNext !== run) {
       throw new Error(`${code} stock is for next process ${trayNext}, not current run ${run}.`);
     }
+    if (trayNext > 0 && prevStage && binStage && binStage !== prevStage) {
+      throw new Error(`${code} stock is from Stage ${binStage}; Stage ${runStage} takes stock from Stage ${prevStage}.`);
+    }
     if (!(trayNext > 0) && trayRun > 0 && trayRun !== run) {
       throw new Error(`${code} run process (${trayRun}) does not feed current process ${run}.`);
     }
@@ -236,6 +246,9 @@ export function assertTrayEligibleForPe(bin, { jc, role = "output", run_proc } =
   if (hold && want && jcNorm(hold) === jcNorm(want)) {
     if (trayRun > 0 && trayRun !== run) {
       throw new Error(`${code} is for run process ${trayRun}, not ${run}. Pick a free or matching Output bin.`);
+    }
+    if (trayRun === run && runStage && binStage && binStage !== runStage) {
+      throw new Error(`${code} is for Stage ${binStage}, not current Stage ${runStage}. Pick a free or matching Output bin.`);
     }
     return;
   }

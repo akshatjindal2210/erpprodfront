@@ -10,7 +10,7 @@ const LABEL_BASE =
 /** Shared label fallback */
 export const LIST_PAGE_SEARCH_LABEL_CLASS = `${LABEL_BASE} text-slate-500`;
 
-/** Quick filter — screen par loaded rows filter (warm accent) */
+/** Quick filter — filters rows currently loaded on screen (warm accent). */
 export const LIST_PAGE_FILTER_QUICK_LABEL_CLASS = `${LABEL_BASE} text-indigo-700`;
 
 /** Server filter — date / dropdown / Search button (cool accent) */

@@ -9,6 +9,7 @@ import { IprRequestTypeCell, isIprRejectionRow } from "@/apps/rmstore/modules/in
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import InProcessRequestModal from "@/apps/rmstore/modules/in-process-request/InProcessRequestModal";
+import RootCardScanModal from "@/apps/production/modules/production-entry/RootCardScanModal";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
@@ -279,6 +280,7 @@ export default function InProcessRequestPage() {
   const [displayLimit, setDisplayLimit] = useState(100);
   const [selected, setSelected] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [rootCardOpen, setRootCardOpen] = useState(false);
   const [modalMode, setModalMode] = useState("add");
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
@@ -1015,8 +1017,13 @@ export default function InProcessRequestPage() {
         onSuccess={fetchRows}
         editData={editItem}
         mode={modalMode}
+        onGenerateRootCard={() => {
+          setModalOpen(false);
+          setRootCardOpen(true);
+        }}
       />
 
+      <RootCardScanModal open={rootCardOpen} onClose={() => setRootCardOpen(false)} onBack={openBlankNew} />
       <DeleteModal
         item={deleteItem}
         onClose={() => setDeleteItem(null)}

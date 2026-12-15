@@ -4,6 +4,7 @@ import { Users } from "lucide-react";
 import GlobalDetailModal from "@/ui/common/modals/GlobalDetailModal";
 import { MasterDetailBody, MasterDetailGrid, MasterDetailHero, MasterDetailKV, MasterDetailMetrics, MasterDetailSection, MasterDetailStatusRow } from "@/apps/ims/modules/master/MasterDetailLayout";
 import { hrmsApproveCell } from "@/apps/hrms/lib/columns/hrmsListCells";
+import EmployeePhotoThumb from "@/apps/hrms/modules/employee/EmployeePhotoThumb";
 
 function displayValue(value) {
   if (value == null || value === "") return "—";
@@ -26,12 +27,17 @@ export default function EmployeeDetailModal({ open, record, onClose }) {
   return (
     <GlobalDetailModal open={open} onClose={onClose} title="Employee Details" icon={Users} size="wide">
       <MasterDetailBody>
-        <MasterDetailHero
-          eyebrow="Employee master"
-          icon={Users}
-          title={name === "—" ? code : name}
-          badge={code !== "—" ? code : null}
-        />
+        <div className="flex items-start gap-4">
+          <EmployeePhotoThumb row={record} variant="view" />
+          <div className="min-w-0 flex-1">
+            <MasterDetailHero
+              eyebrow="Employee master"
+              icon={Users}
+              title={name === "—" ? code : name}
+              badge={code !== "—" ? code : null}
+            />
+          </div>
+        </div>
 
         <MasterDetailSection label="Organization" tone="white">
           <span>{displayValue(record.deptname)}</span>

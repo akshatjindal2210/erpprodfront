@@ -121,6 +121,8 @@ export default function PackingDeviationDrawer({ open, onClose, packingRow, onSu
     }
   };
 
+  const shortageTriple = `${pairQty(limitInfo?.shortage_qty, limitInfo?.shortage_balance_qty)} / ${fmtQty(limitInfo?.shortage_deviation_qty ?? 0)}`;
+
   const shortBy = Number(limitInfo?.excess_qty) || 0;
   const withinLimit = limitInfo && limitInfo.ok === true;
 
@@ -170,8 +172,8 @@ export default function PackingDeviationDrawer({ open, onClose, packingRow, onSu
             <div className="flex items-start gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-lg">
               <p className="text-[11px] text-amber-700 font-medium leading-normal">
                 Short by <span className="font-bold tabular-nums">{fmtQty(shortBy)}</span>
-                {" · "}Schedule {pairQty(limitInfo?.schedule_qty, limitInfo?.schedule_balance_qty)} · Shortage{" "}
-                {pairQty(limitInfo?.shortage_buffer_qty ?? limitInfo?.base_qty, limitInfo?.shortage_balance_qty)}
+                {" · "}Schedule {pairQty(limitInfo?.schedule_qty, limitInfo?.schedule_balance_qty)} · Shortage / Deviation{" "}
+                {shortageTriple}
                 {" · "}FG / Reorder {pairQty(limitInfo?.fg_stock_qty ?? limitInfo?.in_hand_qty, limitInfo?.reorder_qty)}
                 {" · "}Used {fmtQty(limitInfo?.month_used_qty)} · Batch {fmtQty(limitInfo?.requested_qty)} · Allowed{" "}
                 {fmtQty(limitInfo?.allowed_limit)}
@@ -255,10 +257,10 @@ export default function PackingDeviationDrawer({ open, onClose, packingRow, onSu
               />
             </div>
             <div>
-              <FormLabel>Shortage / Balance Qty</FormLabel>
+              <FormLabel>Shortage / Balance / Deviation</FormLabel>
               <input
                 type="text"
-                value={pairQty(limitInfo?.shortage_buffer_qty ?? limitInfo?.base_qty, limitInfo?.shortage_balance_qty)}
+                value={shortageTriple}
                 readOnly
                 disabled
                 tabIndex={-1}

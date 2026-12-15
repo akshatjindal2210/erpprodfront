@@ -150,7 +150,7 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
       </button>
     </span>
   ) : isView || isEdit ? (
-    `${TITLES[action] || "Register"}${editItem.pjobcardno ? ` · ${editItem.pjobcardno}` : ""} · 1 line(s)${isEdit ? " — remark change karo, Update" : ""}`
+    `${TITLES[action] || "Register"}${editItem.pjobcardno ? ` · ${editItem.pjobcardno}` : ""} · 1 line(s)${isEdit ? " — change the remark, then Update" : ""}`
   ) : (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
       <span className="uppercase tracking-tight font-bold">

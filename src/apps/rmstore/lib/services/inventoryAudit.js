@@ -24,10 +24,10 @@ export const inventoryAuditService = {
         result_rejected: Boolean(result_rejected),
       },
     }),
-  completeLocation: ({ audit_id, location_id, result_rejected = false }) =>
+  completeLocation: ({ audit_id, location_id, result_rejected = false, complete_remarks = "" }) =>
     api(ENDPOINTS.INVENTORY_AUDIT.COMPLETE_LOCATION, {
       method: "POST",
-      body: { audit_id, location_id, result_rejected: Boolean(result_rejected) },
+      body: { audit_id, location_id, result_rejected: Boolean(result_rejected), complete_remarks },
     }),
   getScores: (audit_id) => api(ENDPOINTS.INVENTORY_AUDIT.SCORES, { method: "POST", body: { audit_id } }),
   reopenLocation: (data) => api(ENDPOINTS.INVENTORY_AUDIT.REOPEN_LOCATION, { method: "POST", body: data }),

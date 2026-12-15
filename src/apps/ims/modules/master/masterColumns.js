@@ -86,7 +86,7 @@ function renderPendingLooseBoxes(v, row) {
 
   const count = Number(v) || 0;
   const looseQty = parseFloat(row?.loose_box_qty || 0);
-  // Agar per item loose qty 1 box ki calculation ke liye hai, toh count * looseQty
+  // When looseQty is the per-box quantity, total loose quantity = box count × looseQty.
   const totalLooseQty = count * looseQty; 
 
   return (
