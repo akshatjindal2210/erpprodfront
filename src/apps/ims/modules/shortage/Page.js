@@ -29,10 +29,9 @@ import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
-import { SCHEDULE_REPORT_FILTER, SCHEDULE_REPORT_FILTER_OPTIONS } from "@/apps/ims/modules/schedule-planning/schedulePlanStatus";
-import { MONTH_FILTER_OPTIONS } from "@/apps/ims/modules/schedule-planning/schedulePlanningColumns";
+import { SCHEDULE_REPORT_FILTER } from "@/apps/ims/modules/schedule-planning/schedulePlanStatus";
 import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
-import { resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
+import { clampMonthFieldRange, resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
 import { SHORTAGE_PAGE_TABS, buildShortageMasterHeaders, buildShortageItemWiseHeaders, formatShortageMonthDate, shortageYearMonthKey, shortageMasterSearchParts, shortageItemWiseSearchParts } from "@/apps/ims/modules/shortage/shortageColumns";
 import { SHORTAGE_STATUS, canCancelShortage, shortageStatusOf } from "@/apps/ims/modules/shortage/shortageStatus";
 
@@ -96,8 +95,39 @@ const ROW_LEGEND = [
   { label: "Approved", barColor: "#ffffff" },
 ];
 
+/**
+ * Report filter: Default · Month (Month + Year, any year) · Date (From → To, inside the selected FY).
+ * Month builds its own range (see buildShortageListFilters); Date sends reportType "custom" with dates only.
+ */
+const REPORT_MODE = { DEFAULT: SCHEDULE_REPORT_FILTER.DEFAULT, MONTH: "month", DATE: "date" };
+const REPORT_MODE_OPTIONS = [
+  { value: REPORT_MODE.DEFAULT, label: "Default" },
+  { value: REPORT_MODE.MONTH, label: "Month" },
+  { value: REPORT_MODE.DATE, label: "Date" },
+];
+
+/** January … December (value = month number). */
+const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: dayjs().month(i).format("MMMM") }));
+/** Years from 2010 up to the current year, newest first — a new year is added on its own (2027 from 1 Jan 2027). */
+const FIRST_YEAR = 2010;
+const YEAR_OPTIONS = Array.from({ length: dayjs().year() - FIRST_YEAR + 1 }, (_, i) => {
+  const y = String(dayjs().year() - i);
+  return { value: y, label: y };
+});
+const CURRENT_MONTH = String(dayjs().month() + 1);
+const CURRENT_YEAR = String(dayjs().year());
+
+/** First → last day of month/year (YYYY-MM-DD). */
+function monthYearRange(month, year) {
+  const start = dayjs(`${year}-${String(month).padStart(2, "0")}-01`);
+  return start.isValid() ? { from: start.format("YYYY-MM-DD"), to: start.endOf("month").format("YYYY-MM-DD") } : null;
+}
+
 const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => {
-  const { from, to } = resolveShortageListDateRange(params, getSelectedFinancialYear().name, viewBounds);
+  const monthRange = params.reportMode === REPORT_MODE.MONTH ? monthYearRange(params.month, params.year) : null;
+  const { from, to } = monthRange
+    ? clampMonthFieldRange(monthRange, viewBounds)
+    : resolveShortageListDateRange(params, getSelectedFinancialYear().name, viewBounds);
   const grpname = String(groupName || "").trim();
   return {
     ...(params.type !== "all" && { type: params.type }),
@@ -122,7 +152,7 @@ export default function ShortagePage({
   const [viewMode, handleViewMode] = useViewMode();
   const [pageTab, setPageTab] = useState(DEFAULT_PAGE_TAB);
   const [itemWiseItemdcodeFilter, setItemWiseItemdcodeFilter] = useState(null);
-  const [draftReportType, setDraftReportType] = useState(SCHEDULE_REPORT_FILTER.DEFAULT);
+  const [draftReportType, setDraftReportType] = useState(REPORT_MODE.DEFAULT);
   const [selected, setSelected] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
@@ -164,9 +194,11 @@ export default function ShortagePage({
       status: "pending", // Master opens Action Pending
       action: DEFAULT_MASTER_ACTION, // Action: All | Pending Approve | Rejected
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
+      reportMode: REPORT_MODE.DEFAULT,
       fromDate: "",
       toDate: "",
       month: "all",
+      year: "",
     },
   });
 
@@ -206,13 +238,15 @@ export default function ShortagePage({
     void fetchMasterRows();
   }, [fetchRows, fetchMasterRows]);
 
-  const isCustomReport = String(draftReportType) === SCHEDULE_REPORT_FILTER.CUSTOM;
+  const isMonthReport = draftReportType === REPORT_MODE.MONTH;
+  const isDateReport = draftReportType === REPORT_MODE.DATE;
+
 
   const handleReset = () => {
     // Stay on the current tab: Master → Action Pending; Item-wise → All Status.
     const onMaster = pageTab === "master";
     setTempSearch("");
-    setDraftReportType(SCHEDULE_REPORT_FILTER.DEFAULT);
+    setDraftReportType(REPORT_MODE.DEFAULT);
     setItemWiseItemdcodeFilter(null);
     setSelected(null);
     setParams((prev) => ({
@@ -221,9 +255,11 @@ export default function ShortagePage({
       status: onMaster ? "pending" : DEFAULT_ITEM_WISE_STATUS,
       action: DEFAULT_MASTER_ACTION,
       reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
+      reportMode: REPORT_MODE.DEFAULT,
       fromDate: "",
       toDate: "",
       month: "all",
+      year: "",
       sortKey: onMaster ? "year_month" : "id",
       sortDir: "desc",
     }));
@@ -255,19 +291,22 @@ export default function ShortagePage({
           }]
         : []),
       { label: "Type", key: "typeFilter", value: params.type, options: TYPE_FILTER_OPTIONS, ...compact("md:w-[7rem]") },
-      { label: "Report", key: "reportType", value: draftReportType, options: SCHEDULE_REPORT_FILTER_OPTIONS, preserveOrder: false, ...compact("md:w-[6.25rem]") },
+      { label: "Report", key: "reportType", value: draftReportType, options: REPORT_MODE_OPTIONS, preserveOrder: true, ...compact("md:w-[6.25rem]") },
     ];
-    if (isCustomReport) {
-      filters.push({ label: "Month", key: "month", value: params.month ?? "all", options: MONTH_FILTER_OPTIONS, preserveOrder: true, ...compact("md:w-[7.5rem]") });
+    if (isMonthReport) {
+      filters.push(
+        { label: "Month", key: "month", value: params.month && params.month !== "all" ? params.month : CURRENT_MONTH, options: MONTH_OPTIONS, preserveOrder: true, ...compact("md:w-[8rem]") },
+        { label: "Year", key: "year", value: params.year || CURRENT_YEAR, options: YEAR_OPTIONS, preserveOrder: true, ...compact("md:w-[5.5rem]") }
+      );
     }
     return filters;
-  }, [params.type, params.status, params.action, params.month, draftReportType, isCustomReport, isMasterTab]);
+  }, [params.type, params.status, params.action, params.month, params.year, draftReportType, isMonthReport, isMasterTab]);
 
   const extraFiltersBeforeDate = useMemo(() => {
     const keys = ["typeFilter", "approvedStatus", "actionFilter", "reportType"];
-    if (isCustomReport) keys.push("month");
+    if (isMonthReport) keys.push("month", "year");
     return keys;
-  }, [isCustomReport]);
+  }, [isMonthReport]);
 
   const drillToItemWise = useCallback((masterRow, { keepStatus } = {}) => {
     const code = masterRow?.itemdcode;
@@ -277,11 +316,13 @@ export default function ShortagePage({
     if (/^\d{4}-\d{2}$/.test(ym)) {
       const from = `${ym}-01`;
       const to = dayjs(from).endOf("month").format("YYYY-MM-DD");
-      setDraftReportType(SCHEDULE_REPORT_FILTER.CUSTOM);
+      setDraftReportType(REPORT_MODE.DATE);
       setParams((prev) => ({
         ...prev,
         reportType: SCHEDULE_REPORT_FILTER.CUSTOM,
+        reportMode: REPORT_MODE.DATE,
         month: "all",
+        year: "",
         fromDate: from,
         toDate: to,
         // keepStatus: carry the master Action into Item-wise (Rejected → Rejected; Approved → Pending).
@@ -602,9 +643,9 @@ export default function ShortagePage({
         <ListPageFilterStrip>
           <DateRangeFilter
             key={draftReportType}
-            showDate={isCustomReport}
-            fromDate={isCustomReport ? (params.fromDate ?? "") : ""}
-            toDate={isCustomReport ? (params.toDate ?? "") : ""}
+            showDate={isDateReport}
+            fromDate={isDateReport ? (params.fromDate ?? "") : ""}
+            toDate={isDateReport ? (params.toDate ?? "") : ""}
             extraFilters={extraFilters}
             extraFiltersBeforeDate={extraFiltersBeforeDate}
             applyOnSearchEnter={false}
@@ -623,13 +664,15 @@ export default function ShortagePage({
                 return;
               }
               if (key === "reportType") {
-                const next = value ?? SCHEDULE_REPORT_FILTER.DEFAULT;
+                const next = value ?? REPORT_MODE.DEFAULT;
                 setDraftReportType(next);
-                if (next === SCHEDULE_REPORT_FILTER.DEFAULT) {
+                if (next === REPORT_MODE.DEFAULT) {
                   setParams((prev) => ({
                     ...prev,
                     reportType: SCHEDULE_REPORT_FILTER.DEFAULT,
+                    reportMode: REPORT_MODE.DEFAULT,
                     month: "all",
+                    year: "",
                     fromDate: "",
                     toDate: "",
                   }));
@@ -647,29 +690,32 @@ export default function ShortagePage({
                 }));
                 return;
               }
-              const reportType = data.reportType ?? SCHEDULE_REPORT_FILTER.DEFAULT;
-              const isCustom = reportType === SCHEDULE_REPORT_FILTER.CUSTOM;
-              const month = data.month ?? "all";
-              const fromDate = data.fromDate || "";
-              const toDate = data.toDate || "";
-              const hasMonth = month && String(month).toLowerCase() !== "all";
-              const hasDate = Boolean(fromDate.trim()) || Boolean(toDate.trim());
+              const mode = data.reportType ?? REPORT_MODE.DEFAULT;
+              const month = data.month && data.month !== "all" ? data.month : CURRENT_MONTH;
+              const year = data.year || CURRENT_YEAR;
+              const fromDate = String(data.fromDate || "").trim();
+              const toDate = String(data.toDate || "").trim();
 
-              if (isCustom && !hasMonth && !hasDate) {
-                toast.warning("Custom report: select Month or Date (From/To), or both.");
+              if (mode === REPORT_MODE.DATE && !fromDate && !toDate) {
+                toast.warning("Select From or To date.");
                 return;
               }
 
-              setDraftReportType(reportType);
+              // Month → that month of that year · Date → From/To only · Default → default range.
+              const range =
+                mode === REPORT_MODE.MONTH
+                  ? { reportType: SCHEDULE_REPORT_FILTER.CUSTOM, reportMode: mode, month, year, fromDate: "", toDate: "" }
+                  : mode === REPORT_MODE.DATE
+                    ? { reportType: SCHEDULE_REPORT_FILTER.CUSTOM, reportMode: mode, month: "all", year: "", fromDate, toDate }
+                    : { reportType: SCHEDULE_REPORT_FILTER.DEFAULT, reportMode: mode, month: "all", year: "", fromDate: "", toDate: "" };
+
+              setDraftReportType(mode);
               setParams((prev) => ({
                 ...prev,
-                reportType,
+                ...range,
                 type: data.typeFilter || prev.type,
                 status: data.approvedStatus || prev.status,
                 action: data.actionFilter || prev.action,
-                ...(isCustom
-                  ? { month, fromDate: hasDate ? fromDate : "", toDate: hasDate ? toDate : "" }
-                  : { month: "all", fromDate: "", toDate: "" }),
               }));
             }}
             onReset={handleReset}

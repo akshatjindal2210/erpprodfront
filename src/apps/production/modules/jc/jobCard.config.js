@@ -8,6 +8,12 @@
 export const SHIFT_HOURS = 8;
 
 /**
+ * Register list default span when From/To empty and can_view_days is unlimited.
+ * Keep in sync with backend/src/apps/production/modules/jc/jobCard.config.js.
+ */
+export const JC_REGISTER_DEFAULT_DAYS = 90;
+
+/**
  * Required Qty (KG) — same formula as backend `issueQtyKg` (Maintain Job Card + RM Store).
  * Keep ISSUE_QTY_EXTRA_PCT in sync with backend/src/apps/production/modules/jc/jobCard.config.js.
  */

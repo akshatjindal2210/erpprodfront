@@ -140,7 +140,7 @@ const ToolingTab = forwardRef(function ToolingTab(
           emptySubMessage={
             list.error
               ? `${list.error} — use the refresh button to try again.`
-              : "From prod_job_card — Pending: tooling not decided; Register: Yes/No saved with remark."
+              : "From accepted shortage (prod_jc) — Pending: tooling not decided; Register: Yes/No saved with remark."
           }
         />
       </div>

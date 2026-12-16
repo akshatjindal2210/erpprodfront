@@ -108,10 +108,15 @@ export const RM_AVAILABLE_COL = [
   { width: "120px", align: "right", copyValue: (row) => rmKgText(row.rm_available_kg) ?? "—" },
 ];
 
-/** One RM column from API `rm_details` — several RM shown comma-separated, same order in both columns. */
-function rmDetailCol(label, key, cls, width) {
-  const textOf = (row) => (row.rm_details || []).map((r) => r[key] || "—").join(", ") || "—";
-  return [label, `rm_details_${key}`, (_, row) => {
+/**
+ * RM column from API `rm_details` (priority 1 first).
+ * all = false → priority-1 RM only · all = true → every RM, comma-separated;
+ * qty = true adds each RM's store qty: "W10A15.20 (2,095)".
+ */
+function rmDetailCol(label, key, cls, width, all = false, qty = false) {
+  const withQty = (r) => `${r[key] || "—"}${qty && rmKgText(r.qty_kg) != null ? ` (${rmKgText(r.qty_kg)})` : ""}`;
+  const textOf = (row) => (all ? (row.rm_details || []).map(withQty).join(", ") : row.rm_details?.[0]?.[key]) || "—";
+  return [label, `rm_details_${all ? "all_" : ""}${key}`, (_, row) => {
     const text = textOf(row);
     if (text === "—") return <span className="text-slate-400 text-[10px]">—</span>;
     return <span className={`text-[10px] truncate block ${cls}`} title={text}>{text}</span>;
@@ -120,6 +125,8 @@ function rmDetailCol(label, key, cls, width) {
 
 export const RM_CODE_COL = rmDetailCol("RM Item", "rm_item_code", "font-bold text-slate-800 uppercase", "130px");
 export const RM_DESC_COL = rmDetailCol("RM Description", "rm_item_desc", "text-slate-500 italic", "220px");
+export const RM_ALL_CODE_COL = rmDetailCol("All RM Items (Qty)", "rm_item_code", "font-bold text-slate-800 uppercase", "220px", true, true);
+export const RM_ALL_DESC_COL = rmDetailCol("All RM Description", "rm_item_desc", "text-slate-500 italic", "300px", true, true);
 
 /** Plain text cell with tooltip, e.g. text("text-slate-500 italic"). */
 function text(cls) {
@@ -279,7 +286,7 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
       </button>
     ), { width: "40px", align: "center", sortable: false, excludeCopy: true }],
     ["Prime Item", "prime_item_code", (v) => <span className="font-bold text-slate-800 uppercase text-[11px]">{v || "—"}</span>, { width: "150px" }],
-    ["Description", "prime_item_desc", text("text-slate-500 italic"), { width: "220px" }],
+    ["Item Description", "prime_item_desc", text("text-slate-500 italic"), { width: "220px" }],
     ["Items (Qty)", "items_summary", (_, row) => (
       <div className="flex flex-wrap gap-1 py-0.5">
         {shortageEntryTags(row).map((e) => (
@@ -360,7 +367,7 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     headers = [jobCardNo, prime, qty];
     if (showRm) headers.push(rmJobCard);
     if (showTooling) headers.push(toolingJobCard);
-    headers.push(RM_CODE_COL, RM_DESC_COL, RM_REQUIRED_COL, RM_AVAILABLE_COL, desc, items, status);
+    headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, RM_CODE_COL, RM_DESC_COL, status, items, desc, RM_ALL_CODE_COL, RM_ALL_DESC_COL);
   } else {
     headers = showRm
       ? [expand, prime, desc, rm, qty, weight, status]

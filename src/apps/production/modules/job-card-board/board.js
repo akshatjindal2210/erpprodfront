@@ -76,7 +76,7 @@ export function resolvePlanLineDocno(card) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** prod_jc.docno (history / rare JC links only — Planning writes use plan line). */
+/** mjcnew.docno (history / rare JC links only — Planning writes use plan line). */
 export function resolveJobCardDocno(card) {
   const n = Number(card?.docno ?? card?.job_card_docno);
   return Number.isFinite(n) && n > 0 ? n : null;

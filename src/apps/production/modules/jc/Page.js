@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
 import { RefreshCw, ClipboardList, Loader2, Edit3, CheckCircle, CheckCircle2, Check, Shield, XCircle, MessageSquareQuote, History, GitMerge, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
+import dayjs from "dayjs";
 
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { ROUTES } from "@/apps/production/lib/utils/routes";
@@ -20,6 +21,7 @@ import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
 import AppListFooter from "@/ui/common/list/listPageFooter";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
+import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import ActionButton from "@/ui/primitives/ActionButton";
 import DataTable from "@/ui/primitives/DataTable";
 import Drawer from "@/ui/primitives/Drawer";
@@ -30,10 +32,12 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
+import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
+import { fullRangeInIndianFy, resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
-import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_CODE_COL, RM_DESC_COL, rmSearchParts, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
+import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_CODE_COL, RM_DESC_COL, RM_ALL_CODE_COL, RM_ALL_DESC_COL, rmSearchParts, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
@@ -42,7 +46,7 @@ import { formatProductionDuration, displayDurationSeconds, sumShownTimeSeconds, 
 import JobCardActivityDrawer from "@/apps/production/modules/jc/JobCardActivityDrawer";
 import MergeBreakdown, { MergeSummary } from "@/apps/production/modules/jc/MergeBreakdown";
 import { JOB_CARD_DRAWER_MAX_WIDTH, JOB_CARD_PLAN_RM_EMPTY_EDIT, JOB_CARD_PLAN_RM_EMPTY_VIEW, JOB_CARD_PLAN_TH, JOB_CARD_PLAN_TD, jobCardPlanColgroupWidths, jobCardPlanTableMinWidthClass } from "@/apps/production/modules/jc/jobCardUi.config";
-import { issueQtyKg, parsePlanQty, SHIFT_HOURS } from "@/apps/production/modules/jc/jobCard.config";
+import { issueQtyKg, JC_REGISTER_DEFAULT_DAYS, parsePlanQty, SHIFT_HOURS } from "@/apps/production/modules/jc/jobCard.config";
 import { PROCESS_STATUS_VALUES, PROCESS_STATUS_LABELS, PROCESS_STATUS_BADGE, ProcessStatusChips, machineStatusRows, parseProcessPlan, fmtMachineLoadSub, fmtNextAvailableDate } from "@/apps/production/lib/constants/processStatus";
 import { fetchMaintainJobcardToolingRequired, toolingBlocksMaintainJobCardSave } from "@/apps/production/lib/helpers/maintainJobCardToolingConfig";
 import { issueRmSelectionMode } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
@@ -141,6 +145,8 @@ const REGISTER_HEADERS = [
   RM_DESC_COL,
   RM_REQUIRED_COL,
   RM_AVAILABLE_COL,
+  RM_ALL_CODE_COL,
+  RM_ALL_DESC_COL,
   ["Process Plan", "process_plan", (v) => <span className="text-[10px] text-slate-600 truncate block" title={processPlanText(v)}>{processPlanText(v)}</span>, { width: "260px", sortable: false, copyValue: (row) => processPlanText(row.process_plan) }],
   /** SA only — status chips + BE `machine_load_by_id`. */
   ["Process", "process_chips", (_, row) => {
@@ -710,6 +716,48 @@ const SHORTAGE_VIEW_OPTIONS = [
   { label: "Pending Job Work", value: "jobwork" },
   { label: "Running Job Card", value: "running" },
 ];
+/**
+ * Pending Job Work → Report filter on the shortage date (API from_date / to_date) — same rules as IMS Shortage:
+ *   Default = current month inside the selected FY · Month = Month + Year (any year) ·
+ *   Date = From → To inside the selected FY (server, applied on Search / Enter).
+ */
+const JW_REPORT = { DEFAULT: "default", MONTH: "month", DATE: "date" };
+const JW_REPORT_OPTIONS = [
+  { label: "Default", value: JW_REPORT.DEFAULT },
+  { label: "Month", value: JW_REPORT.MONTH },
+  { label: "Date", value: JW_REPORT.DATE },
+];
+const JW_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: dayjs().month(i).format("MMMM") }));
+const JW_FIRST_YEAR = 2010; // same Year list as IMS Shortage
+const JW_YEAR_OPTIONS = Array.from({ length: dayjs().year() - JW_FIRST_YEAR + 1 }, (_, i) => {
+  const y = String(dayjs().year() - i);
+  return { value: y, label: y };
+});
+const JW_FILTER_DEFAULT = {
+  report: JW_REPORT.DEFAULT,
+  month: String(dayjs().month() + 1),
+  year: String(dayjs().year()),
+  fromDate: "",
+  toDate: "",
+};
+/** Filter strip order: Type · Decision · Report · Month · Year → then From / To date. */
+const SHORTAGE_FILTER_KEYS_BEFORE_DATE = ["view", "approval", "jwReport", "jwMonth", "jwYear"];
+/** Report filter → API body. Read at load time, so a new FY in the header applies on the next load. */
+function jobworkRangeBody(f) {
+  let range;
+  if (f.report === JW_REPORT.MONTH) {
+    const start = dayjs(`${f.year}-${String(f.month).padStart(2, "0")}-01`);
+    range = start.isValid() ? { from: start.format("YYYY-MM-DD"), to: start.endOf("month").format("YYYY-MM-DD") } : {};
+  } else {
+    // Default → current month; Date → From / To — both clipped to the selected FY (IMS helper).
+    range = resolveShortageListDateRange(
+      { reportType: f.report === JW_REPORT.DATE ? "custom" : "default", fromDate: f.fromDate, toDate: f.toDate },
+      getSelectedFinancialYear().name
+    );
+  }
+  return { ...(range.from && { from_date: range.from }), ...(range.to && { to_date: range.to }) };
+}
+
 /** Decision filter options — FE only; native dropdown (server/white like before). */
 const DECISION_FILTER_OPTIONS = [
   { label: "Pending", value: "pending" },
@@ -747,6 +795,11 @@ function ShortageTab({
   const canAccess = useCanAccess();
   const isNew = view === "new";
   const [approval, setApproval] = useState("pending"); // New Shortage: pending | rejected only
+  const [jwFilter, setJwFilter] = useState(JW_FILTER_DEFAULT); // Pending Job Work Report filter
+  const loadJobwork = useCallback(() => jobCardService.getPendingShortage(jobworkRangeBody(jwFilter)), [jwFilter]);
+  const fyBounds = jwFilter.report === JW_REPORT.DATE ? fullRangeInIndianFy(getSelectedFinancialYear().name) : {};
+  const jwFiltered = jwFilter.report !== JW_REPORT.DEFAULT;
+  const jwDateReport = view === "jobwork" && jwFilter.report === JW_REPORT.DATE;
   /** Last auto Type jump: "" | "jobwork" | "running" — avoids repeat toasts / loops. */
   const autoCascadeRef = useRef("");
   // New Shortage never lists accepted — those belong on Pending Job Work.
@@ -769,7 +822,7 @@ function ShortageTab({
     onDataChange: isNew ? onDataChange : undefined,
   });
   const jobList = usePrimeItemList({
-    load: jobCardService.getPendingShortage,
+    load: loadJobwork,
     refreshKey,
     status: "accepted",
     showRemark: false,
@@ -832,8 +885,9 @@ function ShortageTab({
       return;
     }
 
-    // Empty Job Work → Running.
+    // Empty Job Work → Running (only on Default — an empty Month / Date filter stays put).
     if (view === "jobwork") {
+      if (jwFiltered) return;
       if (jobList.loading || jobList.error) return;
       if (jobworkCount > 0) return;
       if (autoCascadeRef.current === "running") return;
@@ -851,6 +905,7 @@ function ShortageTab({
     jobList.loading,
     jobList.error,
     jobworkCount,
+    jwFiltered,
     onViewChange,
   ]);
 
@@ -933,6 +988,19 @@ function ShortageTab({
       }
     }
 
+    // Pending Job Work Report filter (Month / Date) — only while that view is shown.
+    if (nextView === "jobwork") {
+      const report = JW_REPORT_OPTIONS.some((o) => o.value === data.jwReport) ? data.jwReport : jwFilter.report;
+      const next = {
+        report,
+        month: data.jwMonth || jwFilter.month,
+        year: data.jwYear || jwFilter.year,
+        fromDate: report === JW_REPORT.DATE ? String(data.fromDate ?? "") : "",
+        toDate: report === JW_REPORT.DATE ? String(data.toDate ?? "") : "",
+      };
+      if (Object.keys(next).some((k) => next[k] !== jwFilter[k])) setJwFilter(next);
+    }
+
     setApproval(nextApproval);
     if (nextView !== view) onViewChange(nextView);
     newList.resetView();
@@ -945,8 +1013,15 @@ function ShortageTab({
     <>
       <ListPageFilterStrip>
         <DateRangeFilter
-          showDate={false}
-          showSearchButton={false}
+          key={`${view}-${jwFilter.report}`}
+          showDate={jwDateReport}
+          fromDate={jwFilter.fromDate}
+          toDate={jwFilter.toDate}
+          dateFieldClassName="md:w-[8.75rem]"
+          minDate={fyBounds.from || undefined}
+          maxDate={fyBounds.to || undefined}
+          extraFiltersBeforeDate={SHORTAGE_FILTER_KEYS_BEFORE_DATE}
+          showSearchButton={jwDateReport} // Date = server filter (white) → Search / Enter loads from API
           applyExtrasOnChange
           extraFilters={[
             shortageTypeFilter(view),
@@ -958,6 +1033,17 @@ function ShortageTab({
               preserveOrder: true,
               variant: "quick", // FE-only Decision — same indigo box as Search
             },
+            ...(view === "jobwork"
+              ? [
+                  { label: "Report", key: "jwReport", value: jwFilter.report, options: JW_REPORT_OPTIONS, preserveOrder: true },
+                  ...(jwFilter.report === JW_REPORT.MONTH
+                    ? [
+                        { label: "Month", key: "jwMonth", value: jwFilter.month, options: JW_MONTH_OPTIONS, preserveOrder: true },
+                        { label: "Year", key: "jwYear", value: jwFilter.year, options: JW_YEAR_OPTIONS, preserveOrder: true },
+                      ]
+                    : []),
+                ]
+              : []),
           ]}
           applyOnSearchEnter={false}
           searchVariant="quick"
@@ -966,6 +1052,7 @@ function ShortageTab({
             autoCascadeRef.current = "";
             newList.setSearch("");
             jobList.setSearch("");
+            setJwFilter(JW_FILTER_DEFAULT);
             setApproval("pending");
             newList.resetView();
             jobList.resetView();
@@ -1621,9 +1708,13 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
 /** `statusOnly` = show only that JC status (Running Jobcard view) · `typeView`/`onViewChange` = render the Type filter. */
 function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard, onSelectCard, onOpenCard, onDeleteCard, statusOnly = null, typeView = null, onViewChange = null }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
+  const canAccess = useCanAccess();
+  const viewAccess = useMemo(() => canAccess(MODULE, "view"), [canAccess]);
+  const dateDefaults = useViewDateFilterDefaults(viewAccess, JC_REGISTER_DEFAULT_DAYS);
+  const [fromDate, setFromDate] = useState(dateDefaults.from);
+  const [toDate, setToDate] = useState(dateDefaults.to);
   const [rows, setRows] = useState([]);
-  // Start true — avoid empty-flash / false “no running cards” before first fetch.
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true); // true — avoid empty flash before first fetch
   const [error, setError] = useState("");
   const [search, setSearchValue] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -1632,12 +1723,17 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
   const requestRef = useRef(0);
   const headers = useMemo(() => registerHeaders(isSa), [isSa]);
 
+  useEffect(() => {
+    setFromDate(dateDefaults.from);
+    setToDate(dateDefaults.to);
+  }, [dateDefaults.from, dateDefaults.to]);
+
   const reload = useCallback(async () => {
     const reqId = ++requestRef.current;
     setLoading(true);
     setError("");
     try {
-      const res = await jobCardService.getRegister();
+      const res = await jobCardService.getRegister({ from_date: fromDate || undefined, to_date: toDate || undefined });
       if (reqId !== requestRef.current) return;
       if (res?.success === false) throw new Error(res?.message || "Failed to load");
       const data = Array.isArray(res?.data) ? res.data : [];
@@ -1651,7 +1747,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     } finally {
       if (reqId === requestRef.current) setLoading(false);
     }
-  }, [onSelectCard]);
+  }, [onSelectCard, fromDate, toDate]);
 
   useEffect(() => {
     void reload();
@@ -1701,19 +1797,26 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     <>
       <ListPageFilterStrip>
         <DateRangeFilter
-          showDate={false}
-          showSearchButton={false}
+          fromDate={fromDate}
+          toDate={toDate}
+          minDate={dateDefaults.minDate || undefined}
+          maxDate={dateDefaults.maxDate || undefined}
+          showSearchButton
           applyExtrasOnChange={Boolean(typeView)}
           extraFilters={typeView ? [shortageTypeFilter(typeView)] : []}
           applyOnSearchEnter={false}
           searchVariant="quick"
           onApply={(data) => {
             if (typeView && data?.view && data.view !== typeView) return onViewChange?.(data.view);
+            setFromDate(data.fromDate || "");
+            setToDate(data.toDate || "");
             setLimit(PAGE_CHUNK);
           }}
           onReset={() => {
             setSearch("");
             setLimit(PAGE_CHUNK);
+            setFromDate(dateDefaults.from);
+            setToDate(dateDefaults.to);
             if (typeView) onViewChange?.("new");
           }}
           searchValue={search}

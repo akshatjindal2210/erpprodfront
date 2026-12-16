@@ -36,7 +36,7 @@ Body: `{ "requestedData", "filter?" }` · Client: `ims/lib/services/ims.service.
 - `invfnote` — RM Rejection bills (acc_name + item match)
 
 **Production — Maintain Job Card (ERP sync + reads)**
-- **`mjcnew`** — add / update / delete Job Card on ERP — **single file:** `backend/src/apps/production/modules/job-card/jobCardErp.js` (`ERP_REQUESTED_DATA`, `mjcnewFilter`); calls via `core/lib/services/erpSync.js` → `ims.service.js`
+- **`mjcnew`** — add / update / delete / duplicate Job Card on ERP — **single file:** `backend/src/apps/production/modules/job-card/jobCardErp.js` (`ERP_REQUESTED_DATA`, `mjcnewFilter`); calls via `core/lib/services/erpSync.js` → `ims.service.js`
 - **`fyid`** — FY resolve on New JC — same `jobCardErp.js` (`resolveFyidForJobCard`); list also `master/master.controller.js`
 - **`prdrunjc`** — read-only max jobcardno with `mjcnew` in `nextJobcardno`; running JC list still `rmstore/.../erpItems.js`
 
@@ -94,7 +94,7 @@ Body: `{ "requestedData", "filter?" }` · Client: `ims/lib/services/ims.service.
 | RM            | sticker / ensure MRN | `mrn_rm` | — |
 | RM            | `rmstore/modules/production/utils/erpItems.js` | `item` `{type:rm}`, `prdprimitem`, `prdrunjc` | — or item `{ type:"rm" }` |
 | RM            | `rm-rejection/…` | `invfnote` | bill helper + pending match |
-| Production    | `production/modules/job-card/jobCardErp.js` | **`mjcnew`** | `{ type:"add"\|"update"\|"delete", … }` — see examples |
+| Production    | `production/modules/job-card/jobCardErp.js` | **`mjcnew`** | `{ type:"add"\|"update"\|"delete"\|"duplicate", … }` — see examples |
 | Production    | same | **`fyid`** | — (list) for `resolveFyidForJobCard` |
 | Production    | same | **`mjcnew`**, **`prdrunjc`** | — (list only) for `nextJobcardno` max |
 | Engineering   | `process-master/processMaster.controller.js` | **`mstproc`** | `{ type:"add"\|"update"\|"delete", proccode, procname }` |
@@ -305,6 +305,18 @@ Trigger: `jobCard.controller.js` after DB save/delete (`erpSynced` in JSON respo
     "itemdcode": 17831,
     "fyid": 12,
     "jcseriescode": 30
+  }
+}
+```
+
+**duplicate** — check if item already has a job card on ERP (by `itemdcode`):
+
+```json
+{
+  "requestedData": "mjcnew",
+  "filter": {
+    "type": "duplicate",
+    "itemdcode": 13001
   }
 }
 ```

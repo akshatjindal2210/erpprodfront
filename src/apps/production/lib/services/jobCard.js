@@ -1,7 +1,7 @@
 import { ENDPOINTS } from "@/apps/production/lib/config/endpoints";
 import { api } from "@/platform/api/apiClient";
 
-/** Maintain Job Card (prod_jc) API — one job card per prime item, key = docno. */
+/** Maintain Job Card API — job card = mjcnew, pending accept = prod_jc (draft); key = docno (one series). */
 export const jobCardService = {
   getRegister: (body = {}) =>
     api(body.permission_module ? ENDPOINTS.JC.REGISTER_HELPER : ENDPOINTS.JC.REGISTER, {
@@ -9,7 +9,8 @@ export const jobCardService = {
       body,
     }),
   getPending: (body = {}) => api(ENDPOINTS.JC.PENDING, { method: "POST", body }),
-  getPendingShortage: () => api(ENDPOINTS.JC.PENDING_SHORTAGE, { method: "POST", body: {} }),
+  /** Pending Job Work — optional { from_date, to_date } (YYYY-MM-DD) on the shortage date. */
+  getPendingShortage: (body = {}) => api(ENDPOINTS.JC.PENDING_SHORTAGE, { method: "POST", body }),
   /** Job card history (mst_activity_logs) — newest first, with "what changed". */
   getActivity: (docno) => api(ENDPOINTS.JC.ACTIVITY, { method: "POST", body: { docno } }),
   getById: (docno, perms = {}) =>

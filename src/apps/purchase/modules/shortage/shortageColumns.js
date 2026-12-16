@@ -17,6 +17,19 @@ const monthCell = (v) => (
 );
 const monthCol = (field) => ["Month", field, monthCell, { width: "110px", copyValue: (row) => formatShortageMonthDate(row[field]) }];
 
+/** item weight × qty → display text (same as IMS). */
+function weightText(weight, qty) {
+  if (weight == null || weight === "") return "—";
+  const n = Number(weight) * Number(qty ?? 0);
+  return Number.isFinite(n) ? (Math.round(n * 100) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—";
+}
+
+function weightTitle(weight, qty) {
+  if (weight == null || weight === "") return "Item weight not set in item master";
+  const q = Number(qty ?? 0);
+  return `RM weight: ${Number(weight).toLocaleString(undefined, { maximumFractionDigits: 6 })} kg × Qty: ${q.toLocaleString()} = ${weightText(weight, q)} kg`;
+}
+
 export const SHORTAGE_PAGE_TABS = [
   { id: "master", label: "Master-wise", icon: Layers },
   { id: "item-wise", label: "Item-wise", icon: List },
@@ -127,6 +140,11 @@ export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
         </div>
       );
     }, { width: "180px", copyValue: (row) => (row.type_qty || []).map(({ type, qty }) => `${type} (${qty})`).join(", ") }],
+    ["Weight (KG)", "item_weight", (_v, row) => (
+      <span className="font-semibold text-slate-700 text-[11px] tabular-nums cursor-help" title={weightTitle(row.item_weight, row.total_shortage_qty)}>
+        {weightText(row.item_weight, row.total_shortage_qty)}
+      </span>
+    ), { width: "100px", align: "center", copyValue: (row) => weightText(row.item_weight, row.total_shortage_qty) }],
     ["Total Shortage", "total_shortage_qty", (v) => (
       <span className="font-black text-slate-800 text-[11px] tabular-nums">{Number(v ?? 0).toLocaleString()}</span>
     ), { width: "120px", align: "center" }],
@@ -158,6 +176,11 @@ export function buildShortageItemWiseHeaders() {
     ["Type", "type", (v) => (
       <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${typeBadgeClass(v)}`}>{v}</span>
     ), { width: "110px" }],
+    ["Weight (KG)", "item_weight", (_v, row) => (
+      <span className="font-semibold text-slate-700 text-[11px] tabular-nums cursor-help" title={weightTitle(row.item_weight, row.qty)}>
+        {weightText(row.item_weight, row.qty)}
+      </span>
+    ), { width: "100px", align: "center", copyValue: (row) => weightText(row.item_weight, row.qty) }],
     ["Qty", "qty", (v) => <span className="font-black text-slate-700 text-[11px]">{v}</span>, { width: "80px", align: "center" }],
     ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-500 truncate block">{v || "—"}</span>, { width: "160px" }],
     ["Status", "approved", (v) => (

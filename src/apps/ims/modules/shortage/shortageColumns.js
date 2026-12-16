@@ -163,7 +163,7 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
         </div>
       );
     }, { width: "180px", copyValue: (row) => (row.type_qty || []).map(({ type, qty }) => `${type} (${qty})`).join(", ") }],
-    weightCol("full_shortage_qty"),
+    weightCol("full_shortage_qty"), // total weight: all types incl. Deviation
     ["Total Shortage", "total_shortage_qty", (v) => (
       <span className="font-black text-slate-800 text-[11px] tabular-nums">{Number(v ?? 0).toLocaleString()}</span>
     ), { width: "120px", align: "center" }],

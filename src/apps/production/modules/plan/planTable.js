@@ -44,7 +44,7 @@ export function mapPlanRowToBoardCard(r) {
     /** prod_plan.docno — DnD / React key only; never use for JC API */
     id: String(r.docno),
     planLineDocno: Number(r.docno),
-    /** prod_jc.docno — all get/update JC calls */
+    /** mjcnew.docno — all get/update JC calls */
     docno: jcDocno,
     job_card_docno: jcDocno,
     job_card_no: r.pjobcardno || (jcDocno ? `JC-${jcDocno}` : "—"),
@@ -66,7 +66,7 @@ export function mapPlanRowToBoardCard(r) {
     shift,
     stage_no: r.stage_no != null ? Number(r.stage_no) : null,
     block_reason: null,
-    /** prod_jc.jobcarddt — calendar: no occupy before this date on the machine */
+    /** mjcnew.jobcarddt — calendar: no occupy before this date on the machine */
     jobcarddt: r.jobcarddt ? String(r.jobcarddt).slice(0, 10) : null,
     est_shifts: estNum(r.est_shifts),
     est_hours: estNum(r.est_hours),
@@ -126,7 +126,7 @@ function mapRow(r) {
     /** prod_plan.docno — Edit / Delete target */
     id: String(r.docno),
     plan_docno: Number(r.docno),
-    /** prod_jc.docno — view / history only */
+    /** mjcnew.docno — view / history only */
     docno: Number(r.job_card_docno),
     job_card_no: r.pjobcardno || "—",
     prime_item_code: r.prime_item_code || null,

@@ -146,28 +146,206 @@ function BoxKindBadge({ isLoose, size = "md" }) {
   );
 }
 
-function groupInventoryBoxesByPacking(boxes = []) {
+const NO_LOCATION = "No location";
+const groupKeyOf = (box, by) =>
+  by === "location"
+    ? String(box?.location_no ?? "").trim() || NO_LOCATION
+    : String(box?.packing_number ?? "").trim() || "—";
+
+/** Boxes → [{ key, boxes, qty, full, loose }] by packing number or location; numbers in order, "No location" last. */
+function groupInventoryBoxes(boxes = [], by = "packing") {
   const groups = new Map();
   for (const box of boxes) {
-    const pn = String(box?.packing_number ?? "").trim() || "—";
-    if (!groups.has(pn)) {
-      groups.set(pn, { packing_number: pn, boxes: [], qty: 0, full: 0, loose: 0 });
-    }
-    const g = groups.get(pn);
+    const key = groupKeyOf(box, by);
+    if (!groups.has(key)) groups.set(key, { key, boxes: [], qty: 0, full: 0, loose: 0 });
+    const g = groups.get(key);
     g.boxes.push(box);
     g.qty += Number(box?.qty) || 0;
     if (normalizeIsLoose(box?.is_loose)) g.loose += 1;
     else g.full += 1;
   }
   return [...groups.values()].sort((a, b) => {
-    const na = Number(a.packing_number);
-    const nb = Number(b.packing_number);
-    if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
-    return String(a.packing_number).localeCompare(String(b.packing_number));
+    if (a.key === NO_LOCATION) return 1;
+    if (b.key === NO_LOCATION) return -1;
+    return String(a.key).localeCompare(String(b.key), undefined, { numeric: true });
   });
 }
 
-/** Read-only in-stock boxes for selected Inventory Out item (info only — user still types box_no_uid to ADD). */
+/** "📍36A" for a location, "#44454" for a packing. */
+function GroupName({ by, value }) {
+  return by === "location" ? (
+    <>
+      <MapPin size={11} className="shrink-0" aria-hidden />
+      <span className="truncate">{value}</span>
+    </>
+  ) : (
+    <span className="truncate">#{value}</span>
+  );
+}
+
+/**
+ * Same look as Forwarding Note dispatch: tabs (by) → summary row → cards of the other group with box chips.
+ * by = "location": location tabs → packing cards · by = "packing": packing tabs → location cards.
+ */
+function InventoryTabsView({ boxes, scannedSet, by }) {
+  const innerBy = by === "location" ? "packing" : "location";
+  const tabs = useMemo(() => groupInventoryBoxes(boxes, by), [boxes, by]);
+  const [activeKey, setActiveKey] = useState(null);
+  const [openCards, setOpenCards] = useState(() => new Set());
+  const active = tabs.find((t) => t.key === activeKey) || tabs[0];
+  const cards = useMemo(() => (active ? groupInventoryBoxes(active.boxes, innerBy) : []), [active, innerBy]);
+  const addedIn = (list) => list.filter((b) => scannedSet.has(String(b.box_no_uid || ""))).length;
+
+  useEffect(() => {
+    // New tab shown → all its cards open.
+    setOpenCards(new Set(cards.map((c) => c.key)));
+  }, [cards]);
+
+  if (!active) return null;
+  const toggleCard = (key) =>
+    setOpenCards((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const added = addedIn(active.boxes);
+
+  return (
+    <div className="px-2 pb-2 space-y-2">
+      <div className="flex gap-1.5 overflow-x-auto px-0.5 pt-1 pb-2 no-scrollbar border-b border-slate-200">
+        {tabs.map((t) => {
+          const done = addedIn(t.boxes);
+          const isComplete = done > 0 && done === t.boxes.length;
+          const isActive = t.key === active.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setActiveKey(t.key)}
+              title={`${by === "location" ? "Location" : "Packing #"}${t.key} — ${done}/${t.boxes.length} boxes added`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-t-lg text-[10px] font-bold shrink-0 transition-colors ${
+                isComplete && isActive
+                  ? "border-2 bg-emerald-200 border-emerald-600 text-emerald-900 shadow-sm ring-1 ring-emerald-300/60"
+                  : isComplete
+                    ? "border bg-emerald-100 border-emerald-400 text-emerald-800 hover:bg-emerald-200"
+                    : isActive
+                      ? "out-entry-packing-tab-active shadow-sm"
+                      : "border bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:border-slate-300"
+              }`}
+            >
+              {isComplete ? <CheckCircle size={12} className="shrink-0" strokeWidth={3} /> : null}
+              <GroupName by={by} value={t.key} />
+              <span
+                className={`tabular-nums text-[9px] font-black ${
+                  isActive && !isComplete ? "text-indigo-100" : isComplete ? "text-emerald-700" : "text-slate-400"
+                }`}
+              >
+                {done}/{t.boxes.length}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={openCards.size > 0}
+          onClick={() => setOpenCards((prev) => (prev.size ? new Set() : new Set(cards.map((c) => c.key))))}
+          className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition-colors border-b border-slate-100 min-h-[36px]"
+        >
+          <div className="flex flex-1 min-w-0 items-center gap-2 sm:gap-3 flex-wrap">
+            <span className="flex items-center gap-1.5">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">{by === "location" ? "Location" : "Packing"}</span>
+              <span className="text-[11px] font-semibold text-slate-800 tabular-nums">{by === "location" ? active.key : `#${active.key}`}</span>
+            </span>
+            <span className="text-slate-300 select-none" aria-hidden>·</span>
+            <span className="flex items-center gap-1.5">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Qty</span>
+              <span className="text-[11px] font-semibold text-slate-800 tabular-nums">{active.qty.toLocaleString()}</span>
+            </span>
+            <span className="text-slate-300 select-none" aria-hidden>·</span>
+            <span className="flex items-center gap-1.5">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Added</span>
+              <span className="text-[11px] font-semibold text-indigo-700 tabular-nums">
+                {added} / {active.boxes.length} boxes
+              </span>
+            </span>
+          </div>
+          <ChevronRight size={16} className={`text-slate-400 shrink-0 transition-transform ${openCards.size > 0 ? "rotate-90" : ""}`} />
+        </button>
+
+        <div className="px-2 pb-2 pt-1.5 space-y-1.5">
+          {cards.map((card) => {
+            const isOpen = openCards.has(card.key);
+            const muted = card.key === NO_LOCATION;
+            return (
+              <div key={card.key} className="rounded-lg border border-slate-200 bg-slate-50/30 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleCard(card.key)}
+                  className="w-full px-2 py-1.5 flex justify-between items-center gap-2 hover:bg-slate-100/80 transition-colors text-left"
+                >
+                  <span className={`text-[10px] font-bold flex items-center gap-1.5 min-w-0 ${muted ? "text-slate-400" : "text-indigo-600"}`}>
+                    <GroupName by={innerBy} value={card.key} />
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded text-[7px] font-bold text-slate-500 uppercase bg-white border border-slate-200">
+                      Full {card.full}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[7px] font-bold text-slate-500 uppercase bg-white border border-slate-200">
+                      Loose {card.loose}
+                    </span>
+                    <ChevronRight size={14} className={`text-slate-400 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                  </div>
+                </button>
+                {isOpen ? (
+                  <div className="px-1.5 pb-1.5 flex flex-wrap gap-1">
+                    {card.boxes.map((box) => {
+                      const uid = String(box.box_no_uid || "");
+                      const isAdded = scannedSet.has(uid);
+                      const tray = trayCodeOf(box);
+                      return (
+                        <span
+                          key={uid}
+                          title={isAdded ? "Already added" : `Qty ${Number(box.qty) || 0}`}
+                          className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border flex items-center gap-1 ${
+                            isAdded
+                              ? "bg-slate-50 text-slate-300 border-slate-100 opacity-70"
+                              : tray
+                                ? "bg-indigo-50 text-indigo-900 border-indigo-200"
+                                : normalizeIsLoose(box.is_loose)
+                                  ? "bg-amber-50 text-amber-600 border-amber-200"
+                                  : "bg-white text-slate-600 border-slate-200"
+                          }`}
+                        >
+                          {tray ? <Layers size={9} className="shrink-0" aria-hidden /> : null}
+                          {tray || boxNoUidDisplayLabel(uid) || uid}
+                          <span className="tabular-nums text-slate-400">· {(Number(box.qty) || 0).toLocaleString()}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const INVENTORY_VIEWS = [
+  { value: "location", label: "Location-wise" },
+  { value: "packing", label: "Packing-wise" },
+];
+
+/**
+ * Read-only in-stock boxes for selected Inventory Out item (info only — scanning is locked to this item).
+ * Location-wise (default): location tabs → packing cards · Packing-wise: packing tabs → location cards.
+ */
 function CollapsibleInventoryItemBoxes({
   itemLabel,
   boxes = [],
@@ -175,41 +353,15 @@ function CollapsibleInventoryItemBoxes({
   loading = false,
 }) {
   const [open, setOpen] = useState(true);
-  const [expandedPackings, setExpandedPackings] = useState(() => new Set());
+  const [view, setView] = useState("location");
   const { full, loose, total } = countQcHoldBoxKinds(boxes);
   const scannedSet = scannedIds instanceof Set ? scannedIds : new Set();
   const totalQty = useMemo(
     () => (boxes || []).reduce((sum, b) => sum + (Number(b?.qty) || 0), 0),
     [boxes]
   );
-  const packingGroups = useMemo(() => groupInventoryBoxesByPacking(boxes), [boxes]);
-  const packingCount = packingGroups.length;
-
-  useEffect(() => {
-    // New item / stock reload → open first packing only so long lists stay manageable.
-    if (!packingGroups.length) {
-      setExpandedPackings(new Set());
-      return;
-    }
-    setExpandedPackings(new Set([packingGroups[0].packing_number]));
-  }, [itemLabel, packingGroups]);
-
-  const togglePacking = useCallback((packingNumber) => {
-    setExpandedPackings((prev) => {
-      const next = new Set(prev);
-      if (next.has(packingNumber)) next.delete(packingNumber);
-      else next.add(packingNumber);
-      return next;
-    });
-  }, []);
-
-  const expandAllPackings = useCallback(() => {
-    setExpandedPackings(new Set(packingGroups.map((g) => g.packing_number)));
-  }, [packingGroups]);
-
-  const collapseAllPackings = useCallback(() => {
-    setExpandedPackings(new Set());
-  }, []);
+  const packingCount = useMemo(() => new Set((boxes || []).map((b) => groupKeyOf(b, "packing"))).size, [boxes]);
+  const locationCount = useMemo(() => new Set((boxes || []).map((b) => groupKeyOf(b, "location"))).size, [boxes]);
 
   if (loading) {
     return (
@@ -223,8 +375,6 @@ function CollapsibleInventoryItemBoxes({
   }
 
   if (!itemLabel) return null;
-
-  const allPackingsOpen = packingCount > 0 && expandedPackings.size === packingCount;
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden shadow-sm">
@@ -244,6 +394,9 @@ function CollapsibleInventoryItemBoxes({
             <span className="text-[11px] font-bold text-slate-800 truncate">{itemLabel}</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-[9px] font-black text-indigo-700 tabular-nums">
+              {locationCount} location{locationCount === 1 ? "" : "s"}
+            </span>
             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-[9px] font-black text-indigo-700 tabular-nums">
               {packingCount} packing{packingCount === 1 ? "" : "s"}
             </span>
@@ -278,153 +431,25 @@ function CollapsibleInventoryItemBoxes({
         <div className="bg-slate-50/40 max-h-[min(42dvh,340px)] overflow-y-auto custom-scrollbar">
           {boxes.length ? (
             <div>
-              {packingCount > 1 ? (
-                <div className="sticky top-0 z-[1] flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-50/95 border-b border-slate-100 backdrop-blur-sm">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide">
-                    {packingCount} packing nos
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (allPackingsOpen) collapseAllPackings();
-                      else expandAllPackings();
-                    }}
-                    className="text-[9px] font-black uppercase text-indigo-600 hover:text-indigo-800"
-                  >
-                    {allPackingsOpen ? "Collapse all" : "Expand all"}
-                  </button>
+              <div className="sticky top-0 z-[1] flex items-center gap-2 px-3 py-1.5 bg-slate-50/95 border-b border-slate-100 backdrop-blur-sm">
+                <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5" role="tablist" aria-label="In-stock view">
+                  {INVENTORY_VIEWS.map((v) => (
+                    <button
+                      key={v.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={view === v.value}
+                      onClick={() => setView(v.value)}
+                      className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wide transition-colors ${
+                        view === v.value ? "bg-indigo-600 text-white" : "text-slate-500 hover:text-indigo-700"
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
                 </div>
-              ) : null}
-
-              <div className="divide-y divide-slate-100">
-                {packingGroups.map((group) => {
-                  const isPackingOpen = expandedPackings.has(group.packing_number);
-                  const scannedInGroup = group.boxes.filter((b) =>
-                    scannedSet.has(String(b.box_no_uid || ""))
-                  ).length;
-                  return (
-                    <div key={group.packing_number} className="bg-white/60">
-                      <button
-                        type="button"
-                        aria-expanded={isPackingOpen}
-                        aria-label={`${isPackingOpen ? "Collapse" : "Expand"} packing ${group.packing_number}`}
-                        onClick={() => togglePacking(group.packing_number)}
-                        className="w-full px-2.5 py-2 flex items-center gap-2 text-left hover:bg-white transition-colors"
-                      >
-                        <ChevronRight
-                          className={`text-slate-400 shrink-0 transition-transform ${isPackingOpen ? "rotate-90" : ""}`}
-                          size={14}
-                        />
-                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-black text-slate-800">
-                            <Hash size={11} className="text-slate-400" aria-hidden />
-                            <span className="tabular-nums">{group.packing_number}</span>
-                          </span>
-                          <span className="text-[8px] font-bold text-slate-400 uppercase">
-                            {group.boxes.length} box{group.boxes.length === 1 ? "" : "es"}
-                          </span>
-                          {group.full > 0 ? (
-                            <span className="text-[8px] font-black text-emerald-600 tabular-nums">
-                              {group.full} full
-                            </span>
-                          ) : null}
-                          {group.loose > 0 ? (
-                            <span className="text-[8px] font-black text-amber-600 tabular-nums">
-                              {group.loose} loose
-                            </span>
-                          ) : null}
-                          {scannedInGroup > 0 ? (
-                            <span className="text-[8px] font-black text-emerald-700 uppercase">
-                              {scannedInGroup} added
-                            </span>
-                          ) : null}
-                        </div>
-                        <span className="text-[9px] font-black text-slate-500 tabular-nums shrink-0">
-                          Qty {group.qty.toLocaleString()}
-                        </span>
-                      </button>
-
-                      {isPackingOpen ? (
-                        <div className="px-2 pb-2">
-                          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden divide-y divide-slate-50">
-                            {group.boxes.map((box) => {
-                              const uid = String(box.box_no_uid || "");
-                              const isScanned = scannedSet.has(uid);
-                              const isLoose = normalizeIsLoose(box.is_loose);
-                              return (
-                                <div
-                                  key={uid}
-                                  className={`px-2.5 py-2 flex items-start gap-2.5 min-w-0 ${
-                                    isScanned ? "bg-emerald-50/80" : ""
-                                  }`}
-                                >
-                                  <BoxKindBadge isLoose={isLoose} size="sm" />
-                                  <div className="flex-1 min-w-0 space-y-1">
-                                    <div className="flex items-start justify-between gap-2">
-                                      <span
-                                        className="text-[11px] font-mono font-black text-slate-800 break-all leading-snug"
-                                        title={uid}
-                                      >
-                                        {trayCodeOf(box) ? (
-                                          <span className="inline-flex flex-wrap items-center gap-1">
-                                            <Layers size={10} className="text-indigo-600 shrink-0" aria-hidden />
-                                            <span className="text-[8px] font-black text-white bg-indigo-600 px-1 py-px rounded uppercase">Tray</span>
-                                            <span className="text-indigo-800">{trayCodeOf(box)}</span>
-                                            {/* sticker on tray chip — bring back later
-                                            <span className="text-indigo-300">→</span>
-                                            <span>{boxNoUidDisplayLabel(uid) || uid}</span>
-                                            */}
-                                          </span>
-                                        ) : (
-                                          boxNoUidDisplayLabel(uid) || uid
-                                        )}
-                                      </span>
-                                      {isScanned ? (
-                                        <span className="inline-flex items-center gap-0.5 shrink-0 text-[8px] font-black uppercase text-emerald-700">
-                                          <CheckCircle2 size={11} aria-hidden />
-                                          Added
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold text-slate-600">
-                                        <span className="text-slate-400 uppercase tracking-wide">Qty</span>
-                                        <span className="tabular-nums font-black text-slate-800">
-                                          {(Number(box.qty) || 0).toLocaleString()}
-                                        </span>
-                                      </span>
-                                      <span
-                                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-black uppercase ${
-                                          isLoose
-                                            ? "bg-amber-50 text-amber-700"
-                                            : "bg-emerald-50 text-emerald-700"
-                                        }`}
-                                      >
-                                        {isLoose ? "Loose" : "Full"}
-                                      </span>
-                                      {box.location_no ? (
-                                        <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-indigo-600">
-                                          <MapPin size={10} className="shrink-0" aria-hidden />
-                                          {box.location_no}
-                                        </span>
-                                      ) : (
-                                        <span className="text-[8px] font-bold text-slate-300 uppercase">
-                                          No location
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
               </div>
+              <InventoryTabsView key={view} boxes={boxes} scannedSet={scannedSet} by={view} />
             </div>
           ) : (
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide text-center py-6">
@@ -1471,7 +1496,8 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
       }
 
       const { box_no_uid: scanNoUid, box_uid: scanUid } = parseStickerScan(rawScanValue);
-      const bId = (scanNoUid || scanUid || parseBoxScanRaw(rawScanValue) || "").trim();
+      // Box UIDs are stored in CAPS — fg_26_47015_2_2 = FG_26_47015_2_2 (scan or type).
+      const bId = (scanNoUid || scanUid || parseBoxScanRaw(rawScanValue) || "").trim().toUpperCase();
       if (!bId) {
         showScanToast("error", "other-invalid-sticker", SCAN_SNACK_MSG.REJECTED);
         return;
@@ -1485,8 +1511,21 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
       }
 
       if (isInventoryOutMode) {
-        // Item picker is optional info only — still enrich row details when the box is on the loaded list.
+        // Lock: only in-stock boxes of the selected item. New entry needs an item first; old entries (edit / approve) without one work as before.
+        const itemPicked = String(form.item_dcode ?? "").trim() !== "";
+        if (!itemPicked && !isEdit && !isApprove) {
+          showScanToast("error", "inv-no-item", "Select an item first, then scan its boxes.", 2200);
+          return;
+        }
+        if (itemPicked && fetchingInventoryBoxesRef.current) {
+          showScanToast("error", "inv-item-loading", "Item boxes are still loading — scan again in a moment.", 2000);
+          return;
+        }
         const invHit = inventoryBoxIndexRef.current.get(bId.toLowerCase());
+        if (itemPicked && !invHit) {
+          showScanToast("error", "inv-other-item", "This box is not an in-stock box of the selected item.", 2200);
+          return;
+        }
         if (!viaTray && invHit?.tray_code) {
           showScanToast("error", `scan-tray-${invHit.tray_code}`, "Scan the linked tray. Send out all stickers on this tray.", 2200);
           return;
@@ -1543,6 +1582,9 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
     [
       isInventoryOutMode,
       isQcAreaMode,
+      isEdit,
+      isApprove,
+      form.item_dcode,
       showScanSuccess,
       showScanToast,
       scheduleDisplaySync,
@@ -1564,7 +1606,8 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
       }
 
       const { box_no_uid: scanNoUid, box_uid: scanUid } = parseStickerScan(rawScanValue);
-      const bId = (scanNoUid || scanUid || parseBoxScanRaw(rawScanValue) || "").trim();
+      // Box UIDs are stored in CAPS — fg_26_47015_2_2 = FG_26_47015_2_2 (scan or type).
+      const bId = (scanNoUid || scanUid || parseBoxScanRaw(rawScanValue) || "").trim().toUpperCase();
       if (!bId) {
         showScanToast("error", "generic-invalid-sticker", SCAN_SNACK_MSG.REJECTED);
         return;
@@ -1928,6 +1971,7 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
             remarks: form.remarks,
             approved: finalApproved,
             scanned_boxes: scannedList,
+            ...(form.item_dcode ? { item_dcode: Number(form.item_dcode) } : {}),
           });
           toast.success(
             res?.message ||
@@ -1949,6 +1993,7 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
           remarks: form.remarks,
           approved: isInventoryOutMode ? false : true,
           scanned_boxes: scannedList,
+          ...(isInventoryOutMode && form.item_dcode ? { item_dcode: Number(form.item_dcode) } : {}),
         });
         toast.success(
           res?.message ||
@@ -2422,9 +2467,13 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
                   subLabelKey="itemdesc"
                   placeholder="Search Item"
                   error={errors.item_dcode}
-                  disabled={isApprove || (isEdit && editData?.approved)}
+                  // Locked once boxes are added — remove them to pick another item.
+                  disabled={isApprove || (isEdit && editData?.approved) || scannedBoxIds.size > 0}
                   usePortal={false}
                 />
+                {scannedBoxIds.size > 0 && !isApprove ? (
+                  <p className="text-[9px] font-bold text-slate-400">Item locked — remove the added boxes to change it.</p>
+                ) : null}
                 {form.item_dcode || fetchingInventoryBoxes ? (
                   <CollapsibleInventoryItemBoxes
                     itemLabel={inventoryItemLabel || form.item_dcode}
