@@ -35,6 +35,12 @@ export function issueRmSelectionMode(user, authRole = null) {
   return "first";
 }
 
+/** Add extra QC specs on an approved QC check. */
+export function canAddQcExtraSpec(user, authRole = null) {
+  if (isRmstoreSuperAdmin(user, authRole)) return true;
+  return Boolean(parseRmstoreSpecialPermissions(user)?.qc_extra_spec);
+}
+
 /** Submit in-process rejection requests (approval still required separately). */
 export function canSubmitInProcessRejection(user) {
   if (isRmstoreSuperAdmin(user)) return true;

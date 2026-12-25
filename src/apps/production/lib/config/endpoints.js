@@ -41,6 +41,7 @@ export const ENDPOINTS = {
   JC: {
     REGISTER: "/production/jc/register",
     REGISTER_HELPER: "/production/jc/register-helper",
+    SHORTAGE_LOG: "/production/jc/shortage-log",
     PENDING: "/production/jc/pending",
     PENDING_SHORTAGE: "/production/jc/pending-shortage",
     ACTIVITY: "/production/jc/activity",

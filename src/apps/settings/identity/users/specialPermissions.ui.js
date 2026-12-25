@@ -43,6 +43,11 @@ export const RMSTORE_SPECIAL_PERMS = [
     label: "In-process Rejection",
     desc: "Submit in-process rejection requests. Approving still needs module authorize permission.",
   },
+  {
+    key: "qc_extra_spec",
+    label: "QC Extra Spec",
+    desc: "Add extra specs on an approved QC. Fail = coil cannot be issued.",
+  },
 ];
 
 export const HRMS_SPECIAL_PERMS = [

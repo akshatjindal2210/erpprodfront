@@ -17,7 +17,7 @@ import { ERR_INPUT, OK_INPUT, FormLabel } from "@/ui/common/Constants";
 import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
-import { SHORTAGE_STATUS, latestShortageRemark } from "@/apps/ims/modules/shortage/shortageStatus";
+import { SHORTAGE_STATUS, isShortageApprovalDone, latestShortageRemark, shortageStatusOf } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const FIELD_ORDER = ["itemdcode", "grpname", "type", "qty", "month", "remarks"];
 const DISABLED_INPUT = "disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed";
@@ -105,7 +105,9 @@ export default function ShortageModal({
   /** Cancel = IMS cancels a Pending / Approved / Rejected entry → status Cancelled. Same drawer; only Remarks editable. */
   const isReject = mode === "reject";
   /** Entry cancelled by Production: show its reason / who / when on top. */
-  const isRejected = Number(editData?.status) === SHORTAGE_STATUS.REJECTED;
+  const isRejected = shortageStatusOf(editData) === SHORTAGE_STATUS.REJECTED;
+  /** Row is IMS-approved right now (statuscode 1) — editing it sends it back to Pending. */
+  const isApprovedRow = shortageStatusOf(editData) === SHORTAGE_STATUS.APPROVED;
   const limitedEdit = (isEdit && !showMonthField) || isReject;
   const sopPermissionType = isApprove || isReject ? "authorize" : isEdit ? "edit" : "add";
   const canEditAndApprove = isEdit && canApprove;
@@ -135,7 +137,7 @@ export default function ShortageModal({
           qty: Number(editData.qty) > 0 ? Number(editData.qty) : 1,
           month: toMonthValue(editData.month || editData.shortage_month),
           remarks: latestShortageRemark(editData.remarks) || "",
-          approved: isApprove ? Boolean(editData?.approved) : false,
+          approved: isApprove ? isShortageApprovalDone(editData) : false,
         });
       } else {
         setForm({ ...INITIAL_FORM, month: todayYm(), type: showMonthField ? "" : "Additional", grpname: lockedGroup });
@@ -213,7 +215,7 @@ export default function ShortageModal({
       let finalApproved = form.approved;
       if (statusOverride != null) {
         finalApproved = statusOverride;
-      } else if (isEdit && editData?.approved) {
+      } else if (isEdit && isApprovedRow) {
         finalApproved = false;
       }
 
@@ -246,7 +248,7 @@ export default function ShortageModal({
     }
   };
 
-  /** IMS Cancel → entry Cancelled (status 3, kept in DB). */
+  /** IMS Cancel → entry Cancelled (statuscode 4, kept in DB; Approve brings it back). */
   const handleReject = async () => {
     if (!sopAckRef.current?.assertAcknowledged()) return;
     if (!editData?.id) return toast.error("Record ID missing — close and open the row again.");
@@ -394,7 +396,7 @@ export default function ShortageModal({
           </div>
         ) : null}
 
-        {isEdit && editData?.approved && (
+        {isEdit && isApprovedRow && (
           <div className="flex items-start gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-lg">
             <p className="text-[11px] text-amber-700 font-medium leading-normal">
               Editing this approved record will reset its status to <span className="font-bold uppercase">Pending</span>.

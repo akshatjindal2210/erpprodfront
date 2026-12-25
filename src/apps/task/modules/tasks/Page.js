@@ -32,7 +32,7 @@ import DataTable from "@/ui/primitives/DataTable";
 
 import TaskModal from "@/apps/task/modules/tasks/TaskModal";
 import { buildTaskListHeaders, buildTaskExportHeaders } from "@/apps/task/modules/tasks/taskListTableHeaders";
-import { TASK_FILTER_SS, readSessionString, writeSessionString, clearSessionKeys, readQuickFilterSession } from "@/apps/task/lib/helpers/taskListFilterSession";
+import { TASK_FILTER_SS, readSessionString, writeSessionString, clearSessionKeys, readQuickFilterSession, buildTaskListApiParams, applyTaskDisplayFilter } from "@/apps/task/lib/helpers/taskListFilterSession";
 
 const MODULE = "tasks";
 
@@ -145,8 +145,9 @@ export default function TasksPage() {
     return () => { cancelled = true; };
   }, []);
 
+  const currentUserId = currentUser?.id;
   const fetchTasks = useCallback(async () => {
-    if (!currentUser?.id) {
+    if (!currentUserId) {
       setTasks([]);
       setTotalItems(0);
       setLoading(false);
@@ -154,33 +155,11 @@ export default function TasksPage() {
     }
     setLoading(true);
     try {
-      const params = {
-        page: 1,
-        limit: FETCH_LIMIT,
-        status: statusFilter !== "All" ? statusFilter : undefined,
-        priority: priorityFilter !== "All" ? priorityFilter : undefined,
-        category_id: categoryFilter !== "All" ? categoryFilter : undefined,
-        assigned_by_id: userFilter !== "All" ? userFilter : undefined,
-        sortBy: `t.${sortKey}`,
-        order: sortDir,
-        action_required_today: quickFilter === "action_required" ? true : undefined,
-        view:
-          activeTab === "assigned_to_me" ? "assigned_to" :
-          activeTab === "assigned_by_me" ? "assigned_by" :
-          activeTab === "create_by_me" ? "created" : undefined,
-        created_by_id: activeTab === "create_by_me" ? currentUser?.id : undefined,
-        created_by: activeTab === "create_by_me" ? currentUser?.id : undefined,
-        task_type: activeTab === "self" ? "self" : undefined,
-        include_closed: activeTab === "all" ? true : undefined,
-        overdue: quickFilter === "overdue" || undefined,
-        new_today: quickFilter === "new_today" || undefined,
-        reminder: quickFilter === "reminder" || undefined,
-        upcoming_due: quickFilter === "upcoming_due" || undefined,
-        creator_pending: quickFilter === "creator_pending" || undefined,
-        open_tasks: quickFilter === "open_tasks" || undefined,
-        updated_tasks: quickFilter === "updated_tasks" || undefined,
-        report: false,
-      };
+      const params = buildTaskListApiParams(
+        { activeTab, statusFilter, priorityFilter, categoryFilter, userFilter, quickFilter, sortKey, sortDir },
+        currentUserId,
+        { page: 1, limit: FETCH_LIMIT },
+      );
 
       const res = await taskService.getAll(params);
       const raw = res.data?.data?.items ?? res.data?.data ?? res.data ?? [];
@@ -195,7 +174,7 @@ export default function TasksPage() {
       setLoading(false);
     }
   }, [statusFilter, priorityFilter, categoryFilter,
-      sortKey, sortDir, activeTab, quickFilter, currentUser?.id, userFilter]);
+      sortKey, sortDir, activeTab, quickFilter, currentUserId, userFilter]);
 
   useEffect(() => { fetchTasks(); }, [fetchTasks]);
 
@@ -204,16 +183,10 @@ export default function TasksPage() {
     setSelected(null);
   }, [tempSearch, statusFilter, priorityFilter, categoryFilter, userFilter, activeTab, quickFilter, sortKey, sortDir]);
 
-  const scopedTasks = useMemo(() => {
-    const base = activeTab === "create_by_me"
-      ? tasks.filter((t) => String(t.created_by_id ?? t.created_by) === String(currentUser?.id))
-      : tasks;
-
-    if (statusFilter === "completed") return base;
-    return quickFilter === "action_required"
-      ? base.filter((t) => t.status !== "completed")
-      : base;
-  }, [tasks, statusFilter, quickFilter, activeTab, currentUser?.id]);
+  const scopedTasks = useMemo(
+    () => applyTaskDisplayFilter(tasks, { activeTab, statusFilter, quickFilter }, currentUserId),
+    [tasks, statusFilter, quickFilter, activeTab, currentUserId],
+  );
 
   const displayTasks = useMemo(
     () => applyTaskListQuickSearch(scopedTasks, tempSearch),

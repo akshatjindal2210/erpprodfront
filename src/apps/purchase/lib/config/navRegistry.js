@@ -1,6 +1,6 @@
 "use client";
 
-import { Zap, Package, AlertTriangle, History } from "lucide-react";
+import { Zap, Package, AlertTriangle, History, CalendarClock } from "lucide-react";
 import { ROUTES } from "@/apps/purchase/lib/utils/routes";
 
 export const PURCHASE_NAV_REGISTRY = [
@@ -15,6 +15,7 @@ export const PURCHASE_NAV_REGISTRY = [
     ],
   },
   { id: "shortage", name: "Shortage", icon: <AlertTriangle size={16} />, href: ROUTES.PURCHASE_SHORTAGE, module: "purchase_shortage" },
+  { id: "bop-shortage", name: "BOP Shortage", icon: <CalendarClock size={16} />, href: ROUTES.PURCHASE_BOP_SHORTAGE, module: "purchase_bop_shortage" },
   {
     id: "purchase-logs-group",
     name: "Logs",

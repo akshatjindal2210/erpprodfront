@@ -1,106 +1,136 @@
 # In-process Request
 
-After issue: consume, store-in return, rejection, reassign, transfer. Same permission `rm_issue_request`.
+What happens to a coil after it is issued to the shop floor: consume, return to store, reassign to another job card,
+or reject. Two tabs on one page — **Pending** (coils on the shop floor now) and **Register** (all requests).
 
-|               |                                                                                                    |
-|---------------|----------------------------------------------------------------------------------------------------|
-| UI            | `/rmstore/dashboard/in-process-request`                                                            |
-| Permission    | `rm_issue_request`                                                                                 |
-| FE            | `modules/in-process-request/`                                                                      |
-| BE            | `modules/in-process-request/`                                                                      |
-| API           | `POST /api/rmstore/in-process-requests/` (`list|create|update|approve|complete-store-in|delete|…`) |
-| Table         | `rmstore_in_process_request`                                                                       |
-| Version notes | [v4.4.5.md](../../version-notes/v4.4.5.md)                                                         |
-
-**Files**
-
-|               |                                                                                                                         |
-|---------------|-------------------------------------------------------------------------------------------------------------------------|
-| FE            | `frontend/src/apps/rmstore/modules/in-process-request/` (`InProcessRequestModal.js`, consume / store-in / status forms) |
-| BE            | `backend/src/apps/rmstore/modules/in-process-request/` (routes `MODULE = rm_issue_request`)                             |
-| Schema boot   | `backend/.../tables/in-process-request/in_process_request.table.js`                                                     |
-
-**CRUD**
-
-|                 |                                                                          |
-|-----------------|--------------------------------------------------------------------------|
-| Create / Update | `coils` JSONB (slim); `reassign_jc` on header for reassign               |
-| Read            | list / pending store-in / store-out / pending shop-floor                 |
-| Delete          | **SOFT**. Approved delete reverts consume / store-in / rejection helpers |
+|            |                                                                                     |
+|------------|-------------------------------------------------------------------------------------|
+| UI         | `/rmstore/dashboard/in-process-request`                                             |
+| Permission | `rm_issue_request` (Store In receive: `rm_inventory_inwards`)                       |
+| FE         | `frontend/src/apps/rmstore/modules/in-process-request/` (`Page.js`, `InProcessRequestModal.js`, `UpdateCoilStatusForm.js`) |
+| FE service | `frontend/src/apps/rmstore/lib/services/inProcessRequest.js`                        |
+| BE         | `backend/src/apps/rmstore/modules/in-process-request/`                              |
+| Tables     | `rmstore_in_process_request` (Register) · `rmstore_in_process_shop_floor` (Pending, live) |
+| Columns    | [in-process-request-schema-examples.md](./in-process-request-schema-examples.md)    |
+| Migration  | `backend/src/migrations/v5.2.16/03_rmstoreInProcessRequest.js` ([5.2.16.md](../../../../backend/src/migrations/v5.2.16/5.2.16.md)) |
 
 ---
 
-## Canonical `type` (v4.4.5)
+## Flow
 
-| `type` | UI |
-|--------|-----|
-| `consume` | Full Consume, or **Return** (leftover → Store In) |
-| `return` | Standalone Store In |
-| `reassign` | Balance stays on shop floor (target JC in `reassign_jc`) |
-| `reject_coil` / `reject_lot` | In-process rejection |
+```mermaid
+flowchart TD
+  SO[Store Out: coil issued to job card] -->|coil status = out<br/>trigger| SF[(shop_floor row)]
+  SF --> P[Pending tab]
+  P -->|double-click / New| M[Update Coil Status modal]
+  M -->|save| R[(in_process_request rows<br/>isapp = false)]
+  R --> REG[Register tab]
+  REG -->|Approve| A{type}
+  A -->|consume| C[coil consumed<br/>row leaves shop floor]
+  A -->|balance| SI[stage pending_store_in<br/>Store In receives leftover]
+  A -->|reassign| RJ[coil stays out<br/>shop floor rjc / rmachine = target, OUT UID shows R]
+  A -->|reject_coil / reject_lot| RJT[stage pending_store_in or pending_store_out<br/>→ Store Out to vendor]
+  SI -->|complete-store-in| ST[coil back in store<br/>row leaves shop floor]
+```
 
-Update Coil Status **Return** card still saves `type=consume` + balance → `pending_store_in`. FE badge shows **Return**.
+Every coil / request / Store Out / job card change fires a DB trigger that refreshes that coil's shop floor row —
+the Pending tab is always live; nothing is cached on the client. Full add / edit / delete example:
+[in-process-shop-floor.md](./in-process-shop-floor.md).
 
 ---
 
-## Update Coil Status — Return qty
+## Pending tab — coils on the shop floor
+
+| | |
+|---|---|
+| API | `POST /in-process-requests/pending-shop-floor` `{ page, limit, search }` |
+| BE | `inProcessShopFloor.model.js` → `findPendingShopFloor` |
+| Source | `rmstore_in_process_shop_floor` (one row per coil while it is out) + MRN (item / heat / vendor) + job card (FG item) |
+| FE fetch | `Page.js` → `fetchRows` → `fetchAllListPages(getPendingShopFloor)` — all pages, then client search / sort |
+
+**Columns**
+
+| Column | Field | From |
+|--------|-------|------|
+| Job Card | `pjobcardno` | `rjc` when reassigned, else `jc` |
+| FG Item | `fg_item_code` | job card of the displayed JC |
+| Machine | `macname` | `rmachine` when reassigned, else `machine` |
+| Shop Floor | `shop_floor_at` | `datec` (Store Out time) |
+| Coil No · MRN · Qty | `coil_no_uid` · `mrn_uid` · `qty` | shop floor row |
+| RM Item · Description · Heat No | `item_code` · `item_desc` · `heat_no` | MRN |
+| Out UID | `out_uid` — shows **R** when `rjc` is set (reassigned; tooltip `JC → target · Out n`) | shop floor row |
+
+**Actions**: select + **New** (or double-click) opens **Update Coil Status** for that coil (needs `add`).
+Unapproved requests are **not** listed here — they are on the Register tab.
+
+---
+
+## Register tab — all requests
+
+| | |
+|---|---|
+| API | `POST /in-process-requests/list` `{ page, limit, filters }` |
+| BE | `findInProcessRequests` → `findInProcessRequestsTabular` (rows grouped by `docno`) → `buildIprListFromFoldedRows` |
+| FE fetch | first page painted at once, remaining pages appended in the background; search runs on the client |
+
+**Filters (sent to the API)**
+
+| UI | Filter |
+|----|--------|
+| From / To date | `from_date` / `to_date` on `datec` |
+| Status | `approved: true / false` (`isapp`) |
+| Type | `request_type: rejection / store_in` or `type: consume / reassign / …` |
+
+The API returns the request in the app shape: `ipr_uid` (= `docno`), `coils[]`, `reassign_jc`, `remarks`,
+`approved` / `approved_by` / `approved_at`, `created_*`, `updated_*` — mapped from the DB columns
+(`isapp/usera/datea`, `userc/datec`, `usere/datee`). DB `balance` rows show as `consume`.
+
+**Actions**: View (`/get`) · Edit (`/update`) · Approve (`/approve`, needs `authorize`) · Delete (`/delete`, soft).
+
+---
+
+## Types
+
+| DB `type` (`typecode`) | UI | The row (one per request) holds |
+|------------------------|----|------------------------|
+| `consume` (1) | Full Consume | `qty_receive` = `qty_consume` |
+| `balance` (2) | Return (leftover → Store In) | `qty_receive` > `qty_consume` |
+| `reassign` (3) | Reassign | `rjc` target JC · `rqty` qty moved |
+| `reject_coil` (4) | Reject coil | `reason` |
+| `reject_lot` (5) | Reject lot (every coil of the MRN) | `coilno = ''` · lot totals · `json` coil list · `reason` · `docfile` |
+| `return` (6) | Standalone Store In | — |
+
+### Update Coil Status — Return qty
 
 | Mode | Field | Result |
 |------|--------|--------|
 | Full Consume | — | Entire coil consumed |
-| **Return** | **Return qty** = amount to Store In | `remaining = return qty` → Store In Pending |
-| Reassign | Consumed qty on current JC | Balance on target JC (shop floor) |
+| **Return** | **Return qty** = amount to Store In | saved as `balance` → `pending_store_in` |
+| Reassign | Consumed qty on current JC | Balance stays on shop floor on target JC |
 
-Do not treat Return field as consumed qty (that made full qty look like Full Consume).
-
----
-
-## Coil reassign JC chain (list + Finder)
-
-Approved reassign IPRs for a shop-floor coil are loaded in batch (`loadReassignHistoryByCoilUids`). Slim coils store `original_qty` + `remaining_qty` only — consumed is derived as `original − remaining`.
-
-| Surface | Display |
-|---------|---------|
-| Coils table | `JC-A (qty), JC-B (qty), JC-C (qty)` + machines |
-| Finder This coil | Latest JC + machine |
-| Finder History | Earlier JCs, list desc, count **N…1** (oldest = 1) |
-
-Machines from IR job-card master. **Do not** rewrite `out_entry.pjobcardno` on list load (heal helper removed).
+Do not treat the Return field as consumed qty.
 
 ---
 
-## Boot backfill — after deploy, how to remove
+## What each action writes
 
-Source file (do not change unless following this checklist):  
-`backend/.../tables/in-process-request/in_process_request.table.js` → `createRmStoreInProcessRequestTable`.
-
-| Piece | Default | After successful deploy |
-|-------|---------|-------------------------|
-| **`RUN_IPR_BACKFILL`** | `false` | **Keep false.** One-time only: set `true` → restart once (legacy cols still present) → set `false` → redeploy |
-| **`recoverIprTypeLight()`** | Runs every boot | Idempotent. When Register types look correct for a few boots, **comment out** `await recoverIprTypeLight()` in `createRmStoreInProcessRequestTable` |
-| **`backfillReassignJcLight()`** | No-op | **Never re-enable** (would copy source JC into `reassign_jc`) |
-| **`backfillIprLegacyHeavy()`** | No-op unless flag true | After legacy cols dropped, always no-op; keep flag false |
-| **`dropColumnsIfExist(LEGACY_…)`** | Keep | Safe / idempotent |
-
-**Checklist**
-
-1. Deploy with `RUN_IPR_BACKFILL = false`.
-2. Spot-check Register Type badges (consume / return / reassign / reject_*).
-3. Confirm legacy columns gone (or dropped on boot).
-4. **Done in repo:** `recoverIprTypeLight` / backfill calls commented out in `createRmStoreInProcessRequestTable`.
-5. Do not turn `RUN_IPR_BACKFILL` back on in production.
-
-Also noted in [v4.4.5.md](../../version-notes/v4.4.5.md) §1.
+| Action | `rmstore_in_process_request` | Coil / shop floor |
+|--------|------------------------------|-------------------|
+| Create | one row (`docno`), `isapp = false`, `userc / datec`; 2+ coils → `json` list | — |
+| Edit | header fields; coils changed → same row, coil columns / `json` rewritten (never deleted); `usere / datee` | — |
+| Approve consume | `isapp / usera / datea`, `stage = consumed` | coil `consumed` → shop floor row removed |
+| Approve balance | `stage = pending_store_in` | coil waits for Store In |
+| Approve reassign | `isapp`, `rjc`, `rqty` | coil stays `out` → shop floor `rjc / rmachine` set (R) |
+| Approve reject | `stage = pending_store_in` (on shop floor) or `pending_store_out` | coil `rejected`, `ipr_uid = docno` → shop floor row removed |
+| Store In receive | `stage = store_in_done` | coil back in store → shop floor row removed |
+| Delete | `isdel / userd / dated` (soft) | approved effects reverted → shop floor row comes back if the coil is out again |
 
 ---
 
 ## Linking
 
-`consume` approve → coil `status=consumed`, `ipr_uid`. Leftover may queue Store In. `return` / leftover receive → `complete-store-in`. `rejection` → pending Store Out. `reassign` → shop-floor balance on target JC.
-
-**Table impact**
-
-| Action        | Writes                                                   |
-|---------------|----------------------------------------------------------|
-| Approve       | `rmstore_in_process_request` + coil `status` / `ipr_uid` |
-| Delete        | soft IPR + status revert helpers                         |
+- Per-coil readers (Coils, journey search, Store Out, shop floor trigger) use `IPR_LINES_SQL` (`models/iprLegacySql.js`) —
+  one line per coil, also for a multi-coil `json` row. Issue Request uses `IPR_LEGACY_SQL` — the old
+  `ipr_uid` / `coils` / `reassign_jc` shape. Production Entry reads the shop floor table.
+- Store Out queue: approved rejects with `stage = pending_store_out`.
+- Store In queue: approved `balance` / `return` / reject rows with `stage = pending_store_in`.

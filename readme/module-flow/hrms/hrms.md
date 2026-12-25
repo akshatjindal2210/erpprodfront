@@ -37,9 +37,9 @@
 |---|---|---|---|
 | Viewer | view | — | See jobs + job chat, no candidates |
 | Interviewer | view | view | See candidates; give own round's feedback **in the chat** (once) |
-| HR | view, add, edit | view, add, edit | Jobs, clone, close; candidates, stages, interviews; feedback in the **middle panel** |
+| HR | view, add, edit | view, add, edit | Jobs, close; candidates, stages, interviews; feedback in the **middle panel** |
 | Approver | HR + authorize | HR | Approve / reject jobs |
-| Super admin | all | all | Also: edit approved job, reopen, delete any chat message |
+| Super admin | all | all | Also: edit approved job, delete any chat message |
 
 ## Settings
 

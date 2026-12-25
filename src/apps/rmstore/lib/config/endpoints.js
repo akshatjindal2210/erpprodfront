@@ -85,6 +85,7 @@ export const ENDPOINTS = {
     APPROVE: `${BASE}/qc-checks/approve`,
     REOPEN: `${BASE}/qc-checks/reopen`,
     DELETE: `${BASE}/qc-checks/delete`,
+    EXTRA_SPECS: `${BASE}/qc-checks/extra-specs`,
   },
   RM_REJECTION: {
     LIST: `${BASE}/rm-rejections/list`,

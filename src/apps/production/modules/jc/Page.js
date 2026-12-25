@@ -3,13 +3,14 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
-import { RefreshCw, ClipboardList, Loader2, Edit3, CheckCircle, CheckCircle2, Check, Shield, XCircle, MessageSquareQuote, History, GitMerge, Trash2 } from "lucide-react";
+import { RefreshCw, ClipboardList, Loader2, Edit3, CheckCircle, CheckCircle2, Shield, XCircle, MessageSquareQuote, History, GitMerge, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
-import dayjs from "dayjs";
 
 import { jobCardService } from "@/apps/production/lib/services/jobCard";
 import { ROUTES } from "@/apps/production/lib/utils/routes";
 import { shortageService } from "@/apps/production/lib/services/shortage";
+import { ENDPOINTS } from "@/apps/production/lib/config/endpoints";
+import { api } from "@/platform/api/apiClient";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
 import { canForceNewJc } from "@/apps/production/lib/utils/productionSpecialPermissions";
 import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_TEXT, IMS_TABLE_CELL_NUMBER } from "@/ui/common/list/listPageShellClasses";
@@ -19,7 +20,8 @@ import { ListPageAddButton, ListPageEditButton, ListPageViewButton, ListPageAppr
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
-import AppListFooter from "@/ui/common/list/listPageFooter";
+import AppListFooter, { ListFooterColorLegend } from "@/ui/common/list/listPageFooter";
+import { CURRENT_MONTH_LEGEND, OLD_MONTH_LEGEND, OLD_MONTH_TONE, PENDING_LEGEND, CANCELLED_LEGEND, isOldMonthRow } from "@/apps/ims/modules/shortage/shortageStatus";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import ActionButton from "@/ui/primitives/ActionButton";
@@ -32,18 +34,17 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import { formatDocDate } from "@/platform/utils/core/utilHelper";
-import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
-import { fullRangeInIndianFy, resolveShortageListDateRange } from "@/platform/utils/core/indianFinancialYear";
 import { auditHeaders, auditPair } from "@/platform/utils/list/auditListUi";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
-import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, PRIME_STATUS_OPTIONS, TOOLING_BADGE, jobCardPlanToolingKey, RM_CODE_COL, RM_DESC_COL, RM_ALL_CODE_COL, RM_ALL_DESC_COL, rmSearchParts, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
-import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_PRIMARY, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
+import { DrawerSection, DrawerDetailField, PrimeItemSummary, usePrimeItemList, TOOLING_BADGE, jobCardPlanToolingKey, RM_CODE_COL, RM_DESC_COL, RM_ALL_CODE_COL, RM_ALL_DESC_COL, rmSearchParts, RM_REQUIRED_COL, RM_AVAILABLE_COL } from "@/apps/production/modules/shortage/primeItem";
+import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import RmStoreDrawerFooter from "@/apps/rmstore/lib/helpers/RmStoreDrawerFooter";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 import { formatProductionDuration, displayDurationSeconds, sumShownTimeSeconds, useJobCardProductionEstimate, useMachineLiveLoad } from "@/apps/production/modules/jc/jobCardProductionEstimate";
 import JobCardActivityDrawer from "@/apps/production/modules/jc/JobCardActivityDrawer";
+import ShortageLogTab from "@/apps/production/modules/jc/ShortageLogTab";
 import MergeBreakdown, { MergeSummary } from "@/apps/production/modules/jc/MergeBreakdown";
 import { JOB_CARD_DRAWER_MAX_WIDTH, JOB_CARD_PLAN_RM_EMPTY_EDIT, JOB_CARD_PLAN_RM_EMPTY_VIEW, JOB_CARD_PLAN_TH, JOB_CARD_PLAN_TD, jobCardPlanColgroupWidths, jobCardPlanTableMinWidthClass } from "@/apps/production/modules/jc/jobCardUi.config";
 import { issueQtyKg, JC_REGISTER_DEFAULT_DAYS, parsePlanQty, SHIFT_HOURS } from "@/apps/production/modules/jc/jobCard.config";
@@ -63,17 +64,26 @@ const TABS = [
   { id: "register", label: "Register", icon: CheckCircle2 },
   { id: "pending", label: "Pending Shortage", icon: ClipboardList },
 ];
+/** Register sub-tabs: JC Register (job cards) · Shortage Log (prod_jc accept rows). */
+const REGISTER_TABS = [
+  { id: "jc", label: "JC Register", icon: CheckCircle2 },
+  { id: "log", label: "Shortage Log", icon: History },
+];
 const btn = LIST_PAGE_ACTION_CLASS;
 const NOT_APPROVED_TIP = "This shortage is not accepted yet. Accept it first, then click New.";
-const JOBWORK_TIP = "This shortage is already accepted. Create the job card from Type → Pending Job Work.";
+/** Footer color legend: New Shortage rows are pending (yellow); Pending Job Card rows are white, rejected red. */
+const NEW_LEGEND = [PENDING_LEGEND, OLD_MONTH_LEGEND];
+const SCHEDULE_LEGEND = [OLD_MONTH_LEGEND, CURRENT_MONTH_LEGEND, CANCELLED_LEGEND];
+const REJECTED_TIP = "This item was cancelled. Use Delete to move it back to New Shortage (Accept / Reject again).";
+const JOBWORK_TIP = "This shortage is already accepted. Create the job card from Type → Pending Job Card.";
 const EMPTY = { rows: [], headers: [] };
 const JOB_CARD_STATUSES = ["Pending", "Planning", "Running", "Hold", "Complete"];
 const PAGE_CHUNK = 100;
-/** Stable loader — inline arrow would re-fetch every render (usePrimeItemList deps on `load`). */
-const loadNewShortagePrimeItems = () =>
-  shortageService.getPrimeItems({ statuses: ["pending", "rejected"], wire_list: false });
 
-const yesNoLabel = (v) => (v == null ? "—" : v ? "Yes" : "No");
+/** Prime-item POST (Accept / Reject / Merge / Reset). Works on the whole prime item. */
+const shortagePost = (url, body) => api(url, { method: "POST", body });
+const { PRIME_MERGE_TARGET, PRIME_APPROVE, PRIME_REJECT, PRIME_RESET } = ENDPOINTS.SHORTAGE;
+
 const asRows = (rows) => (Array.isArray(rows) ? rows : rows ? [rows] : []);
 
 const STATUS_BADGE = {
@@ -196,11 +206,7 @@ function hasJobCardNo(row) {
   return Boolean(String(row?.job_card_no || "").trim());
 }
 
-function shortageRowHasSavedJobCard(row) {
-  return hasJobCardNo(row);
-}
-
-/** Pending Job Work: open draft (docno) or numbered JC — Edit / View / Delete / Activity. */
+/** Pending Job Card: open draft (docno) or numbered JC — Edit / View / Delete / Activity. */
 function cardFromShortageRow(row) {
   if (!row?.docno) return null;
   return {
@@ -220,6 +226,7 @@ export default function JobCardPage() {
   const [keys, setKeys] = useState({ shortage: 0, register: 0 });
   const [exportData, setExportData] = useState({ pending: EMPTY, register: EMPTY, running: EMPTY });
   const [shortageView, setShortageView] = useState("new"); // new | jobwork | running (Pending Shortage tab → Type)
+  const [registerView, setRegisterView] = useState("jc"); // jc | log (Register tab → View)
   const [shortageSelected, setShortageSelected] = useState(null);
   const [shortageSelectedRows, setShortageSelectedRows] = useState([]);
   const [selectedCard, setSelectedCard] = useState(null);
@@ -238,15 +245,13 @@ export default function JobCardPage() {
   const setRunningData = useCallback((d) => setExportData((e) => ({ ...e, running: d })), []);
 
   const exportKey = tab === "pending" && shortageView === "running" ? "running" : tab;
+  // Export file name = the list on screen
+  let exportName = "Pending Job Cards";
+  if (shortageView === "new") exportName = "New Shortage";
+  if (exportKey === "running") exportName = "Running Job Cards";
+  if (exportKey === "register") exportName = registerView === "log" ? "Shortage Log" : "Job Card Register";
   const { exporting, handleExport, exportDisabled } = useListPageExport({
-    moduleName:
-      exportKey === "register"
-        ? "Job Card Register"
-        : exportKey === "running"
-          ? "Running Job Cards"
-          : shortageView === "new"
-            ? "New Shortage"
-            : "Pending Job Work",
+    moduleName: exportName,
     rows: exportData[exportKey].rows,
     headers: exportData[exportKey].headers,
   });
@@ -261,7 +266,7 @@ export default function JobCardPage() {
   const openCreate = useCallback((row) => {
     if (!row) return toast.info("Select an accepted prime item first.");
     if (row.status !== "accepted") return toast.info(NOT_APPROVED_TIP);
-    // Existing draft / JC → open it (Pending Job Work Delete/Edit use the same card).
+    // Existing draft / JC → open it (Pending Job Cards Delete/Edit use the same card).
     if (row.docno) {
       const card = cardFromShortageRow(row);
       if (!card) return toast.error("Job card link not found. Please refresh the list.");
@@ -279,7 +284,7 @@ export default function JobCardPage() {
     (rowOrRows) => {
       if (!canAccess(MODULE, "authorize").allowed) return;
       const rejected = asRows(rowOrRows).filter((r) => r?.status === "rejected");
-      if (!rejected.length) return toast.info("Select a cancelled New Shortage item to delete.");
+      if (!rejected.length) return toast.info("Select a cancelled item to move back to Pending.");
       setResetCancelled(rejected);
     },
     [canAccess]
@@ -365,22 +370,41 @@ export default function JobCardPage() {
     () => asRows(selectedShortage).filter((r) => r?.status === "rejected"),
     [selectedShortage]
   );
+  // Approve button: needs pending row(s)
   const canShortageApproveSelected = shortagePendingSelection.length > 0;
-  const canShortageResetSelected = onNewShortage && shortageRejectedSelection.length > 0;
+  // Pending Job Card › Status Cancelled: Delete moves cancelled item(s) back to New Shortage
+  const canShortageResetSelected = onJobwork && shortageRejectedSelection.length > 0;
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
       <div className="bg-white border border-slate-300 flex flex-col flex-1 min-h-0 rounded-none shadow-sm overflow-hidden">
         <ListPageToolbar>
           <ListPageToolbarLayout
-            tabs={<ImsSegmentedTabs active={tab} onChange={showTab} tabs={TABS} />}
+            tabs={<ImsSegmentedTabs className="mr-2" active={tab} onChange={showTab} tabs={TABS} />}
+            subTabs={
+              tab === "register" ? (
+                <ImsSegmentedTabs
+                  className="mr-2"
+                  active={registerView}
+                  onChange={(id) => {
+                    setRegisterView(id);
+                    setSelectedCard(null);
+                  }}
+                  tabs={REGISTER_TABS}
+                />
+              ) : null
+            }
             actions={
               <>
                 {onPending && !onRunning ? (
                   <>
                     <ListPageAddButton
                       module={MODULE}
-                      disabled={!onJobwork || shortageSelected?.status !== "accepted" || shortageRowHasSavedJobCard(shortageSelected)}
+                      disabled={
+                        !onJobwork ||
+                        shortageSelected?.status !== "accepted" ||
+                        hasJobCardNo(shortageSelected)
+                      }
                       onClick={() => openCreate(shortageSelected)}
                     />
                     <ListPageEditButton
@@ -410,17 +434,16 @@ export default function JobCardPage() {
                       }}
                       className={`${LIST_PAGE_OUTLINE_ACTION} text-slate-600`}
                     />
-                    {onNewShortage ? (
+                    {canShortageResetSelected ? (
                       <ActionButton
                         module={MODULE}
                         action="authorize"
                         variant="danger"
                         label="Delete"
                         icon={Trash2}
-                        disabled={!canShortageResetSelected}
                         record={shortageRejectedSelection[0] || shortageSelected}
                         onClick={() => openShortageReset(shortageRejectedSelection)}
-                        title="Delete cancelled item → back to Pending (Accept / Reject again)"
+                        title="Delete cancelled item → back to New Shortage (Accept / Reject again)"
                         className={LIST_PAGE_DANGER_ACTION}
                       />
                     ) : (
@@ -433,7 +456,7 @@ export default function JobCardPage() {
                           }
                           setDeleteCard(pendingCard);
                         }}
-                        title="Delete job card — frees shortage back to Pending Job Work / New Shortage"
+                        title="Delete job card — frees shortage back to Pending Job Card / New Shortage"
                       />
                     )}
                   </>
@@ -572,16 +595,26 @@ export default function JobCardPage() {
 
         {opened.register ? (
           <div className={tab === "register" ? "contents" : "hidden"}>
-            <RegisterTab
-              refreshKey={keys.register}
-              active={tab === "register" && !modalOpen}
-              viewMode={viewMode}
-              onDataChange={setRegisterData}
-              selectedCard={selectedCard}
-              onSelectCard={setSelectedCard}
-              onOpenCard={openCard}
-              onDeleteCard={setDeleteCard}
-            />
+            {registerView === "log" ? (
+              <ShortageLogTab
+                refreshKey={keys.register}
+                viewMode={viewMode}
+                onDataChange={setRegisterData}
+                onSelectCard={setSelectedCard}
+              />
+            ) : (
+              <RegisterTab
+                refreshKey={keys.register}
+                active={tab === "register" && !modalOpen}
+                visible={tab === "register"}
+                viewMode={viewMode}
+                onDataChange={setRegisterData}
+                selectedCard={selectedCard}
+                onSelectCard={setSelectedCard}
+                onOpenCard={openCard}
+                onDeleteCard={setDeleteCard}
+              />
+            )}
           </div>
         ) : null}
       </div>
@@ -677,7 +710,9 @@ export default function JobCardPage() {
           }}
           service={{
             delete: async () => {
-              const res = await shortageService.resetPrimeItems(resetCancelled.map((r) => r.prime_key).filter(Boolean));
+              const res = await shortagePost(PRIME_RESET, {
+                prime_items: resetCancelled.map((r) => r.prime_key).filter(Boolean),
+              });
               if (res?.success === false) throw new Error(res?.message || "Reset failed.");
             },
           }}
@@ -704,72 +739,39 @@ export default function JobCardPage() {
 /* ───────────── Shortage tab (create source) ───────────── */
 
 /**
- * Type / Decision filters are **frontend-only** (no API status/type params).
- *   New Shortage       — only not-yet-accepted (pending / cancelled)
- *   Pending Job Work   — accepted shortage, no JC no yet
+ * Type filter is **frontend-only** (no API status/type params).
+ *   New Shortage       — IMS-approved lines not accepted yet (pending)
+ *   Pending Job Card   — accepted shortage, no JC no yet
  *   Running Job Card   — Register filter (Running)
  * Default Type cascade (ignore search text):
- *   New Shortage (pending) → if empty → Pending Job Work → if empty → Running Job Card.
+ *   New Shortage (pending) → if empty → Pending Job Card → if empty → Running Job Card.
  */
 const SHORTAGE_VIEW_OPTIONS = [
   { label: "New Shortage", value: "new" },
-  { label: "Pending Job Work", value: "jobwork" },
+  { label: "Pending Job Card", value: "jobwork" },
   { label: "Running Job Card", value: "running" },
 ];
 /**
- * Pending Job Work → Report filter on the shortage date (API from_date / to_date) — same rules as IMS Shortage:
- *   Default = current month inside the selected FY · Month = Month + Year (any year) ·
- *   Date = From → To inside the selected FY (server, applied on Search / Enter).
+ * New Shortage + Pending Job Card: every pending entry, no date filter (the server sends all months).
+ * Accept / Reject / Merge use the whole prime item (all its pending lines).
+ * Filter strip order: Type · Status (Pending Job Card).
  */
-const JW_REPORT = { DEFAULT: "default", MONTH: "month", DATE: "date" };
-const JW_REPORT_OPTIONS = [
-  { label: "Default", value: JW_REPORT.DEFAULT },
-  { label: "Month", value: JW_REPORT.MONTH },
-  { label: "Date", value: JW_REPORT.DATE },
-];
-const JW_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: dayjs().month(i).format("MMMM") }));
-const JW_FIRST_YEAR = 2010; // same Year list as IMS Shortage
-const JW_YEAR_OPTIONS = Array.from({ length: dayjs().year() - JW_FIRST_YEAR + 1 }, (_, i) => {
-  const y = String(dayjs().year() - i);
-  return { value: y, label: y };
-});
-const JW_FILTER_DEFAULT = {
-  report: JW_REPORT.DEFAULT,
-  month: String(dayjs().month() + 1),
-  year: String(dayjs().year()),
-  fromDate: "",
-  toDate: "",
-};
-/** Filter strip order: Type · Decision · Report · Month · Year → then From / To date. */
-const SHORTAGE_FILTER_KEYS_BEFORE_DATE = ["view", "approval", "jwReport", "jwMonth", "jwYear"];
-/** Report filter → API body. Read at load time, so a new FY in the header applies on the next load. */
-function jobworkRangeBody(f) {
-  let range;
-  if (f.report === JW_REPORT.MONTH) {
-    const start = dayjs(`${f.year}-${String(f.month).padStart(2, "0")}-01`);
-    range = start.isValid() ? { from: start.format("YYYY-MM-DD"), to: start.endOf("month").format("YYYY-MM-DD") } : {};
-  } else {
-    // Default → current month; Date → From / To — both clipped to the selected FY (IMS helper).
-    range = resolveShortageListDateRange(
-      { reportType: f.report === JW_REPORT.DATE ? "custom" : "default", fromDate: f.fromDate, toDate: f.toDate },
-      getSelectedFinancialYear().name
-    );
-  }
-  return { ...(range.from && { from_date: range.from }), ...(range.to && { to_date: range.to }) };
-}
+const SHORTAGE_FILTER_KEYS_BEFORE_DATE = ["view", "decision"];
 
-/** Decision filter options — FE only; native dropdown (server/white like before). */
-const DECISION_FILTER_OPTIONS = [
-  { label: "Pending", value: "pending" },
-  { label: "Accepted", value: "accepted" },
-  { label: "Cancelled", value: "rejected" },
-];
-/** New Shortage row tint (same as Shortage Prime Item): pending yellow · cancelled red. */
-const NEW_SHORTAGE_ROW_TONE = {
+/** Row tint (same as Shortage Prime Item): pending yellow · rejected (Cancelled) red · accepted plain. */
+const SHORTAGE_ROW_TONE = {
   pending: "[&_td]:bg-amber-50/70",
-  accepted: "[&_td]:bg-emerald-50/30",
   rejected: "[&_td]:bg-rose-50/30",
 };
+/** Pending Job Card › Status (default Accepted). New Shortage has no Status filter. */
+const PENDING_STATUS_OPTIONS = [
+  { label: "Accepted", value: "accepted" },
+  { label: "Cancelled", value: "rejected" },
+  { label: "All Status", value: "all" },
+];
+/** Fixed small width for a filter box (same as IMS Shortage) — no extra empty space. */
+const compact = (width) => ({ className: `${width} md:shrink-0 md:grow-0 md:min-w-0` });
+
 const shortageTypeFilter = (value) => ({
   label: "Type",
   key: "view",
@@ -777,7 +779,41 @@ const shortageTypeFilter = (value) => ({
   options: SHORTAGE_VIEW_OPTIONS,
   preserveOrder: true,
   variant: "quick", // FE-only Type switch — same indigo box as Search
+  ...compact("md:w-[9.5rem]"),
 });
+
+/** Pending Job Card › Status filter (Accepted / Cancelled / All Status). */
+const pendingStatusFilter = (value) => ({
+  label: "Status",
+  key: "decision",
+  value,
+  options: PENDING_STATUS_OPTIONS,
+  preserveOrder: true,
+  variant: "quick",
+  ...compact("md:w-[7rem]"),
+});
+
+/** Row tint: Old Month violet first, then pending / cancelled. */
+function shortageRowTone(row) {
+  if (isOldMonthRow(row)) return OLD_MONTH_TONE;
+  return SHORTAGE_ROW_TONE[row.status] || "";
+}
+
+
+/** New Shortage: IMS-approved lines of every month (no date filter). */
+const loadNewShortage = () => shortageService.getPrimeItems({ statuses: ["pending"], wire_list: false });
+
+/** Pending Job Card: accepted rows + cancelled (rejected) prime items, every month; the Status filter picks which to show. */
+async function loadPendingJobCard() {
+  const [pending, rejected] = await Promise.all([
+    jobCardService.getPendingShortage({}),
+    shortageService.getPrimeItems({ statuses: ["rejected"], wire_list: false }),
+  ]);
+  if (pending?.success === false) return pending;
+  if (rejected?.success === false) return rejected;
+  const accepted = (pending?.data || []).filter((row) => row.status === "accepted");
+  return { success: true, data: [...accepted, ...(rejected?.data || [])] };
+}
 
 function ShortageTab({
   view,
@@ -794,23 +830,16 @@ function ShortageTab({
 }) {
   const canAccess = useCanAccess();
   const isNew = view === "new";
-  const [approval, setApproval] = useState("pending"); // New Shortage: pending | rejected only
-  const [jwFilter, setJwFilter] = useState(JW_FILTER_DEFAULT); // Pending Job Work Report filter
-  const loadJobwork = useCallback(() => jobCardService.getPendingShortage(jobworkRangeBody(jwFilter)), [jwFilter]);
-  const fyBounds = jwFilter.report === JW_REPORT.DATE ? fullRangeInIndianFy(getSelectedFinancialYear().name) : {};
-  const jwFiltered = jwFilter.report !== JW_REPORT.DEFAULT;
-  const jwDateReport = view === "jobwork" && jwFilter.report === JW_REPORT.DATE;
+  const [decision, setDecision] = useState("accepted"); // Pending Job Card › Status: accepted | rejected (Cancelled) | all
   /** Last auto Type jump: "" | "jobwork" | "running" — avoids repeat toasts / loops. */
   const autoCascadeRef = useRef("");
-  // New Shortage never lists accepted — those belong on Pending Job Work.
-  const newListStatus = approval === "rejected" ? "rejected" : "pending";
 
   // Prefetch both lists so Type switches instantly on the frontend.
-  // New Shortage: pending+rejected · no RM wire / Tooling cols (Status last).
+  // New Shortage: pending · no RM wire / Tooling cols (Status last).
   const newList = usePrimeItemList({
-    load: loadNewShortagePrimeItems,
+    load: loadNewShortage,
     refreshKey,
-    status: newListStatus,
+    status: "pending", // New Shortage lists pending only — accepted ones are on Pending Job Card
     showRemark: false,
     showRm: false,
     showTooling: false,
@@ -818,21 +847,23 @@ function ShortageTab({
     jobCard: true,
     hideNumberedJobCards: false,
     defaultSort: { sortKey: "latest_id", sortDir: "desc" },
+    pinFirst: isOldMonthRow, // old month at OLD_MONTH_POSITION
     multiSelect: true,
     onDataChange: isNew ? onDataChange : undefined,
   });
   const jobList = usePrimeItemList({
-    load: loadJobwork,
+    load: loadPendingJobCard,
     refreshKey,
-    status: "accepted",
+    status: decision, // accepted | rejected | all
     showRemark: false,
     showRm: true,
     showTooling: true,
     pendingTip: NOT_APPROVED_TIP,
     jobCard: true,
     hideNumberedJobCards: true,
-    defaultSort: { sortKey: "prime_item_code", sortDir: "asc" },
-    multiSelect: false, // Pending Job Work — one row at a time
+    defaultSort: { sortKey: "docno", sortDir: "desc" }, // latest accept first
+    pinFirst: isOldMonthRow, // old month at OLD_MONTH_POSITION
+    multiSelect: false, // Pending Job Card — one row at a time
     onDataChange: !isNew ? onDataChange : undefined,
   });
   const list = isNew ? newList : jobList;
@@ -858,7 +889,7 @@ function ShortageTab({
     wasCascadeActive.current = active;
   }, [active]);
 
-  // Default cascade only — never clobber a manual Type/Decision choice.
+  // Default cascade only — never clobber a manual Type choice.
   useEffect(() => {
     if (!active) return;
     if (newList.loading || newList.error) return;
@@ -869,43 +900,40 @@ function ShortageTab({
         autoCascadeRef.current === "jobwork" || autoCascadeRef.current === "running";
       autoCascadeRef.current = "";
       if (autoLeftNew && view !== "new") {
-        setApproval("pending");
         onViewChange("new");
       }
       return;
     }
 
-    // Empty New Shortage (Pending decision only) → Job Work.
-    if (view === "new" && newListStatus === "pending") {
+    // Empty New Shortage → Job Work.
+    if (view === "new") {
       if (autoCascadeRef.current === "jobwork" || autoCascadeRef.current === "running") return;
       autoCascadeRef.current = "jobwork";
-      toast.info("No new shortage — showing Pending Job Work.");
-      setApproval("accepted");
+      toast.info("No new shortage — showing Pending Job Card.");
       onViewChange("jobwork");
       return;
     }
 
-    // Empty Job Work → Running (only on Default — an empty Month / Date filter stays put).
+    // Empty Job Work → Running (only on Status Accepted — a picked Status stays put).
     if (view === "jobwork") {
-      if (jwFiltered) return;
+      if (decision !== "accepted") return;
       if (jobList.loading || jobList.error) return;
       if (jobworkCount > 0) return;
       if (autoCascadeRef.current === "running") return;
       autoCascadeRef.current = "running";
-      toast.info("No pending job work — showing Running Job Card.");
+      toast.info("No pending job card — showing Running Job Card.");
       onViewChange("running");
     }
   }, [
     active,
     view,
-    newListStatus,
     newList.loading,
     newList.error,
     pendingNewCount,
     jobList.loading,
     jobList.error,
     jobworkCount,
-    jwFiltered,
+    decision,
     onViewChange,
   ]);
 
@@ -926,7 +954,7 @@ function ShortageTab({
     selectedId: list.selected,
     getSelectedRow: () => selectedRow,
     openAdd: () => onOpenCreate(selectedRow),
-    canOpenNew: () => !isNew && selectedRow?.status === "accepted" && !shortageRowHasSavedJobCard(selectedRow),
+    canOpenNew: () => !isNew && selectedRow?.status === "accepted" && !hasJobCardNo(selectedRow),
     newBlockedMessage: isNew ? JOBWORK_TIP : NOT_APPROVED_TIP,
     openEdit: (row) => {
       const c = cardFromShortageRow(row);
@@ -938,128 +966,73 @@ function ShortageTab({
     canApproveSelection: () => Boolean(isNew && pendingSelected.length),
     approveBlockedMessage: "Select pending New Shortage item(s) to approve (Ctrl+A).",
     onApproveBlocked: () => toast.info("Select pending New Shortage item(s) to approve (Ctrl+A)."),
-    openDelete: isNew
-      ? (row) => onOpenShortageReset(rejectedSelected.length ? rejectedSelected : row)
-      : (row) => {
-          const c = cardFromShortageRow(row);
-          if (c) onDeleteJobCard?.(c);
-          else toast.info("Select a row that already has a job card.");
-        },
-    canDeleteSelection: () =>
-      isNew ? Boolean(rejectedSelected.length && canAuth()) : Boolean(cardFromShortageRow(selectedRow)),
-    deleteBlockedMessage: isNew
-      ? "Select cancelled New Shortage item(s) to delete (back to Pending)."
-      : "Select a Pending Job Work row that already has a job card to delete.",
+    // Delete: rejected row → back to New Shortage · otherwise delete its job card
+    openDelete: (row) => {
+      if (rejectedSelected.length) return onOpenShortageReset(rejectedSelected);
+      const c = cardFromShortageRow(row);
+      if (c) onDeleteJobCard?.(c);
+      else toast.info("Select a row that already has a job card.");
+    },
+    canDeleteSelection: () => {
+      if (rejectedSelected.length) return canAuth();
+      return Boolean(cardFromShortageRow(selectedRow));
+    },
+    deleteBlockedMessage: "Select a rejected row, or a Pending Job Card row that already has a job card.",
   });
 
-  const applyShortageFilters = (data = {}) => {
-    // Manual Type/Decision — allow cascade again only after a fresh empty New check.
-    autoCascadeRef.current = "";
-    const hasView = SHORTAGE_VIEW_OPTIONS.some((o) => o.value === data.view);
-    const hasDecision = PRIME_STATUS_OPTIONS.some((o) => o.value === data.approval);
-    const pickedView = hasView ? data.view : view;
-    const pickedDecision = hasDecision ? data.approval : approval;
-    const shownDecision = isNew ? (approval === "rejected" ? "rejected" : "pending") : "accepted";
-    const viewChanged = hasView && String(data.view) !== String(view);
-    const decisionChanged = hasDecision && String(data.approval) !== String(shownDecision);
-
-    let nextView = view;
-    let nextApproval = approval;
-
-    // Prefer the control the user actually changed (extras always send both keys).
-    if (decisionChanged) {
-      if (pickedDecision === "accepted") {
-        nextView = "jobwork";
-        nextApproval = "accepted";
-      } else {
-        nextView = "new";
-        nextApproval = pickedDecision === "rejected" ? "rejected" : "pending";
-      }
-    } else if (viewChanged) {
-      if (pickedView === "running") {
-        nextView = "running";
-        nextApproval = "accepted";
-      } else if (pickedView === "jobwork") {
-        nextView = "jobwork";
-        nextApproval = "accepted";
-      } else {
-        nextView = "new";
-        nextApproval = "pending";
-      }
-    }
-
-    // Pending Job Work Report filter (Month / Date) — only while that view is shown.
-    if (nextView === "jobwork") {
-      const report = JW_REPORT_OPTIONS.some((o) => o.value === data.jwReport) ? data.jwReport : jwFilter.report;
-      const next = {
-        report,
-        month: data.jwMonth || jwFilter.month,
-        year: data.jwYear || jwFilter.year,
-        fromDate: report === JW_REPORT.DATE ? String(data.fromDate ?? "") : "",
-        toDate: report === JW_REPORT.DATE ? String(data.toDate ?? "") : "",
-      };
-      if (Object.keys(next).some((k) => next[k] !== jwFilter[k])) setJwFilter(next);
-    }
-
-    setApproval(nextApproval);
-    if (nextView !== view) onViewChange(nextView);
+  /** Both lists back to the top, nothing selected. */
+  const resetLists = () => {
     newList.resetView();
     jobList.resetView();
     newList.clearSelection?.();
     jobList.clearSelection?.();
   };
 
+  const applyShortageFilters = (data = {}) => {
+    // Manual Type — allow cascade again only after a fresh empty New check.
+    autoCascadeRef.current = "";
+    // Type picked: "new" | "jobwork" | "running" (anything else keeps the current Type)
+    if (SHORTAGE_VIEW_OPTIONS.some((o) => o.value === data.view) && data.view !== view) onViewChange(data.view);
+    // Status (Pending Job Card only): accepted | rejected (Cancelled) | all
+    if (PENDING_STATUS_OPTIONS.some((o) => o.value === data.decision)) setDecision(data.decision);
+    resetLists();
+  };
+
+  const handleReset = () => {
+    autoCascadeRef.current = "";
+    newList.setSearch("");
+    jobList.setSearch("");
+    setDecision("accepted");
+    resetLists();
+    onViewChange("new");
+  };
+
+  let emptyMessage = isNew ? "No new shortage" : "No pending job card";
+  let emptySubMessage = isNew
+    ? "No shortage matches the selected filters."
+    : "Accepted shortages appear here. Items that already have a job card are under Running Job Card or Register.";
+  if (list.error) {
+    emptyMessage = "Could not load the shortage list";
+    emptySubMessage = `${list.error}. Click Refresh to try again.`;
+  }
+
   return (
     <>
       <ListPageFilterStrip>
         <DateRangeFilter
-          key={`${view}-${jwFilter.report}`}
-          showDate={jwDateReport}
-          fromDate={jwFilter.fromDate}
-          toDate={jwFilter.toDate}
-          dateFieldClassName="md:w-[8.75rem]"
-          minDate={fyBounds.from || undefined}
-          maxDate={fyBounds.to || undefined}
+          key={view}
+          showDate={false} // no date filter: every pending entry
           extraFiltersBeforeDate={SHORTAGE_FILTER_KEYS_BEFORE_DATE}
-          showSearchButton={jwDateReport} // Date = server filter (white) → Search / Enter loads from API
+          showSearchButton={false}
           applyExtrasOnChange
-          extraFilters={[
-            shortageTypeFilter(view),
-            {
-              label: "Decision",
-              key: "approval",
-              value: isNew ? (approval === "rejected" ? "rejected" : "pending") : "accepted",
-              options: DECISION_FILTER_OPTIONS,
-              preserveOrder: true,
-              variant: "quick", // FE-only Decision — same indigo box as Search
-            },
-            ...(view === "jobwork"
-              ? [
-                  { label: "Report", key: "jwReport", value: jwFilter.report, options: JW_REPORT_OPTIONS, preserveOrder: true },
-                  ...(jwFilter.report === JW_REPORT.MONTH
-                    ? [
-                        { label: "Month", key: "jwMonth", value: jwFilter.month, options: JW_MONTH_OPTIONS, preserveOrder: true },
-                        { label: "Year", key: "jwYear", value: jwFilter.year, options: JW_YEAR_OPTIONS, preserveOrder: true },
-                      ]
-                    : []),
-                ]
-              : []),
-          ]}
+          extraFilters={view === "jobwork" ? [shortageTypeFilter(view), pendingStatusFilter(decision)] : [shortageTypeFilter(view)]}
           applyOnSearchEnter={false}
           searchVariant="quick"
           onApply={applyShortageFilters}
-          onReset={() => {
-            autoCascadeRef.current = "";
-            newList.setSearch("");
-            jobList.setSearch("");
-            setJwFilter(JW_FILTER_DEFAULT);
-            setApproval("pending");
-            newList.resetView();
-            jobList.resetView();
-            onViewChange("new");
-          }}
+          onReset={handleReset}
           searchValue={list.search}
           onSearchChange={list.setSearch}
+          searchFieldClassName="md:w-[13rem]"
           searchPlaceholder="Search prime item, item code, RM..."
           searchLabel="Search Shortage"
         />
@@ -1072,7 +1045,9 @@ function ShortageTab({
           {...tableHotkeyProps}
           onRowDoubleClick={(row) => {
             list.setSelected(row.id);
-            if (row.status === "pending") {
+            if (row.status === "rejected") {
+              toast.info(REJECTED_TIP);
+            } else if (row.status === "pending") {
               if (canAccess(MODULE, "authorize").allowed) onOpenShortageApprove(row);
               else toast.info(NOT_APPROVED_TIP);
             } else if (isNew) {
@@ -1081,25 +1056,22 @@ function ShortageTab({
               onOpenCreate(row);
             }
           }}
-          getRowClassName={(row) => (isNew ? NEW_SHORTAGE_ROW_TONE[row.status] || "" : "")}
+          getRowClassName={shortageRowTone}
           emptyIcon={ClipboardList}
-          emptyMessage={list.error ? "Could not load the shortage list" : isNew ? "No new shortage" : "No pending job work"}
-          emptySubMessage={
-            list.error
-              ? `${list.error}. Click Refresh to try again.`
-              : isNew
-                ? "No shortage matches the selected filters."
-                : "Accepted shortages appear here. Items that already have a job card are under Running Job Card or Register."
-          }
+          emptyMessage={emptyMessage}
+          emptySubMessage={emptySubMessage}
         />
       </div>
 
-      <AppListFooter {...list.footerProps} />
+      <AppListFooter
+        {...list.footerProps}
+        centerContent={<ListFooterColorLegend items={isNew ? NEW_LEGEND : SCHEDULE_LEGEND} compact scrollStrip />}
+      />
     </>
   );
 }
 
-/** New Shortage decisions — `call(primeKey, remark, target, planqty)`; add a decision = add one entry. */
+/** New Shortage decisions — `call(item, remark, target, planqty, forceNew)`; add a decision = add one entry. */
 const SHORTAGE_DECIDE = {
   approve: {
     label: "Accept",
@@ -1109,22 +1081,23 @@ const SHORTAGE_DECIDE = {
     pick: "border-emerald-700 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-600/40",
     idle: "border-slate-200 bg-white text-slate-500 hover:border-emerald-400 hover:text-emerald-700 hover:bg-emerald-50",
     // force_new when Create Separate while same item already has an open JC (SA / special only).
-    call: (key, note, _target, planqty, forceNew = false) =>
-      shortageService.approvePrimeItems([key], note, null, planqty, Boolean(forceNew)),
+    call: (item, remark, _target, planqty, forceNew) =>
+      shortagePost(PRIME_APPROVE, { prime_items: [item.prime_key], remark, planqty, force_new: Boolean(forceNew) }),
   },
   merge: {
     label: "Merge",
     icon: GitMerge,
     pick: "border-indigo-700 bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-600/40",
     idle: "border-slate-200 bg-white text-slate-500 hover:border-indigo-400 hover:text-indigo-700 hover:bg-indigo-50",
-    call: (key, note, target, planqty) => shortageService.approvePrimeItems([key], note, target.docno, planqty),
+    call: (item, remark, target, planqty) =>
+      shortagePost(PRIME_APPROVE, { prime_items: [item.prime_key], remark, planqty, merge_docno: target.docno }),
   },
   reject: {
     label: "Reject",
     icon: XCircle,
     pick: "border-rose-700 bg-rose-600 text-white shadow-sm ring-2 ring-rose-600/40",
     idle: "border-slate-200 bg-white text-slate-500 hover:border-rose-400 hover:text-rose-700 hover:bg-rose-50",
-    call: (key, note) => shortageService.rejectPrimeItems([key], note),
+    call: (item, remark) => shortagePost(PRIME_REJECT, { prime_items: [item.prime_key], remark }),
   },
 };
 const BTN_REJECT =
@@ -1142,7 +1115,7 @@ const jcLabel = (row, prefix) => `${prefix} ${row?.pjobcardno || `#${row?.docno}
 /** Map merge-target API → gate { kind, label } for one prime. */
 async function loadBulkGate(primeKey) {
   try {
-    const res = await shortageService.getPrimeMergeTarget(primeKey);
+    const res = await shortagePost(PRIME_MERGE_TARGET, { prime_key: primeKey });
     const data = res?.data;
     const shaped = data && typeof data === "object" && ("merge" in data || "open_jc" in data);
     const merge = shaped ? data.merge : data;
@@ -1268,8 +1241,8 @@ function BulkShortageDecideDrawer({ items, onClose, onSaved }) {
       const note = remark.trim() || undefined;
       const res =
         type === "approve"
-          ? await shortageService.approvePrimeItems(submitKeys, note)
-          : await shortageService.rejectPrimeItems(submitKeys, note);
+          ? await shortagePost(PRIME_APPROVE, { prime_items: submitKeys, remark: note })
+          : await shortagePost(PRIME_REJECT, { prime_items: submitKeys, remark: note });
       if (res?.success === false) throw new Error(res?.message);
       if (type === "reject") {
         toast.success(`Rejected ${submitKeys.length}.`);
@@ -1440,8 +1413,7 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
     setTarget(undefined);
     setOpenJc(null);
     setTargetError("");
-    shortageService
-      .getPrimeMergeTarget(item.prime_key)
+    shortagePost(PRIME_MERGE_TARGET, { prime_key: item.prime_key })
       .then((res) => {
         if (!live) return;
         const data = res?.data;
@@ -1526,7 +1498,7 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
     try {
       const planqty = usesPlanQty && parsedQty.ok ? parsedQty.value : undefined;
       const res = await SHORTAGE_DECIDE[type].call(
-        item.prime_key,
+        item,
         remark.trim() || undefined,
         target,
         planqty,
@@ -1705,8 +1677,11 @@ function ShortageApproveDrawer({ item, onClose, onSaved }) {
 
 /* ───────────── Register (one row per job card) ───────────── */
 
-/** `statusOnly` = show only that JC status (Running Jobcard view) · `typeView`/`onViewChange` = render the Type filter. */
-function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard, onSelectCard, onOpenCard, onDeleteCard, statusOnly = null, typeView = null, onViewChange = null }) {
+/**
+ * `statusOnly` = show only that JC status (Running Jobcard view) · `typeView`/`onViewChange` = render the Type filter.
+ * `visible` = false while kept mounted but hidden; it must not touch the shared selection then.
+ */
+function RegisterTab({ refreshKey, active, visible = true, viewMode, onDataChange, selectedCard, onSelectCard, onOpenCard, onDeleteCard, statusOnly = null, typeView = null, onViewChange = null }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
   const canAccess = useCanAccess();
   const viewAccess = useMemo(() => canAccess(MODULE, "view"), [canAccess]);
@@ -1721,7 +1696,12 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
   const [sort, setSort] = useState({ sortKey: "docno", sortDir: "desc" });
   const [limit, setLimit] = useState(PAGE_CHUNK);
   const requestRef = useRef(0);
+  const visibleRef = useRef(visible);
   const headers = useMemo(() => registerHeaders(isSa), [isSa]);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
 
   useEffect(() => {
     setFromDate(dateDefaults.from);
@@ -1733,12 +1713,15 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     setLoading(true);
     setError("");
     try {
-      const res = await jobCardService.getRegister({ from_date: fromDate || undefined, to_date: toDate || undefined });
+      // statusOnly (Running) → every job card of that status, any date (no From/To sent).
+      const res = await jobCardService.getRegister(
+        statusOnly ? { status: statusOnly } : { from_date: fromDate || undefined, to_date: toDate || undefined }
+      );
       if (reqId !== requestRef.current) return;
       if (res?.success === false) throw new Error(res?.message || "Failed to load");
       const data = Array.isArray(res?.data) ? res.data : [];
       setRows(data);
-      onSelectCard((cur) => (cur ? data.find((c) => c.docno === cur.docno) || null : null));
+      if (visibleRef.current) onSelectCard((cur) => (cur ? data.find((c) => c.docno === cur.docno) || null : null));
     } catch (err) {
       if (reqId !== requestRef.current) return;
       setRows([]);
@@ -1747,7 +1730,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     } finally {
       if (reqId === requestRef.current) setLoading(false);
     }
-  }, [onSelectCard, fromDate, toDate]);
+  }, [onSelectCard, fromDate, toDate, statusOnly]);
 
   useEffect(() => {
     void reload();
@@ -1764,7 +1747,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     if (deferredSearch.trim()) {
       data = applyClientSearch(data, deferredSearch, {
         skipSort: true,
-        getParts: (c) => [c.job_card_no, c.prime_item_code, c.prime_item_desc, c.status, ...(c.items || []).map((it) => it.item_code), ...rmSearchParts(c)],
+        getParts: (c) => [c.job_card_no, c.prime_item_code, c.prime_item_desc, c.status, c.qty, ...(c.items || []).flatMap((it) => [it.item_code, it.qty]), ...rmSearchParts(c)],
       });
     }
     return sortRowsByKey(data, sort.sortKey, sort.sortDir);
@@ -1797,11 +1780,12 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
     <>
       <ListPageFilterStrip>
         <DateRangeFilter
+          showDate={!statusOnly}
           fromDate={fromDate}
           toDate={toDate}
           minDate={dateDefaults.minDate || undefined}
           maxDate={dateDefaults.maxDate || undefined}
-          showSearchButton
+          showSearchButton={!statusOnly} // Running: live search → Reset only, no Search button
           applyExtrasOnChange={Boolean(typeView)}
           extraFilters={typeView ? [shortageTypeFilter(typeView)] : []}
           applyOnSearchEnter={false}
@@ -1817,7 +1801,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
             setLimit(PAGE_CHUNK);
             setFromDate(dateDefaults.from);
             setToDate(dateDefaults.to);
-            if (typeView) onViewChange?.("new");
+            if (typeView) onViewChange?.("new"); // Reset → clear search + back to New Shortage
           }}
           searchValue={search}
           onSearchChange={setSearch}
@@ -1855,7 +1839,7 @@ function RegisterTab({ refreshKey, active, viewMode, onDataChange, selectedCard,
           cardConfig={{ titleKey: "job_card_no", badgeIndices: [6, 4], detailIndices: [2, 3] }}
           emptyIcon={ClipboardList}
           emptyMessage={error ? "Could not load job cards" : statusOnly ? `No ${statusOnly.toLowerCase()} job cards found` : "No job cards yet"}
-          emptySubMessage={error ? `${error}. Click Refresh to try again.` : "To create one, go to Pending Shortage → Pending Job Work and click New."}
+          emptySubMessage={error ? `${error}. Click Refresh to try again.` : "To create one, go to Pending Shortage → Pending Job Card and click New."}
         />
       </div>
 
@@ -2001,7 +1985,6 @@ function CreateDrawer({ item, onClose, onSaved }) {
         if (manualNo) {
           const n = Number(manualNo);
           if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
-            setSaving(false);
             return toast.error("Job Card No must be a whole number.");
           }
           extra.jobcardno = n;
@@ -2103,7 +2086,7 @@ function CreateDrawer({ item, onClose, onSaved }) {
 /**
  * `merge` + `onConfirm`: view only (before red → after green). Confirm only — no edits.
  */
-function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = null, stackLevel = 0, onClose, onSaved }) {
+function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel = 0, onClose, onSaved }) {
   const isSa = isProductionSuperAdmin(useSelector(selectUser));
   const showMachineStatus = isSa;
   const sopAckRef = useRef(null);
@@ -2148,15 +2131,10 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = nul
         if (cancelled) return;
         const row = res?.data || card;
         setDetail(row);
-        setStatus(draft?.status ?? (row.status || "Pending"));
-        setRemarks(draft?.remarks ?? (row.remarks || ""));
-        setJobDate(draft?.jobDate ?? String(row.doc_dt ?? row.job_date ?? "").slice(0, 10));
-        const seeded =
-          draft?.planQty != null && draft.planQty !== ""
-            ? draft.planQty
-            : Number(row.planqty) > 0
-              ? row.planqty
-              : row.qty ?? row.total_qty ?? "";
+        setStatus(row.status || "Pending");
+        setRemarks(row.remarks || "");
+        setJobDate(String(row.doc_dt ?? row.job_date ?? "").slice(0, 10));
+        const seeded = Number(row.planqty) > 0 ? row.planqty : row.qty ?? row.total_qty ?? "";
         setPlanQty(String(seeded ?? ""));
 
         const plan = parseProcessPlan(row.process_plan);
@@ -2183,7 +2161,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = nul
         for (const s of loaded || []) {
           if (!nextPicks[s.stage_no] && s.processes.length) nextPicks[s.stage_no] = defaultsFor(s.processes[0]);
         }
-        setPicks(draft?.picks ?? nextPicks);
+        setPicks(nextPicks);
       } catch (err) {
         if (cancelled) return;
         toast.error(err?.message || "Failed to load job card.");
@@ -2290,7 +2268,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = nul
     if (isView || saving) return;
     // Merge: Confirm only (view) — parent runs the save.
     if (merge && onConfirm) {
-      onConfirm({ confirmed: true });
+      onConfirm();
       return;
     }
     if (qtyEditable && !parsedQty.ok) return toast.error(parsedQty.message);
@@ -2332,8 +2310,6 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = nul
         if (manualNo) {
           const n = Number(manualNo);
           if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
-            setSaving(false);
-            setActiveSubmit(null);
             return toast.error("Job Card No must be a whole number.");
           }
           body.jobcardno = n;
@@ -2357,7 +2333,6 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, draft = nul
           return row;
         });
       }
-      if (onConfirm) return onConfirm({ body, draft: { picks, remarks, status, jobDate, planQty } });
       const res = await jobCardService.update(card.docno, body);
       toast.success(res?.message || "Job card updated.");
       onSaved();
@@ -2618,47 +2593,9 @@ function defaultsFor(process) {
 
 /* ───────────── Drawer UI pieces (IMS style) ───────────── */
 
-/** IMS drawer card: bordered, header bar + title, optional badge on the right. */
-function Section({ title, badge = null, children }) {
-  return (
-    <div className="overflow-hidden rounded-sm border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-        <div className="h-3.5 w-1 shrink-0 rounded-full bg-indigo-500" />
-        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-700">{title}</span>
-        {badge ? <span className="ml-auto">{badge}</span> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function DetailField({ label, value, wide = false }) {
-  return (
-    <div className={wide ? "min-w-0 sm:col-span-2 space-y-1" : "min-w-0 space-y-1"}>
-      <FormLabel>{label}</FormLabel>
-      <span className={`${IMS_TABLE_CELL_TEXT} text-[12px] text-slate-800 break-words leading-snug block`}>{value ?? "—"}</span>
-    </div>
-  );
-}
-
 const CountBadge = ({ children }) => (
   <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 uppercase">{children}</span>
 );
-
-
-/** HN006 (293,080) · HN006TW (75,930) as chips */
-function ItemChips({ items }) {
-  if (!items?.length) return "—";
-  return (
-    <span className="flex flex-wrap gap-1">
-      {items.map((it) => (
-        <span key={it.itemdcode} className="text-[10px] font-bold uppercase px-1.5 py-0.5 bg-slate-50 text-slate-700 border border-slate-200 whitespace-nowrap">
-          {it.item_code} <span className="text-indigo-600 tabular-nums">({Number(it.qty).toLocaleString()})</span>
-        </span>
-      ))}
-    </span>
-  );
-}
 
 /* ───────────── Process plan table (IMS style: one row per stage) ───────────── */
 

@@ -20,6 +20,7 @@ import { SIDEBAR_TABS, TASK_COLORS } from "@/apps/task/lib/ui/tasks_common_compo
 import { filterSidebarTasks, getTaskColor, SidebarCounts } from "@/apps/task/lib/ui/tasks_common_component/TaskHelper"
 import { buildTaskDetailUrl, resolveTaskId } from "@/apps/task/lib/helpers/taskRouteHelper";
 import { readReportFilterStateFromSession, buildReportTaskListApiParams, applyReportDisplayTaskFilter } from "@/apps/task/lib/helpers/reportTaskListParams";
+import { TASK_FILTER_SS, REPORT_FILTER_SS, readSessionString, writeSessionString, readTaskFilterStateFromSession, buildTaskListApiParams, applyTaskDisplayFilter } from "@/apps/task/lib/helpers/taskListFilterSession";
 import { applyTaskListQuickSearch } from "@/apps/task/lib/helpers/taskListQuickSearch";
 import { usePersistedScroll } from "@/apps/task/lib/hooks/usePersistedScroll";
 import { uploadAccept } from "@/lib/documents";
@@ -75,38 +76,26 @@ export default function TaskDetailPage() {
   const [allTasks,          setAllTasks]          = useState(() => {
     if (typeof window === "undefined") return [];
     try {
-      const raw = sessionStorage.getItem(`taskDetailAllTasks_${report ? "report" : "normal"}`);
+      const raw = sessionStorage.getItem(allTasksCacheKey);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   });
-  const [sidebarTab,        setSidebarTab]         = useState(() => {
-    if (typeof window === "undefined") return "action_required";
-    const sp = new URLSearchParams(window.location.search);
-    if (sp.get("report") === "true") return "all";
-    return sessionStorage.getItem("sidebarTab") || "action_required";
-  });
-  const [sidebarSearch,     setSidebarSearch]      = useState(() => {
-    if (typeof window === "undefined") return "";
-    const sp = new URLSearchParams(window.location.search);
-    if (sp.get("report") === "true") return sessionStorage.getItem("report_filter_search") || "";
-    return sessionStorage.getItem("sidebarSearch") || "";
-  });
+  const sidebarSearchKey = report ? REPORT_FILTER_SS.search : TASK_FILTER_SS.search;
+  const [sidebarTab,        setSidebarTab]         = useState("all");
+  const [sidebarSearch,     setSidebarSearch]      = useState(() => readSessionString(sidebarSearchKey, ""));
 
   const [sidebarCollapsed,  setSidebarCollapsed]   = useState(() =>
     typeof window !== "undefined" ? sessionStorage.getItem("sidebarCollapsed") === "true" : false
   );
   const [mobileSidebar, setMobileSidebar] = useState(false);
 
-  const setSidebarTabPersist       = (v) => { setSidebarTab(v);       sessionStorage.setItem("sidebarTab", v); };
   const setSidebarSearchPersist    = useCallback((v) => {
     setSidebarSearch(v);
-    if (typeof window === "undefined") return;
-    if (report) sessionStorage.setItem("report_filter_search", v);
-    else sessionStorage.setItem("sidebarSearch", v);
-  }, [report]);
+    writeSessionString(sidebarSearchKey, v);
+  }, [sidebarSearchKey]);
   const setSidebarCollapsedPersist = (v) => { setSidebarCollapsed(v); sessionStorage.setItem("sidebarCollapsed", String(v)); };
 
   const [chatMessages, setChatMessages] = useState([]);
@@ -197,30 +186,19 @@ export default function TaskDetailPage() {
 
   const fetchAllTasks = useCallback(async () => {
     try {
-      let params;
-      let reportFilterState = null;
-      if (report) {
-        reportFilterState = readReportFilterStateFromSession();
-        params = buildReportTaskListApiParams(reportFilterState, currentUser, {
-          page: 1,
-          limit: 500,
-        });
-      } else {
-        params = {
-          limit: 200,
-          sortBy: "task_id",
-          order: "desc",
-          report: false,
-        };
-      }
+      const pagination = { page: 1, limit: 500 };
+      const filterState = report ? readReportFilterStateFromSession() : readTaskFilterStateFromSession();
+      const params = report
+        ? buildReportTaskListApiParams(filterState, currentUser, pagination)
+        : buildTaskListApiParams(filterState, currentUser?.id, pagination);
 
       const res = await taskService.getAll(params);
       const raw = res.data?.data?.tasks ?? res.data?.data?.items ?? res.data?.data ?? res.data ?? [];
       let next = Array.isArray(raw) ? raw : [];
-      if (report && reportFilterState) {
-        next = applyReportDisplayTaskFilter(next, reportFilterState);
-        next = applyTaskListQuickSearch(next, reportFilterState.search);
-      }
+      next = report
+        ? applyReportDisplayTaskFilter(next, filterState)
+        : applyTaskDisplayFilter(next, filterState, currentUser?.id);
+      next = applyTaskListQuickSearch(next, filterState.search);
       setAllTasks(next);
       if (typeof window !== "undefined") {
         sessionStorage.setItem(allTasksCacheKey, JSON.stringify(next));
@@ -625,7 +603,7 @@ export default function TaskDetailPage() {
     };
   }, [isResizingPanels]);
 
-  // â”€â”€ Sidebar Content JSX â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sidebar Content JSX ──────────────────────────────────────────────────
   const sidebarContentJSX = (
     <div className="flex flex-col h-full overflow-hidden bg-white">
       <div className="px-1.5 pt-1.5 pb-1.5 flex-shrink-0 space-y-1.5 border-b border-slate-200">
@@ -648,7 +626,7 @@ export default function TaskDetailPage() {
             <button
               key={key}
               type="button"
-              onClick={() => setSidebarTabPersist(key)}
+              onClick={() => setSidebarTab(key)}
               className={`flex-1 min-w-0 flex items-center justify-center gap-0.5 px-0.5 py-1 rounded-lg text-[8px] font-bold uppercase tracking-wide transition-all border ${
                 sidebarTab === key
                   ? "bg-slate-800 text-white border-slate-800"
@@ -1308,7 +1286,7 @@ export default function TaskDetailPage() {
                           <div onClick={() => selfFileRef.current?.click()} className="px-4 py-8 text-center cursor-pointer hover:bg-slate-50">
                             <Paperclip size={20} className="mx-auto text-slate-300 mb-2" />
                             <p className="text-xs text-slate-400">Click to attach files</p>
-                            <p className="text-[10px] text-slate-300 mt-0.5">Images (JPG, PNG, WEBP) Â· Documents (PDF, DOC, DOCX)</p>
+                            <p className="text-[10px] text-slate-300 mt-0.5">Images (JPG, PNG, WEBP) · Documents (PDF, DOC, DOCX)</p>
                           </div>
                         ) : (
                           <div className="p-3">
@@ -1342,8 +1320,8 @@ export default function TaskDetailPage() {
                     <div className="flex-shrink-0 px-3 py-3 md:px-4 border-t border-slate-100 bg-white flex items-center justify-between">
                       <p className="text-[10px] text-slate-400">
                         {selfNoteExists ? "Updates saved on server" : "Will create new private note"}
-                        {selfNewFiles.length > 0 && ` Â· ${selfNewFiles.length} file(s) pending`}
-                        {selfRemove.length > 0   && ` Â· ${selfRemove.length} file(s) to remove`}
+                        {selfNewFiles.length > 0 && ` · ${selfNewFiles.length} file(s) pending`}
+                        {selfRemove.length > 0   && ` · ${selfRemove.length} file(s) to remove`}
                       </p>
                       <button onClick={() => handleSaveSelf()}
                         disabled={selfSaving || (!selfNote.trim() && selfNewFiles.length === 0 && selfRemove.length === 0)}

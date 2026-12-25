@@ -311,6 +311,8 @@ function normalizeQc(row) {
 }
 
 export function qcExpected(spec) {
+  const pv = spec?.print_val;
+  if (spec?.extra === true) return String(pv ?? "").trim() || "—";
   const t = String(spec?.spec_type || "").toLowerCase();
   if (t === "min") return `≥ ${Number(spec?.min_value) || 0}`;
   if (t === "max") return `≤ ${Number(spec?.max_value) || 0}`;
@@ -324,7 +326,6 @@ export function qcExpected(spec) {
         .join(" | ") || "—"
     );
   }
-  const pv = spec?.print_val;
   return pv != null && String(pv).trim() ? String(pv).trim() : "—";
 }
 

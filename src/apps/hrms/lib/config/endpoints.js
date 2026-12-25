@@ -72,7 +72,6 @@ export const ENDPOINTS = {
     JOB_UPDATE: `${BASE}/job-openings/jobs/update`,
     JOB_APPROVE: `${BASE}/job-openings/jobs/approve`,
     JOB_CLOSE: `${BASE}/job-openings/jobs/close`,
-    JOB_CLONE: `${BASE}/job-openings/jobs/clone`,
     JOB_REOPEN: `${BASE}/job-openings/jobs/reopen`,
     CHAT_ADD: `${BASE}/job-openings/jobs/chat/add`,
     CHAT_DELETE: `${BASE}/job-openings/jobs/chat/delete`,

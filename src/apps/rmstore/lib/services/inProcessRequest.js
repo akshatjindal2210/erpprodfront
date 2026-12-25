@@ -175,7 +175,7 @@ export const IPR_REQUEST_TYPE_FILTER_OPTIONS = [
   { label: "Reject Coil", value: IPR_TYPE.COIL },
   { label: "Reject Lot", value: IPR_TYPE.LOT },
   { label: "Consume", value: IPR_TYPE.CONSUME },
-  { label: "Return", value: IPR_TYPE.RETURN },
+  { label: "Balance", value: IPR_TYPE.RETURN },
   { label: "Reassign", value: IPR_TYPE.REASSIGN },
 ];
 

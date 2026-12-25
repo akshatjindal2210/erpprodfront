@@ -2,23 +2,26 @@ import { createCrudService } from "@/apps/purchase/lib/crud/createCrudService";
 import { ENDPOINTS } from "@/apps/purchase/lib/config/endpoints";
 import { api } from "@/platform/api/apiClient";
 
-export const SHORTAGE_TYPES = ["PPC", "WIP", "Deviation", "Additional"];
+/** Purchase shows only these shortage types (must match backend SHORTAGE_LIST_TYPES). */
 export const SHORTAGE_LIST_TYPES = ["PPC", "Additional"];
-export const SHORTAGE_BULK_IMPORT_TYPES = ["PPC", "WIP"];
 
 export const shortageService = createCrudService(ENDPOINTS.SHORTAGE);
 
 shortageService.getMasterList = (body = {}) =>
   api(ENDPOINTS.SHORTAGE.MASTER_LIST, { method: "POST", body });
 
-shortageService.bulkCreate = (records, month, type = "PPC") =>
-  api(ENDPOINTS.SHORTAGE.BULK, {
-    method: "POST",
-    body: { data: records, month, type },
-  });
+/** Purchase schedule (Pending Shortage / Register). Every call is POST with a JSON body. */
+const post = (url, body = {}) => api(url, { method: "POST", body });
 
-shortageService.bulkPreview = (rows, month, type = "PPC") =>
-  api(ENDPOINTS.SHORTAGE.BULK_PREVIEW, {
-    method: "POST",
-    body: { data: rows, month, type },
-  });
+export const scheduleService = {
+  getNewShortage: (body) => post(ENDPOINTS.SCHEDULE.NEW_SHORTAGE, body),
+  accept: (body) => post(ENDPOINTS.SCHEDULE.ACCEPT, body),
+  reject: (body) => post(ENDPOINTS.SCHEDULE.REJECT, body),
+  reset: (body) => post(ENDPOINTS.SCHEDULE.RESET, body),
+  activity: (docno) => post(ENDPOINTS.SCHEDULE.ACTIVITY, { docno }),
+  list: (body) => post(ENDPOINTS.SCHEDULE.LIST, body),
+  save: (body) => post(ENDPOINTS.SCHEDULE.SAVE, body),
+  complete: (docno) => post(ENDPOINTS.SCHEDULE.COMPLETE, { docno }),
+  // DeleteModal calls service.delete(id)
+  delete: (docno) => post(ENDPOINTS.SCHEDULE.DELETE, { docno }),
+};

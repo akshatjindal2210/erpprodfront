@@ -1,8 +1,11 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { RefreshCw, ShieldCheck, Eye, ClipboardCheck, CheckCircle, ClipboardList, Database, Edit3, Trash2, Printer } from "lucide-react";
+import { RefreshCw, ShieldCheck, Eye, ClipboardCheck, CheckCircle, ClipboardList, Database, Edit3, Trash2, Printer, ListPlus } from "lucide-react";
 import { toast } from "react-toastify";
+import { useSelector } from "react-redux";
+import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
+import { canAddQcExtraSpec } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
 
 import { qcCheckService } from "@/apps/rmstore/lib/services/qcCheck";
 import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
@@ -517,6 +520,13 @@ export default function QcCheckPage() {
     selectedRecord &&
     selectedRecord.qc_check_uid != null;
 
+  const authUser = useSelector(selectUser);
+  const authRole = useSelector(selectRole);
+  const hasExtraSpecPermission = canAddQcExtraSpec(authUser, authRole);
+  const canExtraSpecRow =
+    selectedRecord?.approved === true &&
+    ["passed", "failed"].includes(String(selectedRecord.status || "").toLowerCase());
+
   const canPrintReport = useMemo(() => {
     return (
       selectedRecord?.qc_check_uid != null &&
@@ -660,6 +670,19 @@ export default function QcCheckPage() {
                   onClick={openApproveModal}
                   className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 text-emerald-600 shadow-none shrink-0"
                 />
+                {hasExtraSpecPermission && (
+                  <ActionButton
+                    module={MODULE}
+                    action="view"
+                    variant="outline"
+                    label="Extra Spec"
+                    icon={ListPlus}
+                    disabled={!canExtraSpecRow}
+                    record={selectedRecord}
+                    onClick={() => canExtraSpecRow && setModal({ open: true, mode: "extra", row: selectedRecord })}
+                    className="rounded-none h-9 bg-white text-[11px] font-bold uppercase px-4 border-slate-300 shadow-none shrink-0"
+                  />
+                )}
                 <ActionButton
                   module={MODULE}
                   action="delete"

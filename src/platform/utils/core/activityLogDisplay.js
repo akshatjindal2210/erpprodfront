@@ -221,6 +221,7 @@ const MODULE_LABELS = {
   hrms_activity_logs: "Activity Logs",
   purchase_master: "Product Master",
   purchase_shortage: "Shortage",
+  purchase_bop_shortage: "BOP Shortage",
   purchase_activity_logs: "Activity Logs",
   production_master: "Product Master",
   production_location_master: "Production Location",
@@ -426,6 +427,7 @@ const HRMS_MODULE_ROUTES = {
 const PURCHASE_MODULE_ROUTES = {
   purchase_master: PURCHASE_ROUTES.PURCHASE_MASTER,
   purchase_shortage: PURCHASE_ROUTES.PURCHASE_SHORTAGE,
+  purchase_bop_shortage: PURCHASE_ROUTES.PURCHASE_BOP_SHORTAGE,
   purchase_activity_logs: PURCHASE_ROUTES.PURCHASE_ACTIVITY_LOGS,
 };
 

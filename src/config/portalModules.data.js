@@ -105,6 +105,7 @@ export const MODULES = {
   purchase: [
     { name: "purchase_master", label: "Product Master" },
     { name: "purchase_shortage", label: "Shortage" },
+    { name: "purchase_bop_shortage", label: "BOP Shortage" },
     { name: "purchase_activity_logs", label: "Activity Logs" },
   ],
   // Order = Production sidebar (Masters → Tooling → JC → Planning → Entry → Bin → Logs)

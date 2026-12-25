@@ -1776,7 +1776,7 @@ export default function InProcessRequestModal({
     }
 
     const resolveApproved =
-      approvedFlag !== undefined
+      approvedFlag != null
         ? Boolean(approvedFlag)
         : mode === "add" && isUpdateStatusFlow
           ? true
@@ -2039,6 +2039,17 @@ export default function InProcessRequestModal({
     </span>
   );
 
+  const reassignTo = reassignJcNo(editData?.reassign_jc);
+  const isReassignAuthorized =
+    String(editData?.type || "").toLowerCase() === "reassign" ||
+    editData?.balance_status === "Reassign" ||
+    Boolean(reassignTo);
+  const consumedNotice = !isReassignAuthorized
+    ? "Authorized — entire coil qty consumed."
+    : reassignTo
+      ? `Authorized — leftover qty reassigned to ${reassignTo}.`
+      : "Authorized — leftover qty reassigned to another job card.";
+
   /** Banner on an already-approved request, keyed by where it went next. */
   const stageNotice =
     {
@@ -2067,7 +2078,7 @@ export default function InProcessRequestModal({
         box: "bg-amber-50 border-amber-200",
         icon: "text-amber-600",
         text: "text-amber-800",
-        message: "Authorized — entire coil qty consumed.",
+        message: consumedNotice,
       },
       [IPR_DOWNSTREAM.TRANSFER_PENDING]: {
         box: "bg-indigo-50 border-indigo-200",

@@ -43,8 +43,12 @@ export function defaultSearchParts(row) {
  */
 function rowMatchesQuery(row, ql, getParts) {
   const parts = getParts(row);
+  // Number search: "30252" and "30,252" find each other (tables show 30,252).
+  const digits = /^[\d,.\s]+$/.test(ql) ? ql.replace(/[,\s]/g, "") : "";
   for (let i = 0; i < parts.length; i++) {
-    if (String(parts[i]).toLowerCase().includes(ql)) return true;
+    const s = String(parts[i]).toLowerCase();
+    if (s.includes(ql)) return true;
+    if (digits && s.replace(/,/g, "").includes(digits)) return true;
   }
   return false;
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertCircle, AlertTriangle, ArrowLeft, Briefcase, Building2, Calendar, CheckCheck, CheckCircle2, ChevronDown,
-  ChevronRight, ClipboardList, Copy, CornerUpLeft, Edit2, Flag, GraduationCap, IndianRupee, Layers, ListChecks, Lock, LockOpen, MapPin,
+  ChevronRight, ClipboardList, CornerUpLeft, Edit2, Flag, GraduationCap, IndianRupee, Layers, ListChecks, Lock, LockOpen, MapPin,
   BarChart3, Clock, Inbox, Mail, MessageSquare, Phone, Zap, Paperclip, RefreshCw, Search, Send, Trash2, TrendingUp, User, Users, X, XCircle,
 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -822,9 +822,8 @@ export default function JobDetailPage({ docno, users, reloadKey, onBack, onOpenJ
   const topActionButtons = job
     ? [
         r.approve && { key: "approve", onClick: () => actions.approve(job), icon: CheckCircle2, label: "Approve", cls: "bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100" },
-        r.close && { key: "close", onClick: () => actions.close(job), icon: Lock, label: "Close Job", cls: "bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100" },
+        r.close && { key: "close", onClick: () => actions.close(job), icon: Lock, label: "Close", cls: "bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100" },
         r.reopen && { key: "reopen", onClick: () => actions.reopen(job), icon: LockOpen, label: "Reopen", cls: "bg-sky-50 border border-sky-200 text-sky-700 hover:bg-sky-100" },
-        r.clone && { key: "clone", onClick: () => actions.clone(job), icon: Copy, label: "Clone", cls: "bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100" },
         r.delete && { key: "delete", onClick: () => actions.remove(job), icon: Trash2, label: "Delete", cls: "bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100" },
       ].filter(Boolean)
     : [];
@@ -1128,11 +1127,11 @@ export default function JobDetailPage({ docno, users, reloadKey, onBack, onOpenJ
             </div>
           ) : null}
           {job?.status === "closed" ? (
-            <div className="flex items-center gap-3 px-4 py-3 bg-emerald-50 border-b border-emerald-100">
-              <div className="p-1 rounded-full bg-emerald-100"><CheckCheck size={14} className="text-emerald-600" /></div>
+            <div className="flex items-center gap-3 px-4 py-3 bg-slate-50 border-b border-slate-200">
+              <div className="p-1 rounded-full bg-slate-200"><Lock size={14} className="text-slate-600" /></div>
               <div>
-                <p className="text-[13px] font-bold leading-none mb-1 text-emerald-900">Job Closed</p>
-                <p className="text-[11px] font-medium text-emerald-700">Removed from the careers page. No new applications; discussion stays open.</p>
+                <p className="text-[13px] font-bold leading-none mb-1 text-slate-900">Job Closed</p>
+                <p className="text-[11px] font-medium text-slate-600">Not on the careers page and takes no new applications. Reopen to put it back (same link).</p>
               </div>
             </div>
           ) : null}

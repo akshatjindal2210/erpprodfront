@@ -21,10 +21,12 @@ import { FILE_ACCEPT, JOB_STATUS, careersUrl, jobPayload, listPicker } from "@/a
 
 import { Field, FilePickBox, Input, Section, Select } from "./CandidateForm";
 
-const TITLES = { add: "New Job", edit: "Edit Job", approve: "Approve Job", clone: "Clone Job" };
-/** Today as YYYY-MM-DD (IST), so a cloned job does not start with a past target date. */
+const TITLES = { add: "New Job", edit: "Edit Job", approve: "Approve Job" };
+/** Today as YYYY-MM-DD (IST), so a copied job does not start with a past target date. */
 const todayIst = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const toOptions = (list) => list.map((o) => [o.value, o.label]);
+const jobMatchHint = (job) => [`#${job.docno}`, job.department, job.location, job.statusdisplay].filter(Boolean).join(" · ");
+const NO_TITLE_MATCHES = [];
 
 /** Limits come from backend masters; the server validates everything again. */
 function validate(f, limits) {
@@ -145,13 +147,13 @@ function JobInfo({ job, files, history }) {
 }
 
 /**
- * mode: add | edit | approve | clone. Edit / approve / clone load the job from the backend (labels, rights, history).
- * clone = form filled from job `docno`; Save creates a new job (attachments kept in the list are copied), the source is not changed.
+ * mode: add | edit | approve. Edit / approve load the job from the backend (labels, rights, history).
+ * New job: type a title; matching jobs appear; pick one to fill the form. Save creates a new job
+ * (attachments kept in the list are copied from the picked job). The source job is not changed.
  */
 export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved }) {
   const isNew = mode === "add";
-  const isClone = mode === "clone";
-  const creating = isNew || isClone;
+  const creating = isNew;
   const readOnly = mode === "approve";
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState(() => jobPayload(null));
@@ -160,6 +162,9 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
   const [remark, setRemark] = useState("");
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState("");
+  const [sourceJobs, setSourceJobs] = useState([]);
+  const [cloneFrom, setCloneFrom] = useState(null);
+  const [filling, setFilling] = useState(false);
 
   const sopAckRef = useRef(null);
   /** Module SOP: must be acknowledged before save / approve when required. */
@@ -173,26 +178,69 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
       const res = await recruitmentService.getJob(docno);
       setDetail(res.data);
       const next = jobPayload(res.data.job);
-      if (isClone && next.targetdt && next.targetdt < todayIst()) next.targetdt = todayIst();
       setForm(next);
     } catch (e) {
       toast.error(e.message);
       closeRef.current();
     }
-  }, [docno, isClone]);
+  }, [docno]);
 
   useEffect(() => {
     if (open && !isNew) load();
   }, [open, isNew, load]);
 
+  useEffect(() => {
+    if (!open || !isNew) return undefined;
+    let live = true;
+    recruitmentService
+      .listJobs({ filters: {} })
+      .then((res) => {
+        if (live) setSourceJobs(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch((e) => {
+        if (live) toast.error(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, isNew]);
+
   const job = detail?.job;
   /** value = months */
   const expOptions = useMemo(() => (masters.options.experience || []).map((o) => [String(o.value), o.label]), [masters.options.experience]);
   const departmentPicker = useMemo(() => listPicker(masters.departments.map((d) => ({ ...d, detail: "" }))), [masters.departments]);
+  const titleMatches = useMemo(
+    () =>
+      [...sourceJobs]
+        .sort((a, b) => Number(b.docno) - Number(a.docno))
+        .map((j) => ({ docno: j.docno, title: j.title, hint: jobMatchHint(j) })),
+    [sourceJobs]
+  );
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
+  async function fillFromJob(opt) {
+    const sourceDocno = Number(opt?.docno);
+    if (!sourceDocno) return;
+    setFilling(true);
+    try {
+      const res = await recruitmentService.getJob(sourceDocno);
+      setDetail(res.data);
+      const next = jobPayload(res.data.job);
+      if (next.targetdt && next.targetdt < todayIst()) next.targetdt = todayIst();
+      setForm(next);
+      setCloneFrom(sourceDocno);
+      setRemoveIds([]);
+      setNewFiles([]);
+      setErrors({});
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setFilling(false);
+    }
+  }
+
   async function save() {
-    if (saving) return; // Ctrl+S while saving
+    if (saving || filling) return; // Ctrl+S while saving / filling from a match
     if (sopAckRef.current && !sopAckRef.current.assertAcknowledged()) return; // SOP shown → must be ticked
     const next = validate(form, masters.limits);
     setErrors(next);
@@ -202,7 +250,7 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
       const body = { ...form, form: form.form.map(({ _id, optionstext, ...q }) => q) };
       const res = creating
         ? await recruitmentService.createJob(
-            isClone ? { ...body, clonefrom: docno, keepfiles: keptFiles.map((f) => f.uuid) } : body,
+            cloneFrom ? { ...body, clonefrom: cloneFrom, keepfiles: keptFiles.map((f) => f.uuid) } : body,
             newFiles
           )
         : await recruitmentService.updateJob({ ...body, docno }, newFiles, removeIds);
@@ -243,7 +291,7 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
       return next.slice(0, MAX_NEW_FILES);
     });
   }
-  const busy = Boolean(saving) || loading;
+  const busy = Boolean(saving) || loading || filling;
 
   let footer;
   if (mode === "approve") {
@@ -291,11 +339,11 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
       isOpen={open}
       onClose={onClose}
       onSubmit={readOnly ? undefined : save}
-      title={isNew ? TITLES.add : isClone ? `${TITLES.clone} · from #${docno}` : `${TITLES[mode]} · #${docno}`}
+      title={isNew ? TITLES.add : `${TITLES[mode]} · #${docno}`}
       description={
-        isClone
-          ? "A new job is created only when you save, and goes for approval. The original job is not changed."
-          : isNew || (mode === "edit" && !job?.approved)
+        isNew
+          ? "Type a job title. If a similar job exists, pick it to fill the form, change what you need, then save. Save sends the job for approval."
+          : mode === "edit" && !job?.approved
             ? "Save sends the job for approval. Approve publishes it."
             : mode === "edit"
               ? "Super admin edit of an approved job — changes go live, no new approval."
@@ -312,16 +360,16 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
         </div>
       ) : (
         <div className="space-y-5 pb-6">
-          {job ? (
+          {job && (!isNew || cloneFrom) ? (
             <div className="p-3 rounded-xl border border-indigo-100 bg-indigo-50/60 flex items-center gap-3">
               <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 shadow-sm bg-indigo-600 text-white">
                 <Briefcase size={18} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-medium leading-none text-indigo-500">{isClone ? "Cloning from " : ""}Job #{job.docno} · {job.department}</p>
+                <p className="text-[10px] font-medium leading-none text-indigo-500">{cloneFrom ? "Filled from " : ""}Job #{job.docno} · {job.department}</p>
                 <p className="text-lg font-bold leading-tight text-indigo-950 mt-1 truncate">{job.title}</p>
               </div>
-              {isClone ? hrmsPill("New copy", "bg-violet-50 text-violet-700 border-violet-200") : hrmsPill(job.statusdisplay, JOB_STATUS[job.status]?.color)}
+              {cloneFrom ? hrmsPill("New copy", "bg-violet-50 text-violet-700 border-violet-200") : hrmsPill(job.statusdisplay, JOB_STATUS[job.status]?.color)}
             </div>
           ) : null}
 
@@ -337,17 +385,37 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
               <Section title="1. Requirement">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <TypeableSuggestField
-                      label="Job title"
-                      required
-                      comboboxShell
-                      heightClass="h-9"
-                      placeholder="Type or pick, e.g. CNC Machine Operator"
-                      value={form.title}
-                      onChange={(v) => setForm((f) => ({ ...f, title: v }))}
-                      staticOptions={masters.suggest?.titles || []}
-                      error={errors.title}
-                    />
+                    {isNew ? (
+                      <TypeableSuggestField
+                        label="Job title"
+                        required
+                        comboboxShell
+                        portalMenu
+                        heightClass="h-9"
+                        placeholder="Type title — matching jobs appear to fill"
+                        value={form.title}
+                        onChange={(v) => setForm((f) => ({ ...f, title: v }))}
+                        staticOptions={String(form.title || "").trim() ? titleMatches : NO_TITLE_MATCHES}
+                        optionLabelKey="title"
+                        optionIdKey="docno"
+                        optionHintKey="hint"
+                        preserveOrder
+                        onPick={fillFromJob}
+                        error={errors.title}
+                      />
+                    ) : (
+                      <TypeableSuggestField
+                        label="Job title"
+                        required
+                        comboboxShell
+                        heightClass="h-9"
+                        placeholder="Type or pick, e.g. CNC Machine Operator"
+                        value={form.title}
+                        onChange={(v) => setForm((f) => ({ ...f, title: v }))}
+                        staticOptions={masters.suggest?.titles || []}
+                        error={errors.title}
+                      />
+                    )}
                   </div>
                   <SearchableSelect
                     label="Department"

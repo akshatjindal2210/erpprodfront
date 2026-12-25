@@ -30,6 +30,7 @@ Daily Prod (stickers) → Boxes → Store In → Forwarding Note (reserve) → S
 | Boxes                      | [boxes.md](./boxes.md)                                 |
 | Store In                   | [store-in.md](./store-in.md)                           |
 | QC Hold Material           | [qc-hold-material.md](./qc-hold-material.md)           |
+| Shortage                   | [shortage.md](./shortage.md)                           |
 | Schedule Planning          | [schedule-planning.md](./schedule-planning.md)         |
 | Forwarding Note            | [forwarding-note.md](./forwarding-note.md)             |
 | Store Out                  | [store-out.md](./store-out.md)                         |
@@ -49,6 +50,7 @@ Daily Prod (stickers) → Boxes → Store In → Forwarding Note (reserve) → S
 | Packing Entry cancel stickers | **HARD** production boxes                    |
 | Store In                      | **SOFT** header + unlink boxes               |
 | QC Hold                       | **SOFT** + clear `qc_hold_id`                |
+| Shortage                      | **SOFT** (blocked if Accepted / Complete)    |
 | Schedule Planning             | **HARD** plan + txns                         |
 | Forwarding Note               | **SOFT** (blocked if out locked)             |
 | Store Out                     | **SOFT** header + **HARD** wipe scans        |

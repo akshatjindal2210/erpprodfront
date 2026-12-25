@@ -53,6 +53,16 @@ export const qcCheckService = {
     }
     return postMultipart(ENDPOINTS.QC_CHECK.APPROVE, form);
   },
+  /** Extra specs on an approved QC. Optional document per row → `doc_extra_<index>`. */
+  saveExtraSpecs: async ({ qc_check_uid, extra_items = [] }) => {
+    const form = new FormData();
+    form.append("qc_check_uid", String(qc_check_uid));
+    form.append("extra_items", JSON.stringify(extra_items.map(({ document_file, ...spec }) => spec)));
+    extra_items.forEach((spec, index) => {
+      if (spec.document_file instanceof File) form.append(`doc_extra_${index}`, spec.document_file);
+    });
+    return postMultipart(ENDPOINTS.QC_CHECK.EXTRA_SPECS, form);
+  },
   reopen: (qc_check_uid) =>
     api(ENDPOINTS.QC_CHECK.REOPEN, { method: "POST", body: { qc_check_uid } }),
   delete: (qc_check_uid) =>

@@ -47,6 +47,8 @@ const MASTER_STATUS = "approved";
 const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => {
   const { from, to } = resolveShortageListDateRange(params, getSelectedFinancialYear().name, viewBounds);
   const grpname = String(groupName || "").trim();
+  // Default report → every open entry, any month (Complete lines hidden)
+  const isDefault = String(params.reportType ?? "default").toLowerCase() !== "custom";
   return {
     ...(params.type !== "all" && { type: params.type }),
     ...(params.status === "approved" && { approved: true }),
@@ -54,6 +56,7 @@ const buildShortageListFilters = (params, viewBounds = {}, groupName = null) => 
     ...(from && { from_date: `${from} 00:00:00` }),
     ...(to && { to_date: `${to} 23:59:59` }),
     ...(grpname && { grpname }),
+    ...(isDefault && { open_only: true }),
   };
 };
 
@@ -506,7 +509,7 @@ export default function ShortagePage() {
             cardConfig={
               isMasterTab
                 ? { titleKey: "item_code", badgeIndices: [4, 7], detailIndices: [3, 6, 8, 9], footerKey: "entry_count" }
-                : { titleKey: "item_code", badgeIndices: [3, 8], detailIndices: [4, 5, 7], footerKey: "created_at" }
+                : { titleKey: "item_code", badgeIndices: ["statuscode", "type"], detailIndices: ["item_desc", "month", "qty"], footerKey: "created_at" }
             }
           />
         </div>

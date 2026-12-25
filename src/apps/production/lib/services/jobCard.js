@@ -9,6 +9,8 @@ export const jobCardService = {
       body,
     }),
   getPending: (body = {}) => api(ENDPOINTS.JC.PENDING, { method: "POST", body }),
+  /** Register → Shortage Log: prod_jc accept rows — optional { from_date, to_date } (YYYY-MM-DD) on the accept date. */
+  getShortageLog: (body = {}) => api(ENDPOINTS.JC.SHORTAGE_LOG, { method: "POST", body }),
   /** Pending Job Work — optional { from_date, to_date } (YYYY-MM-DD) on the shortage date. */
   getPendingShortage: (body = {}) => api(ENDPOINTS.JC.PENDING_SHORTAGE, { method: "POST", body }),
   /** Job card history (mst_activity_logs) — newest first, with "what changed". */

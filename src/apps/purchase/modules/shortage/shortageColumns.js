@@ -1,5 +1,6 @@
 import { Layers, List } from "lucide-react";
 import { formatDateTime, formatDocDate } from "@/platform/utils/core/utilHelper";
+import { isShortageAuthorized, latestShortageRemark } from "@/apps/ims/modules/shortage/shortageStatus";
 
 /** Calendar YYYY-MM (date prefix, no TZ shift). */
 export function shortageYearMonthKey(value) {
@@ -73,6 +74,7 @@ export function shortageMasterSearchParts(row) {
     row.remaining_balance,
     row.entry_count,
     row.year_month,
+    row.approved_by_name,
     ...(row.type_qty || []).map((x) => `${x.type} ${x.qty}`),
   ];
 }
@@ -87,10 +89,19 @@ export function shortageItemWiseSearchParts(row) {
     row.grpname,
     row.type,
     row.qty,
-    row.remarks,
+    latestShortageRemark(row.remarks),
     row.created_by_name,
     row.created_by,
   ];
+}
+
+/** Master row = many entries: Authorized when all approved, Partial when some, else Pending. */
+function masterApprovalStatus(row) {
+  const total = Number(row?.entry_count ?? 0);
+  const done = Number(row?.approved_count ?? 0);
+  if (total > 0 && done >= total) return ["● Authorized", "bg-emerald-50 text-emerald-600 border-emerald-100"];
+  if (done > 0) return [`◐ Partial (${done}/${total})`, "bg-sky-50 text-sky-600 border-sky-100"];
+  return ["○ Pending", "bg-amber-50 text-amber-600 border-amber-100"];
 }
 
 export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
@@ -156,6 +167,21 @@ export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
       const tone = n < 0 ? "text-rose-600" : n === 0 ? "text-slate-500" : "text-emerald-700";
       return <span className={`font-black text-[11px] tabular-nums ${tone}`}>{n.toLocaleString()}</span>;
     }, { width: "110px", align: "center" }],
+    /*
+    Commented out because we don't need these columns for now, but keep for future reference 16-12-2026 by me
+    ["Approved Status", "approved", (_v, row) => {
+      const [label, tone] = masterApprovalStatus(row);
+      return (
+        <span className={`px-2 py-0.5 text-[9px] font-black uppercase border whitespace-nowrap ${tone}`}>{label}</span>
+      );
+    }, { width: "140px", copyValue: (row) => masterApprovalStatus(row)[0] }],
+    ["Approved By", "approved_by_name", (v, row) => (
+      <span className="text-[10px] text-slate-500 truncate block" title={v || row?.approved_by || ""}>{v || row?.approved_by || "—"}</span>
+    ), { width: "140px" }],
+    */
+    ["Approved At", "approved_at", (v) => (
+      <span className="text-[10px] text-slate-400 font-medium">{v ? formatDateTime(v) : "—"}</span>
+    ), { width: "150px", copyValue: (row) => (row.approved_at ? formatDateTime(row.approved_at) : "—") }],
   ];
 }
 
@@ -182,12 +208,19 @@ export function buildShortageItemWiseHeaders() {
       </span>
     ), { width: "100px", align: "center", copyValue: (row) => weightText(row.item_weight, row.qty) }],
     ["Qty", "qty", (v) => <span className="font-black text-slate-700 text-[11px]">{v}</span>, { width: "80px", align: "center" }],
-    ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-500 truncate block">{v || "—"}</span>, { width: "160px" }],
-    ["Status", "approved", (v) => (
-      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
-        {v ? "● AUTHORIZED" : "○ PENDING"}
+    ["Remarks", "remarks", (v) => {
+      const text = latestShortageRemark(v);
+      return (
+        <span className="text-[10px] text-slate-500 truncate block" title={text || ""}>
+          {text || "—"}
+        </span>
+      );
+    }, { width: "160px", copyValue: (row) => latestShortageRemark(row.remarks) || "—" }],
+    ["Status", "statuscode", (_v, row) => (
+      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${isShortageAuthorized(row) ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
+        {isShortageAuthorized(row) ? "● AUTHORIZED" : "○ PENDING"}
       </span>
-    ), { width: "120px" }],
+    ), { width: "120px", copyValue: (row) => (isShortageAuthorized(row) ? "Authorized" : "Pending") }],
     ["Created By", "created_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>, { width: "110px" }],
     ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
     ["Updated By", "updated_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.updated_by || "—"}</span>, { width: "110px" }],

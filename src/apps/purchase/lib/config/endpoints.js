@@ -13,7 +13,17 @@ export const ENDPOINTS = {
     CREATE: "/purchase/shortage/create",
     UPDATE: "/purchase/shortage/update",
     DELETE: "/purchase/shortage/delete",
-    BULK: "/purchase/shortage/bulk",
-    BULK_PREVIEW: "/purchase/shortage/bulk-preview",
+  },
+  /** Purchase → Shortage → Pending Shortage / Register (BOP schedule). */
+  SCHEDULE: {
+    NEW_SHORTAGE: "/purchase/schedule/new-shortage",
+    ACCEPT: "/purchase/schedule/accept",
+    REJECT: "/purchase/schedule/reject",
+    RESET: "/purchase/schedule/reset",
+    ACTIVITY: "/purchase/schedule/activity",
+    LIST: "/purchase/schedule/list",
+    SAVE: "/purchase/schedule/save",
+    COMPLETE: "/purchase/schedule/complete",
+    DELETE: "/purchase/schedule/delete",
   },
 };

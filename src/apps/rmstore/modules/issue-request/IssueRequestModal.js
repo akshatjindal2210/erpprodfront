@@ -236,6 +236,22 @@ function resolveDispatchTarget(raw, maxQty) {
   return { target: String(n), capped: false };
 }
 
+/** Restore a saved custom MRN start after reload (start is not stored on the job card). */
+function inferFifoStartMrnKey(pool, selectedCoils, excludeUids = new Set()) {
+  const count = (selectedCoils || []).length;
+  if (!count || !pool?.length) return null;
+  const selectedCounts = mrnCoilCountMap(selectedCoils);
+  const matches = (start) => {
+    const { picked } = pickCoilsByCount(pool, count, excludeUids, start);
+    return picked.length === count && mrnCountMapsEqual(mrnCoilCountMap(picked), selectedCounts);
+  };
+  if (matches(null)) return null;
+  for (const key of listMrnKeysInDefaultFifoOrder(pool, excludeUids)) {
+    if (matches(key)) return key;
+  }
+  return null;
+}
+
 /** First N coils in FIFO order (no RM hard ceiling — overshoot via whole coils is OK). */
 function pickCoilsByCount(pool, count, excludeUids, fifoStartMrnKey = null) {
   const { available, storeQty } = pickCoilsFifo(pool, 0, excludeUids, fifoStartMrnKey);
@@ -948,6 +964,12 @@ export default function IssueRequestModal({
               ? []
               : priorCoils;
 
+        const inferredStart =
+          !resetIssue && enrichedCoils.length && fifoPool.length
+            ? inferFifoStartMrnKey(fifoPool, enrichedCoils, excludedUidsForRow(idx, prev))
+            : null;
+        const expandedQty = roundQty(enrichedCoils.reduce((s, c) => s + (Number(c.qty) || 0), 0));
+
         const withRow = prev.map((r, i) =>
           i === idx
             ? {
@@ -966,7 +988,13 @@ export default function IssueRequestModal({
                 mappingError,
                 ...(resetIssue
                   ? { issue_qty: "", issue_target: "", coils: [], fifo_start_mrn_key: null }
-                  : { coils: enrichedCoils }),
+                  : {
+                      coils: enrichedCoils,
+                      fifo_start_mrn_key: r.fifo_start_mrn_key || inferredStart,
+                      ...(expandedQty > 0 && Math.abs(expandedQty - (Number(r.issue_qty) || 0)) > 0.001
+                        ? { issue_qty: String(expandedQty), issue_target: String(expandedQty) }
+                        : {}),
+                    }),
               }
             : sameRmItem(r, { rm_item_code, rm_item_dcode }) && fifoPool.length
               ? { ...r, fifoPool }
@@ -1006,6 +1034,7 @@ export default function IssueRequestModal({
       rebalanceSharedRmRows,
       rmSelectionMode,
       allRmWireItems,
+      skipRmQtyCap,
     ]
   );
 
@@ -1092,7 +1121,7 @@ export default function IssueRequestModal({
         return rebalanceSharedRmRows(idx, withRow);
       });
     },
-    [excludedUidsForRow, loadFifoPool, readOnly, rebalanceSharedRmRows]
+    [excludedUidsForRow, loadFifoPool, readOnly, rebalanceSharedRmRows, skipRmQtyCap]
   );
 
   const handleRmChange = useCallback(
@@ -1773,8 +1802,8 @@ export default function IssueRequestModal({
                   : balance.over || balance.pending <= 0
                     ? "rose"
                     : "emerald";
-              const remainRm = remainingRmMax(row);
-              const rmComplete = isRmFullyIssued(row);
+              const remainRm = remRm(row);
+              const rmComplete = rmBlocked(row);
               const hasJobCard = Boolean(row.pjobcardno);
               const rmOpts = buildRmOptions(row.mapped_rm_items, rmSelectionMode, allRmWireItems);
               const selectedRmKey = rmOptionKey(row);

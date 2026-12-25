@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getTables, hybridPreviewWidget } from "../services/dashboardApi";
-import { Database, Palette, Table2, Code, Trash2, Info, Eye, Save, X, ChevronRight, ChevronDown, ChevronUp, Copy, Check, SlidersHorizontal } from "lucide-react";
+import { Database, Palette, Table2, Code, Trash2, Eye, Save, X, ChevronRight, ChevronDown, ChevronUp, Copy, Check, SlidersHorizontal } from "lucide-react";
 import { DASHBOARD_WIDGET_QUERY_PLACEHOLDER, getDashboardQueryRuntimeFilters } from "../utils/widgetQuery.js";
 import { EXTERNAL_MSSQL_QUERY_PLACEHOLDER, HYBRID_EXTERNAL_DB_OPTIONS, buildHybridPreviewRequest, isExternalMssqlDbSource, isHybridDbSource, isHybridUrlExternalSource, isUrlJsonDbSource, isWidgetHybridMode, resolveHybridExternalDbSource } from "../utils/dashboardDbSources.js";
 import { APPS } from "@/config/appsRegistry";
@@ -457,19 +457,6 @@ const PropertyPanel = ({
       .catch(() => setTables([]));
   }, [appKey, selectedWidget?.id, selectedWidget?.rawType, selectedWidget?.dataSource]);
 
-  if (!selectedWidget) {
-    return (
-      <div className="w-full bg-white p-6 h-full flex flex-col items-center justify-center text-center">
-        <div className="w-10 h-10 bg-slate-50 rounded-lg flex items-center justify-center mb-3 border border-slate-100">
-          <Info className="text-slate-300" size={18} />
-        </div>
-        <h3 className="text-slate-800 font-bold text-xs mb-1 uppercase tracking-wider">Widget Builder</h3>
-        <p className="text-slate-400 text-[10px] leading-relaxed">
-          Select any widget on canvas to edit settings.
-        </p>
-      </div>
-    );
-  }
   const isExternalSqlServer = isExternalMssqlDbSource(selectedWidget.dataSource);
   const isHybrid = isWidgetHybridMode(selectedWidget);
   const isUrlJson = isUrlJsonDbSource(selectedWidget.dataSource);

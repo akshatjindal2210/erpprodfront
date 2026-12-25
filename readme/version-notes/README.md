@@ -4,6 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
+| [v5.2.16.md](./v5.2.16.md) | **Shortage** — `statuscode` (no `approved`) · **IMS Shortage page** simplified (Register · Reports: Action Pending / Report / Primary Report) · carry forward + **Old Month** · new **Purchase → BOP Shortage** · Maintain JC Status filter · DataTable scroll fix · **Task** filters kept on the task detail page (like Reports) · **Job Openings** Close / Reopen + newest-first match list, `jobs/clone` + careers seed script removed |
 | [v5.2.15.md](./v5.2.15.md) | **Production Job Card split** — `prod_jc` (accept / Tooling) + `mjcnew` (job card) · auto migration · module-wise Fetch / Add / Edit / Delete map |
 | [v5.2.14.md](./v5.2.14.md) | HRMS **Job Openings** · **Employee Master** · Route Card **Qty = PE OK** · PE **Coil/Bin dropdown speed** · RM IPR · Attendance |
 | [v5.2.13.md](./v5.2.13.md) | Coil Finder ledger / Journey · IMS QC Hold Material TX log |

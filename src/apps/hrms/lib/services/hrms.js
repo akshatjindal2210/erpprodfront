@@ -209,7 +209,6 @@ export const recruitmentService = {
   approveJob: (docno, action, remark) => post(R.JOB_APPROVE, { docno, action, remark }),
   closeJob: (docno, remark) => post(R.JOB_CLOSE, { docno, remark }),
   reopenJob: (docno, remark) => post(R.JOB_REOPEN, { docno, remark }),
-  cloneJob: (docno) => post(R.JOB_CLONE, { docno }),
   deleteJob: (docno) => post(R.JOB_DELETE, { docno }),
   /** Job discussion, or one application's (`appdocno`): text + files (field `files`). Returns the whole chat. */
   addChat: ({ jobdocno, appdocno, message, replyto }, files = []) => {

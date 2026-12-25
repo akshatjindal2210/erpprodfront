@@ -45,22 +45,27 @@ function FieldChip({ change }) {
   );
 }
 
-export default function JobCardActivityDrawer({ card, onClose }) {
+/**
+ * Optional (reused by Purchase → Shortage schedule):
+ *   load(docno) → Promise<{ data: rows }>  (default: job card activity)
+ *   subtitle    → drawer description       (default: "Job Card …")
+ */
+export default function JobCardActivityDrawer({ card, onClose, load = null, subtitle = null }) {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState([]);
   const docno = Number(card?.docno ?? card?.job_card_docno);
 
   useEffect(() => {
     let live = true;
-    jobCardService
-      .getActivity(docno)
+    const loader = load || jobCardService.getActivity;
+    loader(docno)
       .then((res) => live && setRows(Array.isArray(res?.data) ? res.data : []))
       .catch((err) => live && toast.error(err?.message || "Failed to load activity log."))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [docno]);
+  }, [docno, load]);
 
   const titleNo = card?.job_card_no || card?.pjobcardno || "";
 
@@ -70,7 +75,7 @@ export default function JobCardActivityDrawer({ card, onClose }) {
       onClose={onClose}
       onSubmit={onClose}
       title="Activity Log"
-      description={titleNo ? `Job Card ${titleNo}` : "Job card history"}
+      description={subtitle || (titleNo ? `Job Card ${titleNo}` : "Job card history")}
       maxWidth="max-w-lg"
       closeOnOutside
       footer={
@@ -85,8 +90,8 @@ export default function JobCardActivityDrawer({ card, onClose }) {
         </div>
       ) : !rows.length ? (
         <p className="py-8 text-center text-xs text-slate-500 font-semibold px-4">
-          {titleNo
-            ? "No activity recorded for this job card yet."
+          {load || titleNo
+            ? "No activity recorded yet."
             : "No activity yet for this job card. New Accepts log here; it may stay empty until you save the job card."}
         </p>
       ) : (

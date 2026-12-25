@@ -42,12 +42,12 @@ export default function EmployeePage() {
     return body?.data ?? [];
   }, []);
 
-  const handleUpdateMachine = useCallback(async (record, reload) => {
+  const handleUpdateMachine = useCallback(async (record, reload, successMessage) => {
     if (!record) return;
     setPushing(true);
     try {
       const res = await employeeService.updateMachine({ employee: record });
-      toast.success(res?.message || "Machine updated.");
+      toast.success(successMessage || res?.message || "Machine updated.");
       await reload?.();
     } catch (err) {
       toast.error(err?.message || "Machine update failed.");
@@ -134,7 +134,10 @@ export default function EmployeePage() {
         }}
         tableHotkeyProps={tableHotkeyProps}
         onSelectionChange={onSelectionChange}
-        toolbarActions={({ selected, selectedRecord: row, reload }) => (
+        toolbarActions={({ selected, selectedRecord: row, reload }) => {
+          const deactivated = String(row?.machine_status ?? "").toLowerCase() === "deactivated";
+          const busy = syncing || pushing || deactivating;
+          return (
           <>
             <ActionButton
               module={MODULE}
@@ -147,32 +150,46 @@ export default function EmployeePage() {
             />
             <ListPageAddButton
               module={MODULE}
-              label="Update Machine"
-              disabled={!selected || pushing || syncing || deactivating}
+              label={pushing && !deactivated ? "Updating..." : "Update Machine"}
+              disabled={!selected || busy}
               record={row}
               onClick={() => handleUpdateMachine(row, reload)}
               className="rounded-none h-9 text-[11px] font-bold uppercase tracking-wider px-4 shadow-none"
             />
-            <ActionButton
-              module={MODULE}
-              action="add"
-              label={deactivating ? "Deactivating..." : "Deactivate Machine"}
-              variant="outline"
-              disabled={!selected || syncing || pushing || deactivating}
-              record={row}
-              onClick={() => handleDeactivateMachine(row, reload)}
-              className={`${LIST_PAGE_OUTLINE_ACTION} rounded-none h-9 text-[11px] font-bold uppercase tracking-wider px-4`}
-            />
+            {deactivated ? (
+              <ActionButton
+                module={MODULE}
+                action="add"
+                label={pushing ? "Activating..." : "Activate Machine"}
+                variant="outline"
+                disabled={!selected || busy}
+                record={row}
+                onClick={() => handleUpdateMachine(row, reload, "Machine user activated.")}
+                className={`${LIST_PAGE_OUTLINE_ACTION} rounded-none h-9 text-[11px] font-bold uppercase tracking-wider px-4`}
+              />
+            ) : (
+              <ActionButton
+                module={MODULE}
+                action="add"
+                label={deactivating ? "Deactivating..." : "Deactivate Machine"}
+                variant="outline"
+                disabled={!selected || busy || !row?.machine_status}
+                record={row}
+                onClick={() => handleDeactivateMachine(row, reload)}
+                className={`${LIST_PAGE_OUTLINE_ACTION} rounded-none h-9 text-[11px] font-bold uppercase tracking-wider px-4`}
+              />
+            )}
             <ListPageViewButton
               module={MODULE}
               label="View Details"
-              disabled={!selected || syncing || pushing || deactivating}
+              disabled={!selected || busy}
               record={row}
               onClick={openEditModal}
               className="rounded-none h-9 text-[11px] font-bold uppercase tracking-wider px-4 border-slate-300 shadow-none"
             />
           </>
-        )}
+          );
+        }}
         selectionLabel={hrmsSelectionLabel.employee}
         footerCenter={<ListFooterColorLegend items={PHOTO_LEGEND} compact scrollStrip />}
       />

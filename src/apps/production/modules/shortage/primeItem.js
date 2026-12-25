@@ -17,6 +17,7 @@ import { shortageService } from "@/apps/production/lib/services/shortage";
 import { FormLabel, FORM_LABEL_CLASS, OK_INPUT, ERR_INPUT } from "@/ui/common/Constants";
 import { JOB_CARD_PRIME_DETAIL_GRID } from "@/apps/production/modules/jc/jobCardUi.config";
 import { IMS_TABLE_CELL_NUMBER, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
+import { placeOldMonthRows } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const PAGE_CHUNK = 100; // IMS style: show 100 rows, load 100 more on scroll
 
@@ -265,8 +266,8 @@ export const toolingAsYesNo = (v) => (v === "yes" ? true : v === "no" ? false : 
 
 /**
  * One row per prime item. `pendingTip` set → pending rows show "Pending" with that tooltip.
- * `jobCard` → Job Card No · Prime Item · Total Qty · [RM wire] · [Tooling] · RM Required ·
- * RM Available · Description · Items (Qty) · Status last.
+ * `jobCard` → New Shortage: Shortage ID · Prime Item · Total Qty … · Pending Job Work: Doc No · Prime Item · Total Qty · [RM wire] · [Tooling] ·
+ * RM Required · RM Available · Description · Items (Qty) · Status last.
  * New Shortage: showRm/showTooling false → no RM wire / Tooling cols.
  */
 function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = true, showRm = false, pendingTip, jobCard, toolingModule = false }) {
@@ -275,10 +276,18 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
       ? { label: "Pending", cls: BADGE.pending.cls, tip: pendingTip }
       : BADGE[row.status] || BADGE.pending;
 
-  const jobCardNo = ["Job Card No", "job_card_no", (v) => (
-    <span className={v ? "font-mono text-indigo-600 font-bold text-[11px]" : "text-slate-400 text-[10px]"}>{v || "—"}</span>
-  ), { width: "120px" }];
+  // ims_shortage line ids of the prime item, e.g. "1576, 1585" (full list on hover).
+  const idsText = (row) => (row.shortage_ids || []).join(", ");
+  const shortageIds = ["Shortage ID", "shortage_ids", (_v, row) => (
+    <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={idsText(row)}>{idsText(row) || "—"}</span>
+  ), { width: "160px", sortable: false, copyValue: idsText }];
 
+  // Saved in prod_jc (accept rows without a job card yet): Doc No (one per month's accept) and Qty.
+  const docNo = ["Doc No", "acc_docnos", (v) => {
+    const list = Array.isArray(v) ? v : [];
+    return <span className={list.length ? "font-mono text-slate-700 font-bold text-[11px]" : "text-slate-400 text-[10px]"}>{list.length ? list.join(", ") : "—"}</span>;
+  }, { width: "100px", sortable: false, copyValue: (row) => (Array.isArray(row.acc_docnos) && row.acc_docnos.length ? row.acc_docnos.join(", ") : "—") }];
+  
   const [expand, prime, desc, items, qty, weight, status] = [
     ["", null, (_, row) => (
       <button type="button" onClick={(e) => { e.stopPropagation(); onToggleExpand(row.id); }} className="p-1 text-slate-400 hover:text-indigo-600" title="Show items">
@@ -364,7 +373,9 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
 
   let headers;
   if (jobCard) {
-    headers = [jobCardNo, prime, qty];
+    // Pending Job Work (showRm) also shows the saved prod_jc Doc No (Qty is the saved qty too).
+    // Pending Job Work (showRm): no Job Card No column — these rows have no job card yet
+    headers = showRm ? [docNo, prime, qty] : [shortageIds, prime, qty];
     if (showRm) headers.push(rmJobCard);
     if (showTooling) headers.push(toolingJobCard);
     headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, RM_CODE_COL, RM_DESC_COL, status, items, desc, RM_ALL_CODE_COL, RM_ALL_DESC_COL);
@@ -401,15 +412,18 @@ export const rmSearchParts = (row) => (row.rm_details || []).flatMap((r) => [r.r
 
 const searchParts = (row) => [
   row.job_card_no,
+  ...(row.acc_docnos || []),
   row.prime_item_code,
   row.prime_item_desc,
   row.accepted_remark,
   row.tooling_remark,
+  row.total_qty,
+  ...(row.items || []).map((it) => it.qty),
   ...(row.item_codes || []),
   ...rmSearchParts(row),
 ];
 
-const toolingSearchParts = (row) => [row.prime_item_code, row.prime_item_desc, row.tooling_remark];
+const toolingSearchParts = (row) => [row.prime_item_code, row.prime_item_desc, row.tooling_remark, row.total_qty];
 
 /* ───────────── list hook ───────────── */
 
@@ -438,6 +452,8 @@ export function usePrimeItemList({
   onDataChange,
   /** New Shortage: newest first (`latest_id` desc). */
   defaultSort = null,
+  /** Optional row test → those rows placed at OLD_MONTH_POSITION (Maintain JC old-month rows). Must be a stable function. */
+  pinFirst = null,
   /** When true, checkboxes allow selecting many rows (bulk Accept / Reject). */
   multiSelect = false,
 }) {
@@ -563,8 +579,10 @@ export function usePrimeItemList({
         skipSort: true,
       });
     }
-    return sortRowsByKey(data, sort.sortKey, sort.sortDir);
-  }, [rows, status, tooling, toolingModule, hideNumberedJobCards, deferredSearch, sort]);
+    data = sortRowsByKey(data, sort.sortKey, sort.sortDir);
+    if (pinFirst) data = placeOldMonthRows(data, pinFirst);
+    return data;
+  }, [rows, status, tooling, toolingModule, hideNumberedJobCards, deferredSearch, sort, pinFirst]);
 
   const visibleRows = useMemo(() => filteredRows.slice(0, limit), [filteredRows, limit]);
   const selectedRow = useMemo(

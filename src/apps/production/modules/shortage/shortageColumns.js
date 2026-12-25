@@ -1,5 +1,6 @@
 import { Layers, List, GitMerge } from "lucide-react";
 import { formatDateTime, formatDocDate } from "@/platform/utils/core/utilHelper";
+import { isShortageAuthorized, latestShortageRemark } from "@/apps/ims/modules/shortage/shortageStatus";
 
 /** Calendar YYYY-MM (date prefix, no TZ shift). */
 export function shortageYearMonthKey(value) {
@@ -101,7 +102,7 @@ export function shortageItemWiseSearchParts(row) {
     row.grpname,
     row.type,
     row.qty,
-    row.remarks,
+    latestShortageRemark(row.remarks),
     row.created_by_name,
     row.created_by,
   ];
@@ -188,10 +189,10 @@ export function buildShortageItemWiseHeaders() {
     ), { width: "110px" }],
     weightCol("qty"),
     ["Qty", "qty", (v) => <span className="font-black text-slate-700 text-[11px]">{v}</span>, { width: "80px", align: "center" }],
-    ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-500 truncate block">{v || "—"}</span>, { width: "160px" }],
-    ["Status", "approved", (v) => (
-      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${v ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
-        {v ? "● AUTHORIZED" : "○ PENDING"}
+    ["Remarks", "remarks", (v) => <span className="text-[10px] text-slate-500 truncate block">{latestShortageRemark(v) || "—"}</span>, { width: "160px", copyValue: (row) => latestShortageRemark(row.remarks) || "—" }],
+    ["Status", "statuscode", (_v, row) => (
+      <span className={`px-2 py-0.5 text-[9px] font-black uppercase border ${isShortageAuthorized(row) ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-100"}`}>
+        {isShortageAuthorized(row) ? "● AUTHORIZED" : "○ PENDING"}
       </span>
     ), { width: "120px" }],
     ["Created By", "created_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>, { width: "110px" }],

@@ -63,6 +63,20 @@ export function hrmsMachineSyncCell(v) {
   );
 }
 
+export function hrmsMachineStatusCell(v) {
+  if (!v) return <span className="text-[10px] text-slate-400">—</span>;
+  const active = String(v).toLowerCase() === "active";
+  return (
+    <span
+      className={`px-2 py-0.5 text-[9px] font-black uppercase tracking-widest border ${
+        active ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-red-50 text-red-600 border-red-100"
+      }`}
+    >
+      {v}
+    </span>
+  );
+}
+
 export function hrmsApproveCell(v) {
   const ok = String(v ?? "").toLowerCase() === "approved";
   return (

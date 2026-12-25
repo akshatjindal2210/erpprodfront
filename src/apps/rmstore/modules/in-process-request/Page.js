@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Plus, RefreshCw, Edit3, Trash2, CheckCircle, Eye, Database, ClipboardList } from "lucide-react";
 import { toast } from "react-toastify";
 
-import { inProcessRequestService, IPR_DOWNSTREAM, IPR_REQUEST_TYPE, IPR_REQUEST_TYPE_FILTER_OPTIONS, IPR_TYPE, parseReassignJc, reassignJcNo, resolveIprCanonicalType } from "@/apps/rmstore/lib/services/inProcessRequest";
+import { inProcessRequestService, IPR_DOWNSTREAM, IPR_REQUEST_TYPE_FILTER_OPTIONS, parseReassignJc, reassignJcNo } from "@/apps/rmstore/lib/services/inProcessRequest";
 import { IprRequestTypeCell, isIprRejectionRow } from "@/apps/rmstore/modules/in-process-request/iprTypeVisuals";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
@@ -35,12 +35,12 @@ const MODULE = "rm_in_process_request";
 
 const IPR_GENERIC_REASON = "coil status update";
 
-/** Register list — hide default update-status placeholder; prefer real rejection reason. */
 /** Coil UIDs on an IPR row (register list sends coils: [{ coil_no_uid }]). */
 function iprCoilUids(row) {
   return [...new Set((row?.coils || []).map((c) => String(c?.coil_no_uid || "").trim()).filter(Boolean))];
 }
 
+/** Register list — hide default update-status placeholder; prefer real rejection reason. */
 function iprRegisterReasonText(row) {
   const reason = String(row?.reason || "").trim();
   const remarks = String(row?.remarks || "").trim();
@@ -71,67 +71,17 @@ function pendingRowId(row) {
   return `ipr:${row?.ipr_uid ?? ""}`;
 }
 
-function coilUidsFromPendingRow(row) {
-  if (row?._pendingKind === PENDING_KIND.SHOP_FLOOR) {
-    const uid = String(row?.coil_no_uid || "").trim();
-    return uid ? [uid.toLowerCase()] : [];
-  }
-  const coils = Array.isArray(row?.coils) ? row.coils : [];
-  return [...new Set(coils.map((c) => String(c?.coil_no_uid || "").trim()).filter(Boolean))].map((u) =>
-    u.toLowerCase()
-  );
-}
-
-function isPendingReassignIprRow(row) {
-  return row?._pendingKind === PENDING_KIND.IPR && row?.type === IPR_TYPE.REASSIGN;
-}
-
-/** Backend `pending_reassign_ref` or unapproved Reassign IPR — Out column shows R, not OUT. */
-function isPendingReassignRefRow(row) {
-  if (row?.pending_reassign_ref === true) return true;
-  return isPendingReassignIprRow(row);
-}
-
+/** Shop floor row with `rjc` (reassigned) — Out column shows R. */
 function renderPendingOutRefCell(v, row) {
-  if (isPendingReassignRefRow(row)) {
-    const ipr = row?.ipr_uid;
-    const title = ipr ? `Reassign · IPR ${ipr}` : "Reassign";
-    return (
-      <span
-        className="inline-flex min-w-[1.25rem] justify-center px-1.5 py-0.5 rounded-sm border text-[9px] font-black font-mono bg-purple-100 text-indigo-900 border-indigo-300"
-        title={title}
-      >
-        R
-      </span>
-    );
-  }
-  return renderCoilOutUidCell(v, row);
-}
-
-/** Map unapproved IPR into pending coil columns using backend fields only. */
-function mapPendingIprRow(row) {
-  const coils = Array.isArray(row.coils) ? row.coils : [];
-  const coilUids = [...new Set(coils.map((c) => String(c?.coil_no_uid || "").trim()).filter(Boolean))];
-  const isReassign = row?.type === IPR_TYPE.REASSIGN || resolveIprCanonicalType(row) === IPR_TYPE.REASSIGN;
-  const tgt = parseReassignJc(row?.reassign_jc);
-  const targetJc = String(tgt?.pjobcardno || reassignJcNo(row.reassign_jc) || "").trim();
-  return {
-    ...row,
-    _pendingKind: PENDING_KIND.IPR,
-    pending_reassign_ref: isReassign,
-    pjobcardno: row.pjobcardno || null,
-    macname: row.macname || null,
-    fg_item_code: (isReassign && tgt?.item_code ? tgt.item_code : row.fg_item_code) || null,
-    fg_item_desc: row.fg_item_desc || null,
-    coil_no_uid: coilUids.length ? coilUids.join(", ") : row.coil_label || row.seed_coil_uid || "—",
-    mrn_uid: row.mrn_uid || row.mrn_no || null,
-    item_code: row.item_code || "—",
-    item_desc: row.item_desc || row.reason || "—",
-    qty: row.total_qty ?? row.qty ?? 0,
-    heat_no: row.heat_label || row.heat_no || "—",
-    out_uid: isReassign ? null : row.ipr_uid ?? null,
-    shop_floor_at: row.created_at || null,
-  };
+  if (!row?.rjc) return renderCoilOutUidCell(v, row);
+  return (
+    <span
+      className="inline-flex min-w-[1.25rem] justify-center px-1.5 py-0.5 rounded-sm border text-[9px] font-black font-mono bg-purple-100 text-indigo-900 border-indigo-300"
+      title={`Reassign · ${row.jc || "—"} → ${row.rjc}${v != null ? ` · Out ${v}` : ""}`}
+    >
+      R
+    </span>
+  );
 }
 
 const DOWNSTREAM_LABEL = {
@@ -202,7 +152,7 @@ const PENDING_HEADERS = [
   ["RM Description", "item_desc", (v) => renderCoilCompactCell(v, "font-bold text-slate-700 truncate max-w-[160px] block", v), { width: "160px" }],
   ["Qty", "qty", renderCoilQtyCell, { width: "50px", align: "center" }],
   ["Heat No", "heat_no", (v) => renderCoilCompactCell(v, "font-mono text-slate-700"), { width: "130px" }],
-  ["Out UID", "out_uid", renderPendingOutRefCell, { width: "80px", copyValue: (row) =>isPendingReassignRefRow(row) ? "Reassign" : row.out_uid != null ? String(row.out_uid) : "—" }],
+  ["Out UID", "out_uid", renderPendingOutRefCell, { width: "80px", copyValue: (row) => (row.rjc ? "Reassign" : row.out_uid != null ? String(row.out_uid) : "—") }],
 ];
 
 const PENDING_CARD_CONFIG = {
@@ -214,7 +164,7 @@ const PENDING_CARD_CONFIG = {
 
 const REGISTER_CARD_CONFIG = {
   titleKey: "ipr_uid",
-  badgeIndices: [11],
+  tagsKeys: ["approved"],
   detailKeys: [
     "fg_item_code",
     "fg_item_desc",
@@ -276,6 +226,7 @@ export default function InProcessRequestPage() {
   const [registerRows, setRegisterRows] = useState([]);
   const tabCacheRef = useRef({ pending: false, register: false });
   const fetchGenRef = useRef(0);
+  const silentNextFetchRef = useRef(false);
   const allRows = isPendingTab ? pendingRows : registerRows;
   const [displayLimit, setDisplayLimit] = useState(100);
   const [selected, setSelected] = useState(null);
@@ -286,6 +237,7 @@ export default function InProcessRequestPage() {
   const [deleteItem, setDeleteItem] = useState(null);
 
   const handleTabChange = (tab) => {
+    if (tab === pageTab) return;
     setPageTab(tab);
     setSelected(null);
     setDisplayLimit(100);
@@ -293,6 +245,7 @@ export default function InProcessRequestPage() {
     // Show cached tab immediately; only block if that tab never loaded.
     const hasCache = tab === PAGE_TABS.PENDING ? tabCacheRef.current.pending : tabCacheRef.current.register;
     setLoading(!hasCache);
+    silentNextFetchRef.current = hasCache;
     setParams((prev) => ({
       ...prev,
       status: "all",
@@ -305,61 +258,23 @@ export default function InProcessRequestPage() {
   const fetchRows = useCallback(async () => {
     const gen = ++fetchGenRef.current;
     const forPending = isPendingTab;
-    const hasCache = forPending ? tabCacheRef.current.pending : tabCacheRef.current.register;
-    // Keep existing rows visible while refreshing — avoids blank → data flash.
-    if (!hasCache) setLoading(true);
+    // Tab switch to an already-loaded tab refreshes silently; every other fetch shows the loader.
+    const silent = silentNextFetchRef.current;
+    silentNextFetchRef.current = false;
+    if (!silent) setLoading(true);
 
     try {
       if (forPending) {
-        const [shopFloor, pendingIprs] = await Promise.all([
-          fetchAllListPages(async (page, limit) => {
-            const body = await inProcessRequestService.getPendingShopFloor({ page, limit });
-            return { data: body.data ?? [], total: body.total ?? 0 };
-          }, params.pageSize),
-          fetchAllListPages(async (page, limit) => {
-            const body = await inProcessRequestService.getAll({
-              filters: { approved: false },
-              list_surface: "pending",
-              page,
-              limit,
-            });
-            return { data: body.data ?? [], total: body.total ?? 0 };
-          }, params.pageSize),
-        ]);
+        // Pending = rmstore_in_process_shop_floor rows as stored (backend adds MRN / FG display only).
+        const shopFloor = await fetchAllListPages(async (page, limit) => {
+          const body = await inProcessRequestService.getPendingShopFloor({ page, limit });
+          return { data: body.data ?? [], total: body.total ?? 0 };
+        }, params.pageSize);
         if (gen !== fetchGenRef.current) return;
 
-        const iprRows = (pendingIprs.data || []).map(mapPendingIprRow);
-        const reassignPendingCoils = new Set();
-        for (const row of iprRows) {
-          if (!isPendingReassignIprRow(row)) continue;
-          for (const uid of coilUidsFromPendingRow(row)) reassignPendingCoils.add(uid);
-        }
-
-        const shopRows = (shopFloor.data || []).filter((row) => {
-          const key = String(row?.coil_no_uid || "").trim().toLowerCase();
-            return !key || !reassignPendingCoils.has(key);
-          })
-          .map((row) => {
-            // IPR Pending: JC only — no "(qty)" suffix (Coils list keeps full pjobcardno_label).
-            const assignments = Array.isArray(row.job_card_assignments) ? row.job_card_assignments : [];
-            const balance = assignments.find((a) => a?.kind === "balance");
-            const currentJc = String(balance?.pjobcardno || row.reassign_target_pjobcardno || row.pjobcardno || "").trim();
-            const currentMac = String(row.pending_jc_macname || balance?.macname || row.reassign_target_macname || row.macname_label || row.macname || "").trim();
-            return {
-              ...row,
-              _pendingKind: PENDING_KIND.SHOP_FLOOR,
-              coil_count: 1,
-              pjobcardno: currentJc || null,
-              macname: currentMac || null,
-              ...(row.pending_rm_item_code
-                ? {
-                    item_code: row.pending_rm_item_code,
-                    item_desc: row.pending_rm_item_desc || row.item_desc,
-                  }
-                : {}),
-            };
-          });
-        setPendingRows([...iprRows, ...shopRows]);
+        setPendingRows(
+          (shopFloor.data || []).map((row) => ({ ...row, _pendingKind: PENDING_KIND.SHOP_FLOOR, coil_count: 1 }))
+        );
         tabCacheRef.current.pending = true;
       } else {
         const filters = {

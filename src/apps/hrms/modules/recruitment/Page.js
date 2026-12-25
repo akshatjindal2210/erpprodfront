@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BriefcaseBusiness, Copy, Lock, LockOpen } from "lucide-react";
+import { BriefcaseBusiness, Lock, LockOpen } from "lucide-react";
 import { toast } from "react-toastify";
 
 import ServerListPage from "@/ui/common/list/ServerListPage";
@@ -51,9 +51,6 @@ export default function RecruitmentPage() {
   const openJob = useCallback((docno) => router.push(`${pathname}?job=${docno}`), [router, pathname]);
   const backToList = useCallback(() => router.push(pathname), [router, pathname]);
 
-  /** Opens the drawer filled from this job; the new job is created only on Save. */
-  const cloneJob = (row) => openDrawer("clone", row);
-
   const modals = (
     <>
       <JobDrawer
@@ -87,8 +84,8 @@ export default function RecruitmentPage() {
         idKey="docno"
         titleKey="title"
         title="Close job"
-        confirmPrompt="Close this job? It is removed from the careers page and takes no more applications."
-        confirmButtonLabel="Close Job"
+        confirmPrompt="Close this job? It is removed from the careers page and takes no new applications. You can reopen it later."
+        confirmButtonLabel="Close"
         showRemark
         remarkLabel="Remark"
         successMessage="Job closed."
@@ -103,7 +100,7 @@ export default function RecruitmentPage() {
         titleKey="title"
         title="Reopen job"
         confirmPrompt="Reopen this job? It goes back on the careers page (same link) and takes applications again."
-        confirmButtonLabel="Reopen Job"
+        confirmButtonLabel="Reopen"
         showRemark
         remarkLabel="Remark"
         successMessage="Job reopened."
@@ -160,7 +157,6 @@ export default function RecruitmentPage() {
             edit: (job) => openDrawer("edit", job),
             approve: (job) => openDrawer("approve", job),
             remove: (job) => setDeleting(job),
-            clone: cloneJob,
             close: (job) => setClosing(job),
             reopen: (job) => setReopening(job),
           }}
@@ -198,27 +194,7 @@ export default function RecruitmentPage() {
             <ListPageViewButton module={MODULE} disabled={!row} record={row} onClick={() => openJob(row.docno)} />
             <ListPageApproveButton module={MODULE} disabled={!row?.rights.approve} record={row} onClick={openApproveModal} />
             <ListPageDeleteButton module={MODULE} disabled={!row?.rights.delete} onClick={openDeleteModal} />
-            <ActionButton
-              module={MODULE}
-              action="add"
-              variant="outline"
-              label="Clone"
-              icon={Copy}
-              disabled={!row?.rights.clone}
-              onClick={() => cloneJob(row)}
-              className={LIST_PAGE_OUTLINE_ACTION}
-            />
-            <ActionButton
-              module={MODULE}
-              action="edit"
-              variant="outline"
-              label="Close"
-              icon={Lock}
-              disabled={!row?.rights.close}
-              onClick={() => setClosing(row)}
-              className={LIST_PAGE_OUTLINE_ACTION}
-            />
-            {row?.rights.reopen ? (
+            {row?.rights.reopen && (
               <ActionButton
                 module={MODULE}
                 action="edit"
@@ -228,7 +204,18 @@ export default function RecruitmentPage() {
                 onClick={() => setReopening(row)}
                 className={LIST_PAGE_OUTLINE_ACTION}
               />
-            ) : null}
+            )}
+            {row?.rights.close && (
+              <ActionButton
+                module={MODULE}
+                action="edit"
+                variant="outline"
+                label="Close"
+                icon={Lock}
+                onClick={() => setClosing(row)}
+                className={LIST_PAGE_OUTLINE_ACTION}
+              />
+            )}
           </>
         );
       }}

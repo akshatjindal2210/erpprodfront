@@ -203,6 +203,13 @@ function billColumnTextClass(row) {
 function formatBillDtCell(v) {
   if (v == null || v === "") return "—";
   const s = String(v).trim();
+  // TIMESTAMP columns arrive as UTC ISO (`2026-12-21T18:30:00Z` = 22 Dec IST) — read the local day, not the first 10 chars.
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+    }
+  }
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
     const [y, m, d] = s.slice(0, 10).split("-");
     return `${d}-${m}-${y}`;

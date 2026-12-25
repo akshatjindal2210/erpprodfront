@@ -11,6 +11,14 @@ export function createShortageService(endpoints) {
         body,
       });
   }
+  if (endpoints.PRIME_LIST) {
+    /** Reports › Primary Report: shortage grouped by prime item. body = { filters } (same as the list). */
+    service.getPrimeList = (body = {}) => api(endpoints.PRIME_LIST, { method: "POST", body });
+  }
+  if (endpoints.COMPLETE) {
+    /** Complete Approved / Accepted entries. Example: service.complete([1572, 1573]) */
+    service.complete = (ids, { remarks } = {}) => api(endpoints.COMPLETE, { method: "POST", body: { ids, remarks } });
+  }
   if (endpoints.REJECT) {
     /** Action Pending → Rejected → Reject: entry becomes inactive. `remarks` = normal Remarks (optional, saved). */
     service.reject = (id, { remarks } = {}) => api(endpoints.REJECT, { method: "POST", body: { id, remarks } });

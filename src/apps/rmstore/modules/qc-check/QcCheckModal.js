@@ -3,8 +3,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
-import { AlertCircle, Loader2, Eye, Upload, FileText, X, Check } from "lucide-react";
+import { AlertCircle, Loader2, Eye, Upload, FileText, X, Check, Plus } from "lucide-react";
 import { notify } from "@/apps/rmstore/lib/utils/notify";
+import { canAddQcExtraSpec } from "@/apps/rmstore/lib/utils/rmstoreSpecialPermissions";
+import QcExtraSpecRows, { NEW_EXTRA_SPEC } from "./QcExtraSpecRows";
 
 import { qcCheckService } from "@/apps/rmstore/lib/services/qcCheck";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_CLOSE, IMS_DRAWER_BTN_PRIMARY } from "@/apps/ims/lib/helpers/masterListUi";
@@ -206,20 +208,20 @@ function DocUploadCell({ file, savedNote, remark = "", savedRemark = "", onRemar
     return (
       <div className="space-y-1 min-w-0">
         <label
-          className={`inline-flex items-center gap-1.5 w-full ${QC_CELL} cursor-pointer ${
+          className={`relative inline-flex items-center gap-1.5 w-full ${QC_CELL} cursor-pointer ${
             hasErr
               ? "border border-rose-400 bg-rose-50"
               : pending
                 ? "border border-amber-400 bg-white"
                 : "border border-slate-200 bg-white hover:bg-slate-50"
-          } ${disabled ? "opacity-50 pointer-events-none" : ""}`}
+          } focus-within:ring-1 focus-within:ring-indigo-300 ${disabled ? "opacity-50 pointer-events-none" : ""}`}
         >
           <Upload size={11} className={`shrink-0 ${pending && !hasErr ? "text-amber-500" : "text-slate-500"}`} />
           <span className="text-[11px] font-medium whitespace-nowrap text-slate-600">Upload</span>
           <input
             type="file"
             accept={ACCEPT}
-            className="hidden"
+            className="sr-only"
             disabled={disabled}
             onChange={(e) => {
               onChange(e.target.files?.[0] || null);
@@ -247,12 +249,12 @@ function DocUploadCell({ file, savedNote, remark = "", savedRemark = "", onRemar
           </button>
         ) : null}
         {!disabled && savedNote && !file ? (
-          <label className="shrink-0 text-[9px] font-bold text-indigo-600 cursor-pointer hover:underline">
+          <label className="relative shrink-0 text-[9px] font-bold text-indigo-600 cursor-pointer hover:underline focus-within:underline">
             Replace
             <input
               type="file"
               accept={ACCEPT}
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 onChange(e.target.files?.[0] || null);
                 e.target.value = "";
@@ -301,8 +303,19 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
   const [baselineFp, setBaselineFp] = useState(null);
   /** Super Admin pending override before save (null = use DB value). */
   const [overallDraft, setOverallDraft] = useState(null);
+  /** Extra specs — added on an approved QC with special permission `qc_extra_spec`. */
+  const [extras, setExtras] = useState([]);
+  const [extrasBaseline, setExtrasBaseline] = useState("[]");
+  const isExtraMode = mode === "extra";
+  const canEditExtras = isExtraMode && canAddQcExtraSpec(currentUser, role);
+  const extrasChanged = canEditExtras && JSON.stringify(extras) !== extrasBaseline;
   const readOnly = mode === "view" || detail?.read_only === true;
   const showExpectedResultCols = readOnly || showCompareCols;
+
+  const loadExtras = useCallback((list) => {
+    setExtras(list || []);
+    setExtrasBaseline(JSON.stringify(list || []));
+  }, []);
 
   const load = useCallback(async () => {
     if (!row?.coil_no_uid && !row?.qc_check_uid) return;
@@ -339,6 +352,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
         setFailureReason(data?.failure_reason || "");
         setOverallDraft(null);
         setBaselineFp(valuesFingerprint(data?.checklist || [], next, data?.remarks || ""));
+        loadExtras(data?.extra_items);
       } else if (row.qc_check_uid) {
         const res = await qcCheckService.getById(row.qc_check_uid);
         const data = res?.data;
@@ -364,6 +378,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
         setFailureReason(data?.failure_reason || "");
         setOverallDraft(null);
         setBaselineFp(valuesFingerprint(data?.items || [], next, data?.remarks || ""));
+        loadExtras(data?.extra_items);
       } else {
         toast.error("This QC check has not been submitted yet, so there is nothing to view.");
         onClose?.();
@@ -381,7 +396,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
     } finally {
       setLoading(false);
     }
-  }, [row?.qc_check_uid, row?.coil_no_uid, row?.status, row?.is_virtual_pending, mode, onClose]);
+  }, [row?.qc_check_uid, row?.coil_no_uid, row?.status, row?.is_virtual_pending, mode, onClose, loadExtras]);
 
   useEffect(() => {
     if (open && (row?.coil_no_uid || row?.qc_check_uid)) {
@@ -395,8 +410,9 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
       setErrors({});
       setOverallDraft(null);
       setBaselineFp(null);
+      loadExtras([]);
     }
-  }, [open, row?.qc_check_uid, row?.coil_no_uid, row?.status, mode, load]);
+  }, [open, row?.qc_check_uid, row?.coil_no_uid, row?.status, mode, load, loadExtras]);
 
   const lineResults = useMemo(() => {
     const map = {};
@@ -511,8 +527,8 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
     const hasAnyDoc = checklist.some(
       (s) => values[s.spec_id]?.document_note || values[s.spec_id]?.document_file || s.document_required
     );
-    return hasAnyDoc;
-  }, [checklist, values]);
+    return hasAnyDoc || canEditExtras || (readOnly && extras.some((s) => s.document_note));
+  }, [checklist, values, canEditExtras, readOnly, extras]);
 
   const setActual = (specId, val) => {
     const spec = checklist.find((s) => Number(s.spec_id) === Number(specId));
@@ -717,6 +733,22 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
     }
   };
 
+  /** Extra Spec mode: save only extra specs — QC stays approved, no re-approval. */
+  const handleSaveExtras = async () => {
+    if (!canEditExtras || !extrasChanged || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await qcCheckService.saveExtraSpecs({ qc_check_uid: row?.qc_check_uid, extra_items: extras });
+      notify(res, "Extra specs saved.");
+      onSuccess?.({ isDraft: false });
+      onClose?.();
+    } catch (err) {
+      toast.error(err?.message || "Could not save extra specs. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handlePrimaryAction = () => {
     if (isApproveMode) void handleSave(true, "approve");
     else if (isEditMode) void handleSave(null, "save");
@@ -736,7 +768,9 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
   }, [submitting, isApproveMode, isEditMode, allFilled, filledCount, totalCount]);
 
   const footer =
-    readOnly ? (
+    isExtraMode ? (
+      <RmStoreDrawerFooter onClose={onClose} readOnly={!canEditExtras} loading={submitting} disabled={!extrasChanged} onSave={handleSaveExtras} />
+    ) : readOnly ? (
       <RmStoreDrawerFooter onClose={onClose} readOnly />
     ) : isEditMode || isApproveMode ? (
       <RmStoreDrawerFooter
@@ -782,7 +816,9 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
       isOpen={open}
       onClose={onClose}
       onSubmit={
-        readOnly || !canWrite || submitting || loading || totalCount === 0
+        isExtraMode
+          ? handleSaveExtras
+          : readOnly || !canWrite || submitting || loading || totalCount === 0
           ? undefined
           : isApproveMode
             ? () => handleSave(true, "approve")
@@ -791,7 +827,9 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
               : handlePrimaryAction
       }
       title={
-        readOnly
+        isExtraMode
+          ? `Extra Specs · QC #${row?.qc_check_uid || ""}`
+          : readOnly
           ? `QC Check #${row?.qc_check_uid || detail?.qc_check_uid || ""}`
           : isApproveMode
             ? `Approve QC #${row?.qc_check_uid || detail?.qc_check_uid || ""}`
@@ -802,7 +840,9 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                 : "QC Spec Check"
       }
       description={
-        readOnly
+        isExtraMode
+          ? "Add extra specs · saves without re-approval"
+          : readOnly
           ? "Recorded expected and actual values"
           : isApproveMode
             ? "Review values, then approve (fail → Rejection Pending)"
@@ -892,6 +932,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                     <th className={`${QC_CELL_PAD} min-w-[110px]`}>Actual{ReqStar()}</th>
                     {showExpectedResultCols && <th className={`${QC_CELL_PAD} min-w-[64px]`}>Result</th>}
                     {showDocColumn && <th className={`${QC_CELL_PAD} min-w-[110px]`}>Document{ReqStar()}</th>}
+                    {canEditExtras && <th className={`${QC_CELL_PAD} w-8`} />}
                   </tr>
                 </thead>
                 <tbody>
@@ -987,9 +1028,19 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                             ) : null}
                           </td>
                         )}
+                        {canEditExtras && <td className={QC_CELL_PAD} />}
                       </tr>
                     );
                   })}
+                  {readOnly && (
+                    <QcExtraSpecRows
+                      extras={extras}
+                      startNo={checklist.length + 1}
+                      editable={canEditExtras}
+                      showDoc={showDocColumn}
+                      onChange={setExtras}
+                    />
+                  )}
                   {!checklist.length && (
                     <tr>
                       <td
@@ -1012,6 +1063,16 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
               </table>
             </div>
           </div>
+
+          {canEditExtras && (
+            <button
+              type="button"
+              onClick={() => setExtras((list) => [...list, { ...NEW_EXTRA_SPEC }])}
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-[11px] font-bold uppercase text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-50"
+            >
+              <Plus size={13} /> Add Extra Spec
+            </button>
+          )}
 
           <FormTextarea
             label="Remarks"
@@ -1087,8 +1148,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                 Editing this approved QC check will send it back to{" "}
                 <span className="font-bold text-amber-900 uppercase">Awaiting Approval</span>.
                 Use <span className="font-bold">Save</span> to update only, or{" "}
-                <span className="font-bold">Save &amp; Approve</span> to update and re-authorize.
-              </p>
+                <span className="font-bold">Save &amp; Approve</span> to update and re-authorize.              </p>
             </div>
           )}
 

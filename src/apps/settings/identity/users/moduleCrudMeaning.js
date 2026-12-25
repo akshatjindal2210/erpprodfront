@@ -101,6 +101,7 @@ const SPECIAL_USE = {
   "rmstore.type_spec_values": "RM Store → Spec Master",
   "rmstore.issue_rm_mapped": "RM Store → Issue Request",
   "rmstore.in_process_rejection": "RM Store → In-Process Request",
+  "rmstore.qc_extra_spec": "RM Store → QC Check",
   "hrms.gate_pass_supervisor": "HRMS → Gate Pass",
   "production.jc_create_duplicate": "Production → Maintain Job Card",
   "production.calendar_mp_today": "Production → Manpower",

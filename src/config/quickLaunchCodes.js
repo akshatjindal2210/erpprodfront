@@ -94,6 +94,7 @@ export const QUICK_LAUNCH_CODES = [
   { code: "PUD",  label: "Purchase Dashboard",         route: ROUTES.PURCHASE_DASHBOARD,      module: null,                        app: "purchase" },
   { code: "PPM", label: "Purchase Product Master",    route: ROUTES.PURCHASE_MASTER,         module: "purchase_master",           app: "purchase" },
   { code: "PSH", label: "Purchase Shortage",          route: ROUTES.PURCHASE_SHORTAGE,       module: "purchase_shortage",         app: "purchase" },
+  { code: "PBS", label: "Purchase BOP Shortage",      route: ROUTES.PURCHASE_BOP_SHORTAGE,   module: "purchase_bop_shortage",         app: "purchase" },
   { code: "PUL", label: "Purchase Activity Logs",     route: ROUTES.PURCHASE_ACTIVITY_LOGS,  module: "purchase_activity_logs",    app: "purchase" },
 
   // ── Production ──────────────────────────────────────────────────

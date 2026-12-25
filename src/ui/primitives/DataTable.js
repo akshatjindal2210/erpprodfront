@@ -825,35 +825,34 @@ export default function DataTable({
     }
   }, [data, cellSelectActive, headers.length, findSelectedRowIndex, focusCell, resolveFocusCol, autoFocusFirstRow, getId, multiSelect]);
 
-  /** Infinite scroll append: restore scroll, then keep keyboard/selection row visible. */
+  /**
+   * Infinite scroll append: keep the scroll where the user is.
+   * Example: rows 1–100 shown, user scrolls down → 101–200 load below, view stays at ~row 100
+   * (no jump back to a selected row near the top).
+   */
   useLayoutEffect(() => {
     const prevData = prevDataRef.current;
     const append = isDataAppendOnly(prevData, data, getId);
     if (!append) return;
     restoreScrollPositions();
-    requestAnimationFrame(() => {
-      restoreScrollPositions();
-      const rowIdx = findSelectedRowIndex();
-      if (rowIdx >= 0) {
-        const id = getId(data[rowIdx], rowIdx);
-        const col =
-          cellSelectActive && selectionMode === "cell" && anchorCell ? anchorCell.col : null;
-        scrollRowIntoView(id, col);
-      }
-    });
-  }, [
-    data,
-    getId,
-    restoreScrollPositions,
-    findSelectedRowIndex,
-    scrollRowIntoView,
-    cellSelectActive,
-    selectionMode,
-    anchorCell,
-  ]);
+    requestAnimationFrame(() => restoreScrollPositions());
+  }, [data, getId, restoreScrollPositions]);
+
+  // Selection + rows seen by the effect below, to tell "selection moved" from "scroll loaded more rows".
+  const lastSelectionKeyRef = useRef("");
+  const lastRowsRef = useRef([]);
 
   /** After paint, keep the selected row/cell fully inside the visible scroll area (keyboard nav). */
   useLayoutEffect(() => {
+    const selectionKey = `${selectedId}|${anchorCell?.row}|${anchorCell?.col}|${selectionMode}`;
+    const sameSelection = selectionKey === lastSelectionKeyRef.current;
+    // Same first rows + new rows at the end = scroll load (a reload / filter is not)
+    const scrollAppend = isDataAppendOnly(lastRowsRef.current, data, getId);
+    lastSelectionKeyRef.current = selectionKey;
+    lastRowsRef.current = data;
+
+    // Only more rows came in from scrolling → do not pull the view back to the selected row
+    if (sameSelection && scrollAppend) return;
     if (!data.length || hotkeysDisabled) return;
     const rowIdx = findSelectedRowIndex();
     if (rowIdx < 0) return;

@@ -1,4 +1,4 @@
-import { hrmsApproveCell, hrmsEmpCodeCell, hrmsEmpty, hrmsNameCell, hrmsTimeCell } from "./hrmsListCells";
+import { hrmsApproveCell, hrmsEmpCodeCell, hrmsEmpty, hrmsMachineStatusCell, hrmsNameCell, hrmsTimeCell } from "./hrmsListCells";
 import EmployeePhotoThumb from "@/apps/hrms/modules/employee/EmployeePhotoThumb";
 
 export const EMPLOYEE_HEADERS = [
@@ -31,6 +31,7 @@ export const EMPLOYEE_HEADERS = [
   ["In Time", "emp_intime_display", hrmsTimeCell, { width: "90px" }],
   ["Out Time", "emp_outtime_display", hrmsTimeCell, { width: "90px" }],
   ["Status", "pauthorise", hrmsApproveCell, { width: "110px" }],
+  ["Machine", "machine_status", hrmsMachineStatusCell, { width: "110px" }],
   ["OT Allow", "ot_allow", hrmsEmpty, { width: "80px" }],
 ];
 /** ERP list fields — modal uses same keys, each shown once. */
@@ -47,6 +48,7 @@ export const EMPLOYEE_DETAIL_FIELDS = [
   ["Lrd Code", "lrdcode"],
   ["OT Allow", "ot_allow"],
   ["Status", "pauthorise"],
+  ["Machine", "machine_status"],
   ["Stop OT Sun", "stop_ot_calc_except_sund"],
 ];
 

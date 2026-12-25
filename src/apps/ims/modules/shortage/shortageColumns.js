@@ -1,4 +1,4 @@
-import { Layers, List } from "lucide-react";
+import { Clock, List } from "lucide-react";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
 import { latestShortageRemark, shortageStatusLabel, shortageStatusOf, SHORTAGE_STATUS } from "@/apps/ims/modules/shortage/shortageStatus";
 
@@ -49,9 +49,10 @@ const weightCol = (qtyField) => ["Weight (KG)", "shortage_weight_kg", (_v, row) 
   </span>
 ), { width: "100px", align: "center", copyValue: (row) => weightKg(row.item_weight, row[qtyField]) ?? "—" }];
 
+/** Pending = entries waiting for IMS (Action Pending / Report) · Register = every entry with filters. */
 export const SHORTAGE_PAGE_TABS = [
-  { id: "master", label: "Master-wise", icon: Layers },
-  { id: "item-wise", label: "Item-wise", icon: List },
+  { id: "register", label: "Register", icon: List },
+  { id: "pending", label: "Reports", icon: Clock },
 ];
 
 function typeBadgeClass(type) {
@@ -112,12 +113,13 @@ export function shortageItemWiseSearchParts(row) {
     row.remarks,
     row.created_by_name,
     row.created_by,
-    row.job_card_no, // quick search by job card (e.g. JC-14322 / 14322)
+    row.link_no, // quick search by job card / BOP doc no (e.g. JC-14322 · BOP 16)
   ];
 }
 
-export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = false, showRejectAudit = false } = {}) {
-  const cols = [
+/** Reports › Report columns (one row per item). onDrillToItems(row) → Register with that row's entries. */
+export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
+  return [
     [
       "Item Code",
       "item_code",
@@ -125,7 +127,7 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
         drillButton(
           v || row.itemcode || "—",
           onDrillToItems ? () => onDrillToItems(row) : null,
-          `View ${Number(row.entry_count ?? 0)} entr${Number(row.entry_count ?? 0) === 1 ? "y" : "ies"} in Item-wise`
+          `View ${Number(row.entry_count ?? 0)} entr${Number(row.entry_count ?? 0) === 1 ? "y" : "ies"} in Register`
         ),
       { fixed: true, width: "140px" },
     ],
@@ -136,20 +138,6 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
       <span className="text-[10px] font-medium text-slate-500 uppercase">{v || "—"}</span>
     ), { width: "120px" }],
     ["Description", "item_desc", (v) => <span className="text-[10px] text-slate-500 truncate block italic">{v || "—"}</span>, { width: "200px" }],
-    /* Hide we not need currently, but keep for future reference
-    [
-      "Entries",
-      "entry_count",
-      (v, row) =>
-        drillButton(
-          <span className="font-black text-[11px] tabular-nums">{Number(v ?? 0).toLocaleString()}</span>,
-          onDrillToItems ? () => onDrillToItems(row) : null,
-          `Open ${Number(v ?? 0).toLocaleString()} entr${Number(v ?? 0) === 1 ? "y" : "ies"} in Item-wise`
-        ),
-      { width: "60px", align: "center" },
-    ],
-    */
-    monthCol("year_month"),
     ["Types", "type_qty", (v) => {
       const list = Array.isArray(v) ? v : [];
       if (!list.length) return <span className="text-[10px] text-slate-400">—</span>;
@@ -176,40 +164,6 @@ export function buildShortageMasterHeaders({ onDrillToItems, showPendingAudit = 
       return <span className={`font-black text-[11px] tabular-nums ${tone}`}>{n.toLocaleString()}</span>;
     }, { width: "110px", align: "center" }],
   ];
-
-  if (showPendingAudit) {
-    cols.push(
-      ["Remarks", "remarks", (v) => {
-        const text = latestShortageRemark(v);
-        return (
-          <span className="text-[10px] text-slate-500 whitespace-pre-line block max-h-28 overflow-auto" title={text || ""}>
-            {text || "—"}
-          </span>
-        );
-      }, { width: "200px", copyValue: (row) => latestShortageRemark(row.remarks) || "—" }],
-      ["Created By", "created_by_name", (v, row) => (
-        <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>
-      ), { width: "110px" }],
-      ["Created At", "created_at", (v) => (
-        <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>
-      ), { width: "150px" }],
-    );
-  }
-
-  // Action Pending → Rejected: why / who / when Production rejected it.
-  if (showRejectAudit) {
-    cols.push(
-      ["Reject Remark", "reject_remark", (v) => (
-        <span className="text-[10px] text-rose-700 font-semibold whitespace-pre-line block max-h-28 overflow-auto" title={v || ""}>
-          {v || "—"}
-        </span>
-      ), { width: "220px" }],
-      ["Rejected By", "rejected_by", (v) => <span className="text-[10px] text-slate-600 font-semibold">{v || "—"}</span>, { width: "120px" }],
-      ["Rejected At", "rejected_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
-    );
-  }
-
-  return cols;
 }
 
 /** Item-wise status badge. */
@@ -222,7 +176,7 @@ function entryStatus(row) {
   if (code === SHORTAGE_STATUS.REJECTED) {
     return [label, "bg-rose-50 text-rose-600 border-rose-100"];
   }
-  if (code === SHORTAGE_STATUS.APPROVED || code === SHORTAGE_STATUS.ACCEPTED) {
+  if (code === SHORTAGE_STATUS.APPROVED || code === SHORTAGE_STATUS.ACCEPTED || code === SHORTAGE_STATUS.COMPLETE) {
     return [label, "bg-emerald-50 text-emerald-600 border-emerald-100"];
   }
   return [label, "bg-amber-50 text-amber-600 border-amber-100"];
@@ -260,16 +214,16 @@ export function buildShortageItemWiseHeaders() {
       const [label, tone] = entryStatus(row);
       return (
         <span className="inline-flex flex-col gap-0.5 whitespace-nowrap">
-          {/* same fixed width → status badge and job card chip (below it) line up */}
+          {/* same fixed width → status badge and link chip (job card / BOP doc no) line up */}
           <span className={`w-[88px] py-0.5 text-center text-[9px] font-black uppercase border ${tone}`}>{label}</span>
-          {row.job_card_no ? (
+          {row.link_no ? (
             <span className="w-[88px] py-0.5 text-center text-[9px] font-black uppercase border bg-indigo-50 text-indigo-600 border-indigo-100">
-              {row.job_card_no}
+              {row.link_no}
             </span>
           ) : null}
         </span>
       );
-    }, { width: "120px", copyValue: (row) => [entryStatus(row)[0], row.job_card_no].filter(Boolean).join(" · ") }],
+    }, { width: "120px", copyValue: (row) => [entryStatus(row)[0], row.link_no].filter(Boolean).join(" · ") }],
     ["Created By", "created_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.created_by || "—"}</span>, { width: "110px" }],
     ["Created At", "created_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
     ["Updated By", "updated_by_name", (v, row) => <span className="text-[10px] text-slate-500">{v || row?.updated_by || "—"}</span>, { width: "110px" }],
@@ -278,3 +232,64 @@ export function buildShortageItemWiseHeaders() {
     ["Approved At", "approved_at", (v) => <span className="text-[10px] text-slate-400 font-medium">{formatDateTime(v)}</span>, { width: "150px" }],
   ];
 }
+
+/* ── Reports › Primary Report (grouped by prime item, same columns as Maintain Job Card → New Shortage) ── */
+
+const primeIdsText = (row) => (row.shortage_ids || []).join(", ");
+const primeItemsText = (row) => (row.items || []).map((it) => `${it.item_code} (${Number(it.qty).toLocaleString()})`).join(", ");
+
+/** onDrillToItems(row) → opens Register with this prime item's entries (same as Report item code). */
+export function buildShortagePrimeHeaders({ onDrillToItems } = {}) {
+  return [
+    ["Shortage ID", "shortage_ids", (_v, row) => (
+      <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={primeIdsText(row)}>{primeIdsText(row) || "—"}</span>
+    ), { width: "160px", sortable: false, copyValue: primeIdsText }],
+    ["Prime Item", "prime_item_code", (v, row) => drillButton(
+      v || "—",
+      onDrillToItems ? () => onDrillToItems(row) : null,
+      `View ${(row.shortage_ids || []).length} entries in Register`
+    ), { width: "150px" }],
+    ["Total Qty", "total_qty", (v) => <span className="font-black text-slate-700 text-[11px] tabular-nums">{Number(v || 0).toLocaleString()}</span>, { width: "110px", align: "center" }],
+    ["Weight (KG)", "total_weight_kg", (v) => (
+      <span className="font-semibold text-slate-700 text-[11px] tabular-nums">{Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+    ), { width: "120px", align: "center" }],
+    ["Items (Qty)", "items", (v) => (
+      <div className="flex flex-wrap gap-1 py-0.5">
+        {(v || []).map((it) => (
+          <span key={it.item_code} className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-200 whitespace-nowrap">
+            {it.item_code} <span className="text-indigo-600 tabular-nums">({Number(it.qty).toLocaleString()})</span>
+          </span>
+        ))}
+      </div>
+    ), { width: "340px", sortable: false, copyValue: primeItemsText }],
+    ["Description", "prime_item_desc", (v) => <span className="text-[10px] text-slate-500 italic truncate block">{v || "—"}</span>, { width: "220px" }],
+  ];
+}
+
+/** Search text of a Primary Report row: prime item, its items and description. */
+export function shortagePrimeSearchParts(row) {
+  return [row.prime_item_code, row.prime_item_desc, ...(row.items || []).map((it) => it.item_code)];
+}
+
+/* ── Reports tracking columns (Report + Primary Report): Shortage No · Days · Last Approved · Last Remark ── */
+
+const shortageNoText = (row) => (row.shortage_ids || []).join(", ");
+
+/** Shortage No column (all entry ids of the row). Example: "1049, 1330" */
+export const REPORT_SHORTAGE_NO_COL = ["Shortage No", "shortage_ids", (_v, row) => (
+  <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={shortageNoText(row)}>{shortageNoText(row) || "—"}</span>
+), { width: "140px", sortable: false, copyValue: shortageNoText }];
+
+/** Days since the last approval — red after 30 days. Example: approved 2 Dec, today 17 Dec → "15 days" · never approved → "—". */
+const ageText = (row) => (row.age_days == null ? "—" : `${row.age_days} days`);
+
+export const REPORT_TRACK_COLS = [
+  ["Days", "age_days", (_v, row) => (
+    <span className={`text-[11px] font-bold tabular-nums ${Number(row.age_days) > 30 ? "text-rose-600" : "text-slate-700"}`}>{ageText(row)}</span>
+  ), { width: "90px", align: "center", copyValue: ageText }],
+  ["Last Approved", "last_approved_at", (v) => <span className="text-[10px] text-slate-500 font-medium">{formatDateTime(v)}</span>, {
+    width: "150px",
+    copyValue: (row) => formatDateTime(row.last_approved_at),
+  }],
+  ["Last Remark", "last_remark", (v) => <span className="text-[10px] text-slate-500 truncate block" title={v || ""}>{v || "—"}</span>, { width: "200px" }],
+];

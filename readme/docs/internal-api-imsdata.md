@@ -5,6 +5,7 @@
 |-------------------------------------------------------|-------------------------------------------|
 | `POST http://192.168.1.100:3200/data/imsdata`         | `ERP_IMS_API_URL` / `HRMS_ERP_API_URL`    |
 | `POST http://192.168.1.100:3200/data/hikconnect`      | `HRMS_HIKCONNECT_API_URL`                 |
+| `PUT  http://192.168.1.137/ISAPI/AccessControl/UserInfo/Modify?format=json` (Hikvision device, Digest auth) | `HRMS_HIK_DEVICE_URL` / `HRMS_HIK_DEVICE_USER` / `HRMS_HIK_DEVICE_PASS` |
 | `POST http://192.168.1.100:3200/send/wa`              | `WA_API_URL`                              |
 
 Body: `{ "requestedData", "filter?" }` · Client: `ims/lib/services/ims.service.js`
@@ -50,7 +51,7 @@ Body: `{ "requestedData", "filter?" }` · Client: `ims/lib/services/ims.service.
 
 **HRMS**
 - `hrmsempmaster` — employee master (`hrms/lib/erpApi.js`)
-- hikconnect: `add`, `blacklist`, `list`, `sync`, `image` — device / attendance
+- hikconnect: `add`, `list`, `sync`, `image` — device / attendance. Existing-user Update/Deactivate: device UserInfo/Modify
 
 **Task**
 - `/send/wa`: `swa` (free), `swpa` (paid) — WhatsApp notify
@@ -111,7 +112,16 @@ IMS (many screens), RM store-location/erpItems, Purchase/Production shortage.
 
 ## hikconnect
 
-`add` / `blacklist` / `list` / `sync` / `image` — `hrms/lib/erpApi.js`
+| Work | Endpoint | Body / action | Code |
+|---|---|---|---|
+| Add new user to machine | `POST http://192.168.1.100:3200/data/hikconnect` | `add` | `hrms/lib/erpApi.js` → `hikvisionAddUser` |
+| Machine user list / search | same | `list` | `hikvisionListUsers` |
+| Attendance logs | same | `sync` | `hikvisionListLogs` / `fetchAcsEvents` |
+| Face photo | same | `image` | `hikvisionFetchImageBinary` |
+| Update existing user (activate again) | `PUT http://192.168.1.137/ISAPI/AccessControl/UserInfo/Modify?format=json` | `userType: "normal"` | `hrms/lib/hikvisionDevice.js` → `hikvisionModifyUser` |
+| Deactivate (block) user | same | `userType: "blackList"`, `Valid.enable: false` | same |
+
+The proxy has **no** `blacklist` / modify action (only `add`, `list`, `sync`, `image`), so changing an existing user goes straight to the device. Full payloads: [HRMS — hikconnect](#hrms--hikconnect) below.
 
 ## `/send/wa`
 
@@ -366,15 +376,102 @@ Frontend paths: `frontend/src/apps/production/lib/config/endpoints.js` · client
 { "requestedData": "hrmsempmaster" }
 ```
 
-### HRMS — hikconnect (`…/data/hikconnect`)
+### HRMS — hikconnect
+
+**1. Add user** — `POST http://192.168.1.100:3200/data/hikconnect` (only when the employee is not on the machine)
 
 ```json
-{ "requestedData": "add", "filter": { "UserInfo": {} } }
-{ "requestedData": "blacklist", "filter": { "UserInfo": {} } }
-{ "requestedData": "list", "filter": { "UserInfoSearchCond": {} } }
-{ "requestedData": "sync", "filter": { "AcsEventCond": {} } }
-{ "requestedData": "image", "filter": "http://host/path/photo.jpg" }
+{
+  "requestedData": "add",
+  "filter": {
+    "UserInfo": {
+      "employeeNo": "HPR368",
+      "name": "Sagar Sharma",
+      "userType": "normal",
+      "onlyVerify": true,
+      "Valid": { "enable": true, "beginTime": "2020-01-01T00:00:00", "endTime": "2037-12-31T23:59:59" }
+    }
+  }
+}
 ```
+
+Already on the machine → device answers `subStatusCode: "employeeNoAlreadyExist"`; the backend then uses Modify (4).
+
+**2. List / search users** — `POST http://192.168.1.100:3200/data/hikconnect`
+
+```json
+{ "requestedData": "list", "filter": { "UserInfoSearchCond": { "searchID": "1", "searchResultPosition": 0, "maxResults": 500 } } }
+{ "requestedData": "list", "filter": { "UserInfoSearchCond": { "searchID": "1", "searchResultPosition": 0, "maxResults": 30, "EmployeeNoList": [{ "employeeNo": "HPR368" }] } } }
+```
+
+Response: `data.UserInfoSearch.UserInfo[]` with `employeeNo`, `name`, `userType` (`normal` / `blackList`), `numOfFace`, `faceURL`; paging `numOfMatches`, `totalMatches`.
+
+**3. Attendance logs** — `POST http://192.168.1.100:3200/data/hikconnect`
+
+```json
+{
+  "requestedData": "sync",
+  "filter": {
+    "AcsEventCond": {
+      "searchID": "1", "searchResultPosition": 0, "maxResults": 30, "major": 5, "minor": 75,
+      "startTime": "2026-12-01T00:00:00+05:30", "endTime": "2026-12-22T23:59:59+05:30"
+    }
+  }
+}
+```
+
+Response: `data.AcsEvent.InfoList[]`; next page = `searchResultPosition` + `numOfMatches` until `totalMatches`.
+
+**Face photo** — `POST http://192.168.1.100:3200/data/hikconnect`
+
+```json
+{ "requestedData": "image", "filter": "<faceURL from list>" }
+```
+
+Response: image bytes (or JSON with base64 in `data`).
+
+**4. Update / deactivate existing user** — `PUT http://192.168.1.137/ISAPI/AccessControl/UserInfo/Modify?format=json`
+
+Direct to the Hikvision device, **Digest auth** (`HRMS_HIK_DEVICE_USER` / `HRMS_HIK_DEVICE_PASS`). In Postman: Authorization → Digest Auth.
+
+Update (active again):
+
+```json
+{
+  "UserInfo": {
+    "employeeNo": "HPR368",
+    "name": "Sagar Sharma",
+    "userType": "normal",
+    "Valid": { "enable": true, "beginTime": "2020-01-01T00:00:00", "endTime": "2037-12-31T23:59:59" }
+  }
+}
+```
+
+Deactivate (block — face no longer opens / marks attendance):
+
+```json
+{
+  "UserInfo": {
+    "employeeNo": "HPR368",
+    "name": "Sagar Sharma",
+    "userType": "blackList",
+    "Valid": { "enable": false, "beginTime": "2020-01-01T00:00:00", "endTime": "2037-12-31T23:59:59" }
+  }
+}
+```
+
+Device response — success: `{ "statusCode": 1, "statusString": "OK", "subStatusCode": "ok" }`. Not on machine: `subStatusCode: "employeeNoNotExist"`. After deactivate the backend reads the user again (list) and checks `userType` = `blackList`.
+
+**ERP screens call these through** (login cookie `auth_token`, permission `hrms_employee` add):
+
+| ERP endpoint | Body | Does |
+|---|---|---|
+| `POST http://localhost:8888/api/hrms/employees/machine/update` | `{ "employee": { "emp_code": "HPR368", "emp_name": "Sagar Sharma" } }` | Not on machine → `add`; on machine → Modify `normal` |
+| `POST http://localhost:8888/api/hrms/employees/machine/deactivate` | same | Modify `blackList` |
+
+Response: `{ "success": true, "message": "Machine updated." }` / `{ "success": true, "message": "Machine user deactivated." }`. Errors: `404 This employee is not on the machine.`, `502 Machine accepted the request but the user is still active. Please try again.`
+
+These calls change the real machine in every environment (no production-only block) — test only on your own employee code.
 
 ### Dashboard
 

@@ -261,9 +261,8 @@ export default function TrayBatchDrawer({
   const headers = useMemo(
     () => [
       [
-        <span className="flex w-full min-w-0 items-center justify-center">
+        <span key="all" className="flex w-full min-w-0 items-center justify-center">
           <input
-            key="all"
             ref={selectAllRef}
             type="checkbox"
             checked={allChecked}

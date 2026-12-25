@@ -161,28 +161,30 @@ export function clampMonthFieldRange(range, bounds = {}) {
   return { from, to };
 }
 
-/** Shortage list date range: current calendar month (default) or custom month/dates, clipped to FY + permissions. */
+/**
+ * Shortage list range, snapped to whole months and the user's view-days limit.
+ *   Default → { from: "", to: "" } — no date filter: the page sends only `open_only: true` (every open entry).
+ *   Custom  → month and/or From / To dates inside the selected FY
+ */
 export function resolveShortageListDateRange(params = {}, fyStr, viewBounds = {}) {
   const custom = String(params.reportType ?? "default").toLowerCase() === "custom";
-  let range = defaultRangeInIndianFy(fyStr);
-  if (custom) {
-    const fromDate = String(params.fromDate ?? "").trim();
-    const toDate = String(params.toDate ?? "").trim();
-    const hasMonth = params.month && String(params.month).toLowerCase() !== "all";
-    const hasDate = Boolean(fromDate || toDate);
-    if (hasMonth && !hasDate) range = indianFyMonthRange(params.month, fyStr);
-    else {
-      let from = fromDate;
-      let to = toDate || fromDate;
-      if (hasMonth && hasDate) {
-        const b = indianFyMonthRange(params.month, fyStr);
-        from = (fromDate || b.from) > b.from ? fromDate || b.from : b.from;
-        to = (toDate || fromDate || b.to) < b.to ? toDate || fromDate || b.to : b.to;
-      }
-      range = { from, to };
-    }
+  if (!custom) return { from: "", to: "" };
+
+  const fromDate = String(params.fromDate ?? "").trim();
+  const toDate = String(params.toDate ?? "").trim();
+  const hasMonth = params.month && String(params.month).toLowerCase() !== "all";
+
+  let from = fromDate;
+  let to = toDate || fromDate;
+
+  if (hasMonth) {
+    const month = indianFyMonthRange(params.month, fyStr);
+    // Only month picked → the whole month; dates picked too → keep them inside that month
+    if (!from || from < month.from) from = month.from;
+    if (!to || to > month.to) to = month.to;
   }
-  return clampMonthFieldRange(clampRangeToIndianFy(range, fyStr), viewBounds);
+
+  return clampMonthFieldRange(clampRangeToIndianFy({ from, to }, fyStr), viewBounds);
 }
 
 /** Default list range: current calendar month clipped to FY (or full FY if month outside). */

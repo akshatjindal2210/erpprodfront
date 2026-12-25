@@ -2059,7 +2059,7 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
       const saved = res?.data;
       const complete = saved?.scan_complete ?? isFulfillmentComplete;
       const req = Number(saved?.boxes_required) || requiredBoxTotal;
-      const scn = Number(saved?.boxes_scanned) ?? scannedCount;
+      const scn = Number(saved?.boxes_scanned ?? scannedCount);
 
       if (complete) {
         toast.success(

@@ -4,7 +4,7 @@ import { ROUTES as HRMS_ROUTES } from "@/apps/hrms/lib/utils/routes";
 import { ROUTES as PURCHASE_ROUTES } from "@/apps/purchase/lib/utils/routes";
 import { ROUTES as PRODUCTION_ROUTES } from "@/apps/production/lib/utils/routes";
 import { ROUTES as ENGINEERING_ROUTES } from "@/apps/engineering/lib/utils/routes";
-import { FileText, Activity, Shield, Clock, History, Zap, ClipboardCheck, ShieldCheck, ShieldX, LogOut, BarChart3, CheckSquare, Recycle, LayoutDashboard, ListTodo, AlertTriangle, Truck, Boxes, ClipboardList, ClipboardPen, FileSearch, Layers, Warehouse, UserCheck, ListCheck, Briefcase, Award, Tags, Video, PencilRuler, Package, Users, CalendarCheck, ScrollText, ShoppingCart, Factory, GitBranch, Cpu, Wrench, LayoutGrid, CalendarDays, Table2 } from "lucide-react";
+import { FileText, Activity, Shield, Clock, History, Zap, ClipboardCheck, ShieldCheck, ShieldX, LogOut, BarChart3, CheckSquare, Recycle, LayoutDashboard, ListTodo, AlertTriangle, Truck, Boxes, ClipboardList, ClipboardPen, FileSearch, Layers, Warehouse, UserCheck, ListCheck, Briefcase, Award, Tags, Video, PencilRuler, Package, Users, CalendarCheck, ScrollText, ShoppingCart, Factory, GitBranch, Cpu, Wrench, LayoutGrid, CalendarDays, Table2, CalendarClock } from "lucide-react";
 import { getShellAppFromPathname } from "@/config/appsRegistry";
 
 /** Permission-filtered; Home / role-only links when no module. */
@@ -74,6 +74,7 @@ const PURCHASE = [
   { id: "home", label: "Dashboard", icon: <Zap size={13} />, path: PURCHASE_ROUTES.PURCHASE_DASHBOARD },
   { id: "product-master", label: "Product Master", icon: <Layers size={13} />, path: PURCHASE_ROUTES.PURCHASE_MASTER, module: "purchase_master" },
   { id: "shortage", label: "Shortage", icon: <AlertTriangle size={13} />, path: PURCHASE_ROUTES.PURCHASE_SHORTAGE, module: "purchase_shortage" },
+  { id: "bop-shortage", label: "BOP Shortage", icon: <CalendarClock size={13} />, path: PURCHASE_ROUTES.PURCHASE_BOP_SHORTAGE, module: "purchase_bop_shortage" },
   { id: "logs", label: "Activity Logs", icon: <History size={13} />, path: PURCHASE_ROUTES.PURCHASE_ACTIVITY_LOGS, module: "purchase_activity_logs" },
 ];
 

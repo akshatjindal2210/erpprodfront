@@ -640,6 +640,7 @@ function ShiftCell({
   const canMutateDay = isSa || (!isPast && (isToday ? canMpToday : true));
   const locked = !canMutateDay || (!occupied && beforeJc && !isPast);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: locked });
+  const [tipPos, setTipPos] = useState(null);
   const shiftHrs = Number(shiftMeta?.hours) > 0 ? Number(shiftMeta.hours) : SHIFT_HOURS;
   const shiftCode = shiftMeta?.code || shiftMeta?.short || `S${shift}`;
   /** Day+shift level (mst shifts.setting_allow) — never JC-level. Plan still OK when false. */
@@ -752,7 +753,6 @@ function ShiftCell({
   const showDelete = Boolean(
     onRemoveSeg && canDelete && occupied && canMutateDay && (isPast ? isSa : !beforeJc)
   );
-  const [tipPos, setTipPos] = useState(null);
 
   const openPlan = (e, intent = "add", opts = {}) => {
     e?.stopPropagation?.();

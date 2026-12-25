@@ -45,6 +45,8 @@ export default function TypeableSuggestField({
   /** Match SearchableSelect shell — search icon, chevron, shared border/hover states. */
   comboboxShell = false,
   heightClass = "h-10",
+  /** Keep the given option order instead of sorting A–Z. */
+  preserveOrder = false,
 }) {
   const [allOpts, setAllOpts] = useState([]);
   const [visibleOpts, setVisibleOpts] = useState([]);
@@ -61,6 +63,10 @@ export default function TypeableSuggestField({
   /** Mobile: blur can close menu before tap registers — skip blur-close while picking. */
   const pickingRef = useRef(false);
   const useStatic = staticOptions != null;
+  const sortRows = useCallback(
+    (rows) => (preserveOrder ? rows : sortSelectRowsAsc(rows, optionLabelKey)),
+    [preserveOrder, optionLabelKey]
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -87,9 +93,9 @@ export default function TypeableSuggestField({
 
   const applyFilter = useCallback(
     (search, source) => {
-      setVisibleOpts(sortSelectRowsAsc(filterOptions(search, source), optionLabelKey));
+      setVisibleOpts(sortRows(filterOptions(search, source)));
     },
-    [filterOptions, optionLabelKey]
+    [filterOptions, sortRows]
   );
 
   /** Viewport coords for fixed portal — same approach as SearchableSelect (Drawer-safe). */
@@ -133,10 +139,7 @@ export default function TypeableSuggestField({
     }
 
     if (useStatic) {
-      const rows = sortSelectRowsAsc(
-        normalizeStaticOptions(staticOptions, optionLabelKey, optionIdKey),
-        optionLabelKey
-      );
+      const rows = sortRows(normalizeStaticOptions(staticOptions, optionLabelKey, optionIdKey));
       loadedRef.current = true;
       setAllOpts(rows);
       applyFilter(value, rows);
@@ -155,7 +158,7 @@ export default function TypeableSuggestField({
     try {
       const list = await fetchSuggestions("");
       if (seq !== fetchSeqRef.current) return;
-      const rows = sortSelectRowsAsc(Array.isArray(list) ? list : [], optionLabelKey);
+      const rows = sortRows(Array.isArray(list) ? list : []);
       loadedRef.current = true;
       setAllOpts(rows);
       applyFilter(value, rows);
@@ -172,6 +175,7 @@ export default function TypeableSuggestField({
     isLocked,
     optionIdKey,
     optionLabelKey,
+    sortRows,
     staticOptions,
     useStatic,
     value,
