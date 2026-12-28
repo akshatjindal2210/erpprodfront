@@ -14,10 +14,10 @@ import { auditPair } from "@/platform/utils/list/auditListUi";
 import { normalizeIdList } from "@/platform/utils/list/dataTableSelection";
 import { formatShortageMonthDate, typeBadgeClass, weightKgTitle } from "@/apps/production/modules/shortage/shortageColumns";
 import { shortageService } from "@/apps/production/lib/services/shortage";
+import { REPORT_TRACK_COLS } from "@/apps/ims/modules/shortage/shortageColumns";
 import { FormLabel, FORM_LABEL_CLASS, OK_INPUT, ERR_INPUT } from "@/ui/common/Constants";
 import { JOB_CARD_PRIME_DETAIL_GRID } from "@/apps/production/modules/jc/jobCardUi.config";
 import { IMS_TABLE_CELL_NUMBER, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
-import { placeOldMonthRows } from "@/apps/ims/modules/shortage/shortageStatus";
 
 const PAGE_CHUNK = 100; // IMS style: show 100 rows, load 100 more on scroll
 
@@ -279,8 +279,8 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
   // ims_shortage line ids of the prime item, e.g. "1576, 1585" (full list on hover).
   const idsText = (row) => (row.shortage_ids || []).join(", ");
   const shortageIds = ["Shortage ID", "shortage_ids", (_v, row) => (
-    <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={idsText(row)}>{idsText(row) || "—"}</span>
-  ), { width: "160px", sortable: false, copyValue: idsText }];
+    <span className="font-mono text-indigo-600 font-bold text-[11px] whitespace-normal break-words block">{idsText(row) || "—"}</span>
+  ), { width: "220px", wrap: true, sortable: false, copyValue: idsText }];
 
   // Saved in prod_jc (accept rows without a job card yet): Doc No (one per month's accept) and Qty.
   const docNo = ["Doc No", "acc_docnos", (v) => {
@@ -375,10 +375,12 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
   if (jobCard) {
     // Pending Job Work (showRm) also shows the saved prod_jc Doc No (Qty is the saved qty too).
     // Pending Job Work (showRm): no Job Card No column — these rows have no job card yet
-    headers = showRm ? [docNo, prime, qty] : [shortageIds, prime, qty];
+    headers = showRm ? [docNo, prime, qty] : [prime, qty];
     if (showRm) headers.push(rmJobCard);
     if (showTooling) headers.push(toolingJobCard);
     headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, RM_CODE_COL, RM_DESC_COL, status, items, desc, RM_ALL_CODE_COL, RM_ALL_DESC_COL);
+    if (!showRm) headers.push(shortageIds); // Shortage ID comes before Days
+    headers.push(...REPORT_TRACK_COLS);
   } else {
     headers = showRm
       ? [expand, prime, desc, rm, qty, weight, status]
@@ -452,8 +454,6 @@ export function usePrimeItemList({
   onDataChange,
   /** New Shortage: newest first (`latest_id` desc). */
   defaultSort = null,
-  /** Optional row test → those rows placed at OLD_MONTH_POSITION (Maintain JC old-month rows). Must be a stable function. */
-  pinFirst = null,
   /** When true, checkboxes allow selecting many rows (bulk Accept / Reject). */
   multiSelect = false,
 }) {
@@ -580,9 +580,8 @@ export function usePrimeItemList({
       });
     }
     data = sortRowsByKey(data, sort.sortKey, sort.sortDir);
-    if (pinFirst) data = placeOldMonthRows(data, pinFirst);
     return data;
-  }, [rows, status, tooling, toolingModule, hideNumberedJobCards, deferredSearch, sort, pinFirst]);
+  }, [rows, status, tooling, toolingModule, hideNumberedJobCards, deferredSearch, sort]);
 
   const visibleRows = useMemo(() => filteredRows.slice(0, limit), [filteredRows, limit]);
   const selectedRow = useMemo(

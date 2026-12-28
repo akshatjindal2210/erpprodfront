@@ -110,13 +110,10 @@ export function latestShortageRemark(remarks) {
   return "";
 }
 
-/* ─── Old month (carry forward) — same color on IMS, Purchase, BOP and Maintain Job Card ─── */
+/* ─── Open entries from earlier months — shown in Pending yellow on IMS, Purchase, BOP and Maintain Job Card ─── */
 
-/** Row tint for open entries from an earlier month (still not done). */
-export const OLD_MONTH_TONE = "[&_td]:bg-violet-100/70 [&_td:first-child]:shadow-[inset_3px_0_0_0_#7c3aed]";
-
-/** Footer legend item for that color. */
-export const OLD_MONTH_LEGEND = { label: "Old Month", barColor: "#7c3aed" };
+/** Pending yellow, also used for open entries from an earlier month. */
+export const PENDING_TONE = "[&_td]:bg-amber-50 [&_td:first-child]:shadow-[inset_3px_0_0_0_#f59e0b]";
 
 /**
  * true when the server flagged the row as Old Month (`old_month`): still open and from a month before this one.
@@ -124,28 +121,6 @@ export const OLD_MONTH_LEGEND = { label: "Old Month", barColor: "#7c3aed" };
  */
 export function isOldMonthRow(row) {
   return Boolean(row?.old_month);
-}
-
-/**
- * Where old-month rows sit in every shortage list (IMS, Purchase, BOP, Maintain Job Card).
- * Change here only: "top" | "bottom".
- */
-export const OLD_MONTH_POSITION = "top"; // "top" | "bottom"
-
-/**
- * Old-month rows at OLD_MONTH_POSITION; the order inside each part stays as sorted.
- * Example ("top"):    [Dec A, Nov B, Dec C] → [Nov B, Dec A, Dec C]
- * Example ("bottom"): [Dec A, Nov B, Dec C] → [Dec A, Dec C, Nov B]
- */
-export function placeOldMonthRows(rows = [], isOld) {
-  const old = [];
-  const rest = [];
-  for (const row of rows) {
-    if (isOld(row)) old.push(row);
-    else rest.push(row);
-  }
-  if (OLD_MONTH_POSITION === "bottom") return [...rest, ...old];
-  return [...old, ...rest];
 }
 
 /** Footer legend items shared by the shortage pages. */

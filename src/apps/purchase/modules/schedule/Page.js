@@ -7,6 +7,7 @@ import dayjs from "dayjs";
 
 import { scheduleService } from "@/apps/purchase/lib/services/shortage";
 import { formatShortageMonthDate } from "@/apps/purchase/modules/shortage/shortageColumns";
+import { REPORT_TRACK_COLS } from "@/apps/ims/modules/shortage/shortageColumns";
 import { SCHEDULE_REPORT_FILTER, REPORT_MODE, REPORT_MODE_OPTIONS, MONTH_OPTIONS, YEAR_OPTIONS, CURRENT_MONTH, CURRENT_YEAR, monthYearRange } from "@/apps/purchase/lib/config/reportFilters";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_APPROVE } from "@/apps/ims/lib/helpers/masterListUi";
 import { DrawerSection, DrawerDetailField } from "@/apps/production/modules/shortage/primeItem";
@@ -20,7 +21,7 @@ import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import AppListFooter, { ListFooterColorLegend } from "@/ui/common/list/listPageFooter";
-import { CURRENT_MONTH_LEGEND, OLD_MONTH_LEGEND, OLD_MONTH_TONE, PENDING_LEGEND, CANCELLED_LEGEND, isOldMonthRow, placeOldMonthRows } from "@/apps/ims/modules/shortage/shortageStatus";
+import { CURRENT_MONTH_LEGEND, PENDING_LEGEND, CANCELLED_LEGEND, isOldMonthRow } from "@/apps/ims/modules/shortage/shortageStatus";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { applyClientSearch, sortRowsByKey } from "@/ui/common/list/clientListSearch";
@@ -92,8 +93,8 @@ const PENDING_TONE = "[&_td]:bg-amber-50/70";
 const REJECTED_TONE = "[&_td]:bg-rose-50/30";
 
 /** Footer color legend: New Shortage rows are pending (yellow); schedule rows are white, rejected red. */
-const NEW_LEGEND = [PENDING_LEGEND, OLD_MONTH_LEGEND];
-const SCHEDULE_LEGEND = [OLD_MONTH_LEGEND, CURRENT_MONTH_LEGEND, CANCELLED_LEGEND];
+const NEW_LEGEND = [PENDING_LEGEND];
+const SCHEDULE_LEGEND = [PENDING_LEGEND, CURRENT_MONTH_LEGEND, CANCELLED_LEGEND];
 
 /**
  * Pending Schedule rows for a Status:
@@ -134,8 +135,8 @@ const COL_DOC_NO = ["Doc No", "docno", (v) => (
 /** ims_shortage line ids, e.g. "1576, 1585" (full list on hover). */
 const idsText = (row) => (row.shortage_ids || []).join(", ");
 const COL_SHORTAGE_IDS = ["Shortage ID", "shortage_ids", (_v, row) => (
-  <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={idsText(row)}>{idsText(row) || "—"}</span>
-), { width: "160px", sortable: false, copyValue: idsText }];
+  <span className="font-mono text-indigo-600 font-bold text-[11px] whitespace-normal break-words block">{idsText(row) || "—"}</span>
+), { width: "220px", wrap: true, sortable: false, copyValue: idsText }];
 const COL_PRIME = ["Prime Item", "prime_item_code", (v) => <span className="font-bold text-slate-800 uppercase text-[11px]">{v || "—"}</span>, { width: "150px" }];
 const COL_TOTAL_QTY = ["Total Qty", "qty", num, { width: "110px", align: "center" }];
 /** Total Weight (KG) = Σ item weight × qty. "*" = an item has no weight in the item master. */
@@ -159,16 +160,16 @@ const COL_ITEMS = ["Items (Qty)", "items", (v) => (
 ), { width: "340px", sortable: false, copyValue: itemsText }];
 const COL_DESC = ["Item Description", "prime_item_desc", (v) => <span className="text-[10px] text-slate-500 italic truncate block">{v || "—"}</span>, { width: "220px" }];
 
-/** New Shortage: Shortage ID · Prime Item · Total Qty · Weight · Status · Items (Qty) · Item Description · Approved Date. */
+/** New Shortage: Prime Item · Total Qty · Weight · Status · Items (Qty) · Item Description · Shortage ID · Days · Last Approved · Last Remark. */
 const NEW_HEADERS = [
-  COL_SHORTAGE_IDS,
   COL_PRIME,
   COL_TOTAL_QTY,
   COL_WEIGHT,
   ["Status", "status_badge", () => badge(PENDING_BADGE), { width: "120px", sortable: false, copyValue: () => PENDING_BADGE[0] }],
   COL_ITEMS,
   COL_DESC,
-  ["Approved Date", "approved_at", when, { width: "150px", copyValue: (row) => formatDateTime(row.approved_at) }],
+  COL_SHORTAGE_IDS,
+  ...REPORT_TRACK_COLS,
 ];
 
 /** Pending / Running Schedule + Register: same first columns, then the schedule fields. */
@@ -187,6 +188,7 @@ const SCHEDULE_HEADERS = [
   ["Accepted At", "datea", when, { width: "150px", copyValue: (row) => (row.datea ? formatDateTime(row.datea) : "") }],
   ["Updated By", "usere", text, { width: "110px" }],
   ["Updated At", "datee", when, { width: "150px", copyValue: (row) => (row.datee ? formatDateTime(row.datee) : "") }],
+  ...REPORT_TRACK_COLS,
 ];
 
 /** Report filter → { from, to } (YYYY-MM-DD), same rules as the Shortage report. */
@@ -284,8 +286,7 @@ function ScheduleTab({ view, tabs }) {
     let data = loaded.rows;
     if (search.trim()) data = applyClientSearch(data, search, { skipSort: true });
     if (sort.key) data = sortRowsByKey(data, sort.key, sort.dir);
-    // Old pending at OLD_MONTH_POSITION (top / bottom), then the chosen sort
-    return placeOldMonthRows(data, isOldMonthRow); // server flag old_month
+    return data;
   }, [loaded.rows, search, sort]);
 
   // Row id: New Shortage / rejected row = prime item + docno ("47-0") · schedule row = docno
@@ -471,7 +472,7 @@ function ScheduleTab({ view, tabs }) {
             onSelectIds={setSelectedIds}
             getRowId={rowId}
             getRowClassName={(row) => {
-              if (isOldMonthRow(row)) return OLD_MONTH_TONE;
+              if (isOldMonthRow(row)) return PENDING_TONE; // Earlier month, still open → Pending color
               if (row.rejected) return REJECTED_TONE;
               return isNew ? PENDING_TONE : "";
             }}
@@ -774,7 +775,7 @@ function DecideDrawer({ rows, rangeBody, onClose, onSaved }) {
           <button type="button" onClick={onClose} disabled={saving} className={IMS_DRAWER_BTN_CANCEL}>Cancel</button>
           <button type="button" onClick={() => void submit()} disabled={saving || !type || (remarkRequired && !remark.trim()) || qtyInvalid} title="Ctrl+S" className={saveClass}>
             {saving ? <Loader2 size={18} className="animate-spin" /> : type === "reject" ? <XCircle size={18} /> : <Shield size={18} />}
-            Save
+            {!single && type ? `${DECIDE[type].label} ${rows.length}` : "Save"}
           </button>
         </div>
       }
@@ -806,19 +807,25 @@ function DecideDrawer({ rows, rangeBody, onClose, onSaved }) {
           </DrawerSection>
         ) : (
           <DrawerSection title="Selected Prime Items" bar="bg-indigo-500">
-            {rows.map((r) => (
-              <div key={r.id} className="px-3 py-2 border-b border-slate-100 last:border-b-0 flex items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="text-[11px] font-bold text-slate-800 uppercase">{r.prime_item_code}</div>
-                  <ItemChips items={r.items} />
+            <div className="px-3 py-2 text-[11px] text-emerald-800 bg-emerald-50 border-b border-emerald-100">
+              {rows.length} ready to accept.
+            </div>
+            <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+              {rows.map((r) => (
+                <div key={r.id} className="flex items-start justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12px] font-bold uppercase text-slate-800 truncate">{r.prime_item_code || "—"}</div>
+                    <div className="text-[11px] text-slate-500 truncate" title={r.prime_item_desc || ""}>{r.prime_item_desc || "—"}</div>
+                    {r.items?.length ? <div className="mt-1"><ItemChips items={r.items} /></div> : null}
+                  </div>
+                  <div className="shrink-0 text-[11px] font-bold tabular-nums text-slate-700">{Number(r.qty || 0).toLocaleString()}</div>
                 </div>
-                <div className="text-[11px] font-black text-slate-700 tabular-nums">{Number(r.qty).toLocaleString()}</div>
-              </div>
-            ))}
+              ))}
+            </div>
           </DrawerSection>
         )}
 
-        <div className="pt-1 space-y-4">
+        <div className={single ? "pt-1 space-y-4" : "space-y-3"}>
           <div className="space-y-1.5">
             <FormLabel required>Decision</FormLabel>
             <div className="grid grid-cols-2 gap-2 w-full">

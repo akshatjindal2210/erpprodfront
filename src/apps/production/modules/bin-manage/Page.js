@@ -1,14 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, Printer, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 import { binManageService } from "@/apps/production/lib/services/binManage";
 import { binLiveEntryTypeLabel, binManageBinsDisplay, binManageLocationDisplay, binManageQtyDisplay, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
 import BinManageStartModal from "@/apps/production/modules/bin-manage/BinManageStartModal";
 import BinManageViewDrawer from "@/apps/production/modules/bin-manage/BinManageViewDrawer";
+import RootCardScanModal from "@/apps/production/modules/production-entry/RootCardScanModal";
+import { printFromBackendHtml } from "@/apps/ims/lib/utils/printHtmlDocument";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
-import AppListFooter from "@/ui/common/list/listPageFooter";
+import AppListFooter, { ListFooterColorLegend, ListPageFooterContextStrip } from "@/ui/common/list/listPageFooter";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
@@ -27,15 +29,27 @@ import { auditPair } from "@/platform/utils/list/auditListUi";
 
 const MOD = "production_bin_manage";
 const TABS = { PENDING: "pending", REGISTER: "register" };
-const PENDING_FILTER = { PENDING: "pending", REPORT: "report" };
-const VIEW = { PENDING: "pending", REPORT: "report" };
+const PENDING_FILTER = { PENDING: "pending", REPORT: "report", BIN: "bin" };
+const VIEW = { PENDING: "pending", REPORT: "report", BIN: "bin" };
+const PENDING_COLOR_LEGEND = [
+  { label: "Bin attached", barColor: "#10b981" },
+  { label: "No bin", barColor: "#f43f5e" },
+];
 const REPORT_VIEWS = { SUMMARY: "summary", BINS: "bins" };
+// The shared delete dialog calls service.delete(); Root Cards use their own endpoint.
+const ROOT_CARD_DELETE_SERVICE = { delete: (id) => binManageService.deleteRootCard(id) };
+// Negative ids identify the Root Card itself, whether or not it has a bin.
+const ROOT_CARD_COMPLETE_SERVICE = {
+  delete: (id) => binManageService.batch({ type: "complete", lines: [{ end_bin: -Number(id) }] }),
+};
 const TYPE_OPTIONS = [
   { label: "All types", value: "" },
   { label: "Assign", value: "assign" },
   { label: "Transfer", value: "transfer" },
   { label: "Relieve", value: "relieve" },
   { label: "Location", value: "location" },
+  { label: "Handover", value: "handover" },
+  { label: "Complete", value: "complete" },
 ];
 
 const cell = (v) => <span className="text-[10px] text-slate-700 truncate block">{v || "—"}</span>;
@@ -50,9 +64,14 @@ export default function BinManagePage() {
   const dateFilterDefaults = useViewDateFilterDefaults(viewAccess);
 
   const [tab, setTab] = useState(TABS.PENDING);
+  const [registerView, setRegisterView] = useState("roots");
   const pendingTab = tab === TABS.PENDING;
+  // Register lists every saved Root Card; Movements keeps the movement history.
+  const rootRegister = tab === TABS.REGISTER && registerView === "roots";
+  const movementRegister = tab === TABS.REGISTER && registerView === "movements";
   const [pendingFilter, setPendingFilter] = useState(PENDING_FILTER.PENDING);
-  const isReport = pendingTab && pendingFilter === PENDING_FILTER.REPORT;
+  const binReport = pendingTab && pendingFilter === PENDING_FILTER.BIN;
+  const isReport = pendingTab && (pendingFilter === PENDING_FILTER.REPORT || binReport);
   const pending = pendingTab && !isReport;
   const [reportView, setReportView] = useState(REPORT_VIEWS.SUMMARY);
   const [reportFilter, setReportFilter] = useState(null);
@@ -70,6 +89,9 @@ export default function BinManagePage() {
   const [viewItem, setViewItem] = useState(null);
   const [viewKind, setViewKind] = useState("register");
   const [deleteItem, setDeleteItem] = useState(null);
+  const [completeItem, setCompleteItem] = useState(null);
+  const [editRootId, setEditRootId] = useState(null);
+  const [printing, setPrinting] = useState(false);
   const [fromDate, setFromDate] = useState(dateFilterDefaults.from);
   const [toDate, setToDate] = useState(dateFilterDefaults.to);
   const loadSeqRef = useRef(0);
@@ -83,6 +105,8 @@ export default function BinManagePage() {
   const summaryRows = useMemo(() => {
     const s = reportSummary;
     if (!s) return [];
+    // Root Card statuses and counts are calculated by the backend.
+    if (!binReport) return Array.isArray(s.summary) ? s.summary : [];
     return [
       { id: "total", status: "Total", count: num(s.total_count), pool: "all" },
       { id: "vacant", status: "Vacant", count: num(s.vacant_count), pool: "vacant" },
@@ -97,10 +121,12 @@ export default function BinManagePage() {
         pjobcardno: r.pjobcardno || "__none__",
       })),
     ];
-  }, [reportSummary]);
+  }, [reportSummary, binReport]);
 
   const reportSummaryView = isReport && reportView === REPORT_VIEWS.SUMMARY;
-  const reportBinsView = isReport && reportView === REPORT_VIEWS.BINS;
+  const reportDetailsView = isReport && reportView === REPORT_VIEWS.BINS;
+  const reportBinsView = binReport && reportDetailsView;
+  const rootList = (reportDetailsView && !binReport) || pending || rootRegister;
   const tableSource = reportSummaryView ? summaryRows : rows;
 
   const load = useCallback(async () => {
@@ -109,15 +135,15 @@ export default function BinManagePage() {
     try {
       let nextRows = [];
       let nextSummary = null;
-      let emptyPendingToReport = false;
 
       if (isReport) {
-        const summaryRes = await binManageService.reportSummary();
+        const summaryRes = await binManageService.reportSummary(binReport);
         nextSummary = summaryRes?.data || null;
         if (reportView === REPORT_VIEWS.BINS) {
           const ledgerRes = await binManageService.reportBins({
             page: 1,
             limit: 2000,
+            byBin: binReport,
             pool: reportFilter?.pool || "all",
             pjobcardno: reportFilter?.pjobcardno || null,
             search: null,
@@ -127,7 +153,12 @@ export default function BinManagePage() {
       } else if (pendingTab) {
         const res = await binManageService.getPending({ page: 1, limit: 1000 });
         nextRows = Array.isArray(res?.data) ? res.data : [];
-        emptyPendingToReport = nextRows.length === 0;
+      } else if (rootRegister) {
+        const res = await binManageService.reportBins({
+          page: 1, limit: 2000, pool: "all", register: true,
+          from_date: fromDate || null, to_date: toDate || null,
+        });
+        nextRows = Array.isArray(res?.data) ? res.data : [];
       } else {
         const res = await binManageService.getAll({
           page: 1,
@@ -146,7 +177,6 @@ export default function BinManagePage() {
 
       setRows(nextRows);
       setReportSummary(nextSummary);
-      if (emptyPendingToReport) setPendingFilter(PENDING_FILTER.REPORT);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       toast.error(err?.message || "Failed to load");
@@ -155,7 +185,7 @@ export default function BinManagePage() {
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [pendingTab, isReport, reportView, reportFilter, fromDate, toDate, typeFilter]);
+  }, [pendingTab, isReport, binReport, rootRegister, reportView, reportFilter, fromDate, toDate, typeFilter]);
 
   useEffect(() => {
     void load();
@@ -166,22 +196,26 @@ export default function BinManagePage() {
   }, [tempSearch]);
 
   useEffect(() => {
-    const liveList = reportSummaryView || reportBinsView || pending;
+    const liveList = reportSummaryView || rootList || reportBinsView;
     setSort({
-      sortKey: liveList ? "code" : "created_at",
-      sortDir: liveList ? "asc" : "desc",
+      sortKey: reportBinsView ? "id" : liveList ? (reportSummaryView ? "code" : "id") : "created_at",
+      sortDir: reportBinsView || reportSummaryView ? "asc" : "desc",
     });
-  }, [tab, pendingFilter, reportView, reportSummaryView, reportBinsView, pending]);
+  }, [tab, pendingFilter, reportView, reportSummaryView, rootList, reportBinsView]);
 
   const filtered = useMemo(() => {
     const searched = applyClientSearch(tableSource, tempSearch, {
       getParts: (r) =>
         reportSummaryView
           ? [r.status, r.jc, r.count, r.pool]
-          : reportBinsView || pending
+          : rootList || reportBinsView
             ? [
                 r.id,
+                r.rootcode,
                 r.code,
+                r.machine_name,
+                r.rm_code,
+                r.lot,
                 r.pjobcardno,
                 r.item_code,
                 r.itemdcode,
@@ -192,8 +226,9 @@ export default function BinManagePage() {
                 r.kg,
                 r.location_no,
                 binManageLocationDisplay(r),
-                r.occupied ? "occupied" : "vacant",
-                r.pending ? "pending" : null,
+                reportBinsView
+                  ? r.occupied ? "occupied" : "vacant"
+                  : r.rootstatus,
               ]
             : [
                 r.id,
@@ -223,7 +258,7 @@ export default function BinManagePage() {
     });
     if (!sort.sortKey) return searched;
     return sortRowsByKey(searched, sort.sortKey, sort.sortDir);
-  }, [tableSource, tempSearch, sort, reportSummaryView, reportBinsView, pending]);
+  }, [tableSource, tempSearch, sort, reportSummaryView, rootList, reportBinsView]);
 
   const selectedRow = useMemo(
     () => filtered.find((r) => String(r.id) === String(selected)) ?? null,
@@ -235,58 +270,67 @@ export default function BinManagePage() {
   );
 
   const canDeleteSelection = useMemo(
-    () =>
-      !pendingTab &&
-      !isReport &&
+    () => rootRegister
+      ? canAccess(MOD, "delete").allowed && Boolean(selectedRow && Number(selectedRow.id) > 0)
+      : movementRegister &&
       canAccess(MOD, "delete").allowed &&
       Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted) &&
       !(Number(selectedRow?.bindocno) > 0), // Production Entry ledger rows — change from PE
-    [selectedRow, pendingTab, isReport, canAccess]
+    [selectedRow, movementRegister, rootRegister, canAccess]
   );
   const canEditSelection = useMemo(
-    () =>
-      !pendingTab &&
-      !isReport &&
+    () => rootRegister
+      ? canAccess(MOD, "edit").allowed && Boolean(selectedRow && Number(selectedRow.id) > 0 && !selectedRow.closed)
+      : movementRegister &&
       canAccess(MOD, "edit").allowed &&
       Boolean(selectedRow && Number(selectedRow?.id) > 0 && !selectedRow?.is_deleted) &&
       !(Number(selectedRow?.bindocno) > 0), // Production Entry ledger rows — change from PE
-    [selectedRow, pendingTab, isReport, canAccess]
+    [selectedRow, movementRegister, rootRegister, canAccess]
   );
 
   const selectionLabel = useCallback(
     (r) => {
       if (reportSummaryView) return `Selected: ${r?.status || "—"}${r?.jc ? ` · ${r.jc}` : ""} · ${num(r?.count)}`;
-      if (reportBinsView || pending) {
-        return `Selected: ${r?.code || "—"} · ${r?.pjobcardno || "—"}${pending ? " · awaiting qty" : r?.occupied ? " · Occupied" : " · Vacant"}`;
+      if (reportBinsView) return `Selected: ${r?.code || "—"} · ${r?.pjobcardno || "—"} · ${r?.occupied ? "Occupied" : "Vacant"}`;
+      if (rootList) {
+        return `Selected: ${r?.rootcode || "—"} · ${r?.pjobcardno || "—"}${r?.rootstatus ? ` · ${r.rootstatus}` : ""}`;
       }
       const bin = binManageBinsDisplay(r) || "—";
       return `Selected: #${r?.id ?? "—"} · ${binManageTypeLabel(r?.type)} · ${bin}${r?.pjobcardno ? ` · ${r.pjobcardno}` : ""}`;
     },
-    [reportSummaryView, reportBinsView, pending]
+    [reportSummaryView, rootList, reportBinsView]
   );
 
   const handleTabChange = useCallback((nextTab) => {
-    loadSeqRef.current += 1;
-    setRows([]);
-    setTab(nextTab);
     setTempSearch("");
     setSelected(null);
+    // Keep the current data when the selected tab is already open.
+    if (nextTab === tab && !isReport) return;
+    loadSeqRef.current += 1;
+    setRows([]);
+    setReportSummary(null);
+    setTab(nextTab);
     setPendingFilter(PENDING_FILTER.PENDING);
     setReportView(REPORT_VIEWS.SUMMARY);
     setReportFilter(null);
     if (nextTab === TABS.REGISTER) setTypeFilter("");
-  }, []);
+  }, [tab, isReport]);
 
   const handlePageViewChange = useCallback((next) => {
+    const nextFilter = next === VIEW.REPORT ? PENDING_FILTER.REPORT : next === VIEW.BIN ? PENDING_FILTER.BIN : PENDING_FILTER.PENDING;
+    if (pendingTab && nextFilter === pendingFilter) return;
+    loadSeqRef.current += 1;
+    setRows([]);
+    setReportSummary(null);
     setTempSearch("");
     setSelected(null);
     setReportView(REPORT_VIEWS.SUMMARY);
     setReportFilter(null);
     setTab(TABS.PENDING);
-    setPendingFilter(next === VIEW.REPORT ? PENDING_FILTER.REPORT : PENDING_FILTER.PENDING);
-  }, []);
+    setPendingFilter(nextFilter);
+  }, [pendingTab, pendingFilter]);
 
-  const viewValue = isReport ? VIEW.REPORT : VIEW.PENDING;
+  const viewValue = !pendingTab ? "" : binReport ? VIEW.BIN : isReport ? VIEW.REPORT : VIEW.PENDING;
 
   const handlePendingFilterChange = useCallback(
     (next) => {
@@ -346,8 +390,16 @@ export default function BinManagePage() {
   }, []);
 
   const openEdit = useCallback((row) => {
-    if (pendingTab || isReport) {
-      toast.info(pendingTab ? "Use New on Pending, or edit from Register." : "Switch to Register to edit.");
+    if (rootRegister && row?.id) {
+      if (row.closed) {
+        toast.info("A completed or relieved Root Card cannot be edited.");
+        return;
+      }
+      setEditRootId(Number(row.id));
+      return;
+    }
+    if (!movementRegister) {
+      toast.info("Open Register → Movements to edit a movement.");
       return;
     }
     if (!row?.id) {
@@ -357,7 +409,24 @@ export default function BinManagePage() {
     setViewOnly(false);
     setEditItem(row);
     setStartOpen(true);
-  }, [pendingTab, isReport]);
+  }, [movementRegister, rootRegister]);
+
+  // Reprint the selected saved Root Card with its existing code.
+  const reprintRootCard = async () => {
+    if (!rootRegister || !selectedRow?.id || printing) return;
+    setPrinting(true);
+    try {
+      const res = await binManageService.printRootCard(selectedRow.id);
+      const data = res?.data;
+      if (!data?.html || !printFromBackendHtml(data.html, { title: data.print_title || "ROOT CARD" })) {
+        toast.error("Could not open the Root Card.");
+      }
+    } catch (err) {
+      toast.error(err?.message || "Could not print the Root Card.");
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   const openView = useCallback(
     (row) => {
@@ -371,7 +440,7 @@ export default function BinManagePage() {
         return;
       }
       // Live Pending / Report bins → ViewDrawer; Register → same StartModal as Edit (readOnly)
-      if (pending || reportBinsView) {
+      if (rootList || reportBinsView) {
         setViewKind(pending ? "pending" : "bins");
         setViewItem(row);
         return;
@@ -380,7 +449,7 @@ export default function BinManagePage() {
       setEditItem(row);
       setStartOpen(true);
     },
-    [pending, reportBinsView, reportSummaryView, openBinsForRow]
+    [pending, reportBinsView, rootList, reportSummaryView, openBinsForRow]
   );
 
   const canViewSelection = useMemo(
@@ -390,16 +459,16 @@ export default function BinManagePage() {
 
   const { openNewModal, tableHotkeyProps } = useListDrawerHotkeys({
     module: MOD,
-    modalOpen: startOpen || !!deleteItem || !!viewItem,
+    modalOpen: startOpen || !!deleteItem || !!completeItem || !!viewItem || editRootId != null,
     selectedId: selected,
     getSelectedRow,
     openAdd,
     openEdit,
     canEditSelection: useCallback(() => canEditSelection, [canEditSelection]),
     openDelete: useCallback((row) => {
-      if (pendingTab || isReport) return;
-      setDeleteItem(row);
-    }, [pendingTab, isReport]),
+      if (rootRegister && row) setDeleteItem({ ...row, deleteRootCard: true });
+      else if (movementRegister) setDeleteItem(row);
+    }, [movementRegister, rootRegister]),
     canDeleteSelection: useCallback(() => canDeleteSelection, [canDeleteSelection]),
   });
 
@@ -409,11 +478,7 @@ export default function BinManagePage() {
       [
         "Doc No",
         "id",
-        (v) => (
-          <span className="font-mono font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 border border-indigo-100 text-[10px] tabular-nums">
-            {v != null ? `#${v}` : "—"}
-          </span>
-        ),
+        (v) => mono(v != null ? String(v) : null),
         { width: "80px", fixed: true, copyValue: (r) => (r?.id != null ? String(r.id) : "") },
       ],
       [
@@ -476,9 +541,9 @@ export default function BinManagePage() {
         (v) => (
           <span
             className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
-              v === "Vacant"
+              v === "Vacant" || v === "Inactive"
                 ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-                : v === "Occupied"
+                : v === "Occupied" || v === "Active" || v === "Awaiting qty"
                   ? "bg-amber-50 text-amber-800 border-amber-200"
                   : "bg-slate-50 text-slate-700 border-slate-200"
             }`}
@@ -486,7 +551,7 @@ export default function BinManagePage() {
             {v || "—"}
           </span>
         ),
-        { width: "120px" },
+        { width: "130px", copyValue: (r) => r.status || "" },
       ],
       [
         "Job Card",
@@ -500,7 +565,7 @@ export default function BinManagePage() {
         { width: "160px", copyValue: (r) => r?.jc || "All" },
       ],
       [
-        "Bins",
+        binReport ? "Bins" : "Root Cards",
         "count",
         (v) => (
           <span className="font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 border border-indigo-100 text-[11px] tabular-nums">
@@ -510,27 +575,28 @@ export default function BinManagePage() {
         { width: "90px" },
       ],
     ],
-    []
+    [binReport]
   );
 
   const binsHeaders = useMemo(
     () => [
-      ["Bin", "code", (v) => mono(v), { width: "140px", copyValue: (r) => r.code || "" }],
+      ["Root Card", "rootcode", (v) => mono(v), { width: "170px", copyValue: (r) => r.rootcode || "" }],
+      ["Bin", "code", (v) => mono(v), { width: "120px", copyValue: (r) => r.code || "" }],
       [
         "Status",
-        "occupied",
-        (v, row) => (
+        "rootstatus",
+        (v) => (
           <span
             className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
-              row?.pending || v
+              v === "Active" || v === "Awaiting qty"
                 ? "bg-amber-50 text-amber-800 border-amber-200"
                 : "bg-emerald-50 text-emerald-700 border-emerald-100"
             }`}
           >
-            {row?.pending ? "Awaiting qty" : v ? "Occupied" : "Vacant"}
+            {v || "—"}
           </span>
         ),
-        { width: "100px" },
+        { width: "130px", copyValue: (r) => r?.rootstatus || "" },
       ],
       [
         "Job Card",
@@ -538,8 +604,11 @@ export default function BinManagePage() {
         (v) => <span className="font-mono font-bold text-slate-800 text-[10px]">{v || "—"}</span>,
         { width: "120px" },
       ],
+      ["Machine", "machine_name", (v) => cell(v), { width: "110px", copyValue: (r) => r.machine_name || "" }],
+      ["MRN UID", "rm_code", (v) => mono(v), { width: "130px", copyValue: (r) => r.rm_code || "" }],
+      ["Lot", "lot", (v) => cell(v), { width: "70px", copyValue: (r) => (r.lot != null ? String(r.lot) : "") }],
       ["Item Code", "item_code", (v) => mono(v), { width: "120px", copyValue: (r) => r.item_code || "" }],
-      // later: Entry Type + Ref
+      ["Entry Type", "entrytype", (v) => cell(v ? binLiveEntryTypeLabel(v) : null), { width: "100px", copyValue: (r) => r?.entrytype ? binLiveEntryTypeLabel(r.entrytype) : "" }],
       [
         "Qty",
         "qty",
@@ -603,35 +672,77 @@ export default function BinManagePage() {
     []
   );
 
-  const headers = reportSummaryView ? summaryHeaders : reportBinsView || pending ? binsHeaders : registerHeaders;
+  // By Bin report: original bin columns, with the current Root Card.
+  const reportBinHeaders = useMemo(() => {
+    const col = (label) => binsHeaders.find((h) => h[0] === label);
+    return [
+      col("Bin"),
+      col("Root Card"),
+      [
+        "Status",
+        "occupied",
+        (v) => (
+          <span
+            className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
+              v ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-emerald-50 text-emerald-700 border-emerald-100"
+            }`}
+          >
+            {v ? "Occupied" : "Vacant"}
+          </span>
+        ),
+        { width: "100px", copyValue: (r) => (r?.occupied ? "Occupied" : "Vacant") },
+      ],
+      col("Job Card"),
+      col("Item Code"),
+      col("Qty"),
+      col("Qty (kg)"),
+      col("Run Process"),
+      col("Next Process"),
+      col("Location"),
+    ];
+  }, [binsHeaders]);
+
+  const rootRegisterHeaders = useMemo(
+    () => [
+      // Root Card docno (prod_root_card.docno), shown first like in Movements.
+      registerHeaders[0],
+      ...binsHeaders,
+      ...auditPair("Created", "userc", "datec"),
+      ...auditPair("Updated", "usere", "datee", { hideUnlessNameKey: "usere" }),
+    ],
+    [binsHeaders, registerHeaders]
+  );
+  const headers = reportSummaryView ? summaryHeaders : reportBinsView ? reportBinHeaders : rootRegister ? rootRegisterHeaders : rootList ? binsHeaders : registerHeaders;
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
     moduleName: isReport
-      ? reportBinsView
-        ? "Bin Manage Pool"
-        : "Bin Manage Summary"
+      ? reportDetailsView
+        ? binReport ? "Material Handling Bins" : "Material Handling Root Cards"
+        : binReport ? "Material Handling Bin Summary" : "Material Handling Root Card Summary"
       : pending
-        ? "Bin Manage Pending"
-        : "Bin Manage Register",
+        ? "Material Handling Pending"
+        : "Material Handling Register",
     rows: filtered,
     headers,
   });
 
   const extraFilters = useMemo(() => {
-    const filters = [
+    // Register shows only its own filters; Pending and reports share the View selector.
+    const filters = pendingTab ? [
       {
         label: "View",
         key: "pageView",
-        value: pendingTab ? viewValue : "",
+        value: viewValue,
         preserveOrder: true,
         variant: "quick",
         options: [
           { label: "Pending", value: VIEW.PENDING },
-          { label: "Report", value: VIEW.REPORT },
+          { label: "Root Card Report", value: VIEW.REPORT },
+          { label: "Bin Report", value: VIEW.BIN },
         ],
       },
-    ];
-    if (!pendingTab) {
+    ] : [];
+    if (movementRegister) {
       filters.push({
         label: "Type",
         key: "registerType",
@@ -642,7 +753,7 @@ export default function BinManagePage() {
       });
     }
     return filters;
-  }, [pendingTab, viewValue, typeFilter]);
+  }, [pendingTab, movementRegister, viewValue, typeFilter]);
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -668,7 +779,24 @@ export default function BinManagePage() {
                   onChange={handleReportViewChange}
                   tabs={[
                     { id: REPORT_VIEWS.SUMMARY, label: "Summary", icon: List },
-                    { id: REPORT_VIEWS.BINS, label: "By Bin", icon: Layers },
+                    { id: REPORT_VIEWS.BINS, label: binReport ? "By Bin" : "Root Cards", icon: Layers },
+                  ]}
+                />
+              ) : !pendingTab ? (
+                <ImsSegmentedTabs
+                  className="mr-2"
+                  active={registerView}
+                  onChange={(next) => {
+                    if (next === registerView) return;
+                    loadSeqRef.current += 1;
+                    setRows([]);
+                    setSelected(null);
+                    setTempSearch("");
+                    setRegisterView(next);
+                  }}
+                  tabs={[
+                    { id: "roots", label: "Root Cards", icon: Layers },
+                    { id: "movements", label: "Movements", icon: List },
                   ]}
                 />
               ) : null
@@ -697,7 +825,35 @@ export default function BinManagePage() {
                   title="View selected row detail"
                   className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
                 />
-                {!isReport && !pendingTab && (
+                {pending && (
+                  <ActionButton
+                    module={MOD}
+                    action="add"
+                    variant="outline"
+                    label="Complete"
+                    icon={CheckCircle2}
+                    disabled={!canViewSelection || startOpen}
+                    record={null}
+                    onClick={() => selectedRow && setCompleteItem(selectedRow)}
+                    title="Complete selected Root Card"
+                    className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
+                  />
+                )}
+                {rootRegister && (
+                  <ActionButton
+                    module={MOD}
+                    action="view"
+                    variant="outline"
+                    label="Print"
+                    icon={Printer}
+                    disabled={!canViewSelection || startOpen || printing}
+                    record={null}
+                    onClick={() => void reprintRootCard()}
+                    title="Print selected Root Card"
+                    className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
+                  />
+                )}
+                {(rootRegister || movementRegister) && (
                   <ActionButton
                     module={MOD}
                     action="edit"
@@ -707,11 +863,11 @@ export default function BinManagePage() {
                     disabled={!canEditSelection}
                     record={selectedRow}
                     onClick={() => openEdit(selectedRow)}
-                    title="Edit selected register"
+                    title={rootRegister ? "Edit selected Root Card" : "Edit selected register"}
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
                   />
                 )}
-                {!isReport && !pendingTab && (
+                {(rootRegister || movementRegister) && (
                   <ActionButton
                     module={MOD}
                     action="delete"
@@ -719,8 +875,8 @@ export default function BinManagePage() {
                     label="Delete"
                     icon={Trash2}
                     disabled={!canDeleteSelection || startOpen}
-                    onClick={() => selectedRow && setDeleteItem(selectedRow)}
-                    title="Remove register entry"
+                    onClick={() => selectedRow && setDeleteItem(rootRegister ? { ...selectedRow, deleteRootCard: true } : selectedRow)}
+                    title={rootRegister ? "Permanently delete selected Root Card" : "Remove register entry"}
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4`}
                   />
                 )}
@@ -731,7 +887,7 @@ export default function BinManagePage() {
                     onClick={() => openBinsForRow(selectedRow)}
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 flex items-center gap-1.5`}
                   >
-                    <Layers size={14} /> View Bins
+                    <Layers size={14} /> {binReport ? "View Bins" : "View Root Cards"}
                   </button>
                 ) : null}
 
@@ -757,26 +913,11 @@ export default function BinManagePage() {
               />
             }
           />
-
-          {reportBinsView && reportFilter ? (
-            <div className="flex items-center justify-between px-3 py-1.5 bg-amber-50 border border-amber-200">
-              <span className="text-[10px] font-bold text-amber-800 uppercase">
-                {reportFilter.label} — {filtered.length} bin{filtered.length === 1 ? "" : "s"}
-              </span>
-              <button
-                type="button"
-                onClick={() => setReportFilter(null)}
-                className="text-amber-600 hover:text-amber-900 flex items-center gap-1 font-bold text-[10px] uppercase"
-              >
-                <X size={14} /> Show all bins
-              </button>
-            </div>
-          ) : null}
         </ListPageToolbar>
 
         <ListPageFilterStrip>
           <DateRangeFilter
-            key={`${tab}-${pendingFilter}-${fromDate}-${toDate}`}
+            key={`${tab}-${registerView}-${pendingFilter}-${fromDate}-${toDate}`}
             showDate={!pendingTab}
             fromDate={!pendingTab ? fromDate || "" : ""}
             toDate={!pendingTab ? toDate || "" : ""}
@@ -791,6 +932,7 @@ export default function BinManagePage() {
             onReset={handleSearchReset}
             onApply={(data) => {
               if (pendingTab) return;
+              setSelected(null);
               setFromDate(String(data?.fromDate || "").slice(0, 10));
               setToDate(String(data?.toDate || "").slice(0, 10));
             }}
@@ -804,9 +946,9 @@ export default function BinManagePage() {
             searchPlaceholder={
               reportSummaryView
                 ? "Status, JC…"
-                : reportBinsView || pending
-                  ? "Bin code, JC…"
-                  : "Bin, JC, type, remark…"
+                : rootList || reportBinsView
+                  ? "Root Card, bin, JC…"
+                  : "Root Card, bin, JC, type, remark…"
             }
             searchLabel="Quick Search"
           />
@@ -814,7 +956,7 @@ export default function BinManagePage() {
 
         <div className="flex-1 min-h-0 h-0 relative bg-white flex flex-col overflow-hidden isolate z-0">
           <DataTable
-            key={`${tab}-${pendingFilter}-${reportView}-${reportFilter?.label || "all"}-${viewMode}`}
+            key={`${tab}-${registerView}-${pendingFilter}-${reportView}-${reportFilter?.label || "all"}-${viewMode}`}
             headers={headers}
             data={filtered}
             loading={loading}
@@ -822,6 +964,15 @@ export default function BinManagePage() {
             selectedId={selected}
             onSelect={setSelected}
             getRowId={(r) => String(r.id)}
+            // Pending: green = bin attached; red = no bin.
+            getRowClassName={
+              pending
+                ? (r) =>
+                    r.binid
+                      ? "[&_td]:!bg-emerald-50/70 [&_td:first-child]:!shadow-[inset_3px_0_0_0_#10b981]"
+                      : "[&_td]:!bg-rose-50/70 [&_td:first-child]:!shadow-[inset_3px_0_0_0_#f43f5e]"
+                : undefined
+            }
             allowCopy
             sortKey={sort.sortKey}
             sortDir={sort.sortDir}
@@ -831,13 +982,15 @@ export default function BinManagePage() {
               else openView(row);
             }}
             emptyMessage={
-              reportSummaryView
-                ? "No bin pool data."
-                : reportBinsView
-                  ? "No bins in this pool."
+              reportBinsView
+                ? "No bins found."
+                : reportSummaryView
+                ? binReport ? "No bin data." : "No Root Card data."
+                : rootRegister
+                  ? "No Root Cards found."
                   : pending
-                    ? "No bins awaiting qty."
-                    : "No bin movements yet."
+                    ? "No Root Cards awaiting qty."
+                    : "No material movements yet."
             }
             {...tableHotkeyProps}
           />
@@ -847,13 +1000,28 @@ export default function BinManagePage() {
           shown={filtered.length}
           total={reportSummaryView ? summaryRows.length : rows.length}
           noun={
-            reportSummaryView
+            reportBinsView
+              ? "bins"
+              : reportSummaryView
               ? "summary rows"
-              : reportBinsView
-                ? "bins"
+              : reportDetailsView || rootRegister
+                ? "Root Cards"
                 : pending
-                  ? "pending bins"
+                  ? "pending Root Cards"
                   : "register rows"
+          }
+          centerContent={pending ? <ListFooterColorLegend items={PENDING_COLOR_LEGEND} compact scrollStrip /> : null}
+          // Show the summary drill-down filter in the footer, as in IMS lists.
+          contextHint={
+            reportDetailsView && reportFilter ? (
+              <ListPageFooterContextStrip
+                tone="cyan"
+                onClear={() => setReportFilter(null)}
+                clearLabel={binReport ? "Show all bins" : "Show all Root Cards"}
+              >
+                {reportFilter.label}
+              </ListPageFooterContextStrip>
+            ) : null
           }
           selected={selected}
           selectedRecord={selectedRow}
@@ -871,6 +1039,7 @@ export default function BinManagePage() {
           setEditItem(null);
           setViewOnly(false);
         }}
+        onCreated={load}
         onDone={() => {
           toast.success(editItem?.id ? "Updated successfully." : "Saved successfully.");
           setEditItem(null);
@@ -894,6 +1063,38 @@ export default function BinManagePage() {
         onClose={() => setViewItem(null)}
       />
 
+      {editRootId != null && (
+        <RootCardScanModal
+          open
+          editId={editRootId}
+          onClose={() => setEditRootId(null)}
+          onUpdated={() => {
+            setEditRootId(null);
+            void load();
+          }}
+        />
+      )}
+
+      {completeItem ? (
+        <DeleteModal
+          item={completeItem}
+          onClose={() => setCompleteItem(null)}
+          onSuccess={() => {
+            setCompleteItem(null);
+            setSelected(null);
+            load();
+          }}
+          service={ROOT_CARD_COMPLETE_SERVICE}
+          entityLabel="Root Card"
+          title="Complete Root Card"
+          tone="complete"
+          confirmButtonLabel="Complete"
+          confirmPrompt={`Complete Root Card "${completeItem.rootcode}"?`}
+          warningMessage="The Root Card will move out of Pending and remain in the Register. Its attached bin will be freed."
+          successMessage="Root Card completed."
+        />
+      ) : null}
+
       {deleteItem ? (
         <DeleteModal
           item={deleteItem}
@@ -903,11 +1104,13 @@ export default function BinManagePage() {
             setSelected(null);
             load();
           }}
-          service={binManageService}
-          entityLabel="Bin register"
+          service={deleteItem.deleteRootCard ? ROOT_CARD_DELETE_SERVICE : binManageService}
+          entityLabel={deleteItem.deleteRootCard ? "Root Card" : "Material Handling register"}
           idKey="id"
-          titleKey="end_bin"
-          warningMessage="Removes the register log. Setup assign (qty 0) also clears the JC stamp on the bin when no other setup remains. Qty moves are not reversed."
+          titleKey={deleteItem.deleteRootCard ? "rootcode" : "end_bin"}
+          warningMessage={deleteItem.deleteRootCard
+            ? "This permanently deletes the Root Card and frees its attached bin. This action cannot be undone."
+            : "Removes the register log. Setup assign (qty 0) also clears the JC stamp on the bin when no other setup remains. Qty moves are not reversed."}
           moduleSlug={MOD}
         />
       ) : null}

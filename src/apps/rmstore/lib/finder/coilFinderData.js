@@ -149,6 +149,7 @@ export function buildCoilDetailRows(coil) {
           ["FG Description", coil.fg_item_desc],
         ]),
     ["RM Spec", coil.rm_spec_code || coil.rm_spec_label],
+    ["Total Qty", coil.tqty],
     ["Qty", coil.qty],
     ["Bill Number", coil.bill_no],
     ["Bill Date", coil.bill_dt ? formatDocDate(coil.bill_dt) : null],

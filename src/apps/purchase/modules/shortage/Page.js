@@ -3,7 +3,7 @@
 import { useState, useCallback, useMemo, useEffect, useDeferredValue } from "react";
 import { AlertTriangle, RefreshCcw } from "lucide-react";
 import AppListFooter, { ListFooterColorLegend, ListPageFooterContextStrip } from "@/ui/common/list/listPageFooter";
-import { CURRENT_MONTH_LEGEND, OLD_MONTH_LEGEND, OLD_MONTH_TONE, isOldMonthRow, placeOldMonthRows } from "@/apps/ims/modules/shortage/shortageStatus";
+import { CURRENT_MONTH_LEGEND, PENDING_LEGEND, PENDING_TONE, isOldMonthRow } from "@/apps/ims/modules/shortage/shortageStatus";
 import { imsSelectionLabel } from "@/apps/ims/lib/imsSelectionLabel";
 import { toast } from "react-toastify";
 import dayjs from "dayjs";
@@ -238,8 +238,7 @@ export default function ShortagePage() {
       getParts: shortageMasterSearchParts,
       skipSort: true,
     });
-    // Old pending at OLD_MONTH_POSITION (top / bottom), then the chosen sort
-    return placeOldMonthRows(sortRowsByKey(data, params.sortKey || "year_month", params.sortDir || "desc"), isOldMonthRow);
+    return sortRowsByKey(data, params.sortKey || "year_month", params.sortDir || "desc");
   }, [masterRows, deferredSearch, params.sortKey, params.sortDir]);
 
   const masterItems = useMemo(
@@ -261,8 +260,7 @@ export default function ShortagePage() {
       getParts: shortageItemWiseSearchParts,
       skipSort: true,
     });
-    // Old pending at OLD_MONTH_POSITION (top / bottom), then the chosen sort
-    return placeOldMonthRows(sortRowsByKey(data, params.sortKey || "id", params.sortDir || "desc"), isOldMonthRow);
+    return sortRowsByKey(data, params.sortKey || "id", params.sortDir || "desc");
   }, [allRows, itemWiseItemdcodeFilter, params.fromDate, params.toDate, deferredSearch, params.sortKey, params.sortDir]);
 
   const [itemDisplayLimit, setItemDisplayLimit] = useState(100);
@@ -470,7 +468,7 @@ export default function ShortagePage() {
             selectedId={isMasterTab ? null : selected}
             onSelect={isMasterTab ? undefined : setSelected}
             getRowId={(row) => row.id}
-            getRowClassName={(row) => (isOldMonthRow(row) ? OLD_MONTH_TONE : "")} // server flag old_month → violet
+            getRowClassName={(row) => (isOldMonthRow(row) ? PENDING_TONE : "")} // Earlier month, still open → Pending color
             onLoadMore={handleLoadMore}
             hasMore={tableRows.length < tableTotal}
             totalItems={tableTotal}
@@ -488,7 +486,7 @@ export default function ShortagePage() {
           noun={isMasterTab ? "Items" : "Shortage Records"}
           searchHint={isMasterTab ? "Master aggregate" : "Entry snapshot"}
           contextHint={shortageFooterContext}
-          centerContent={<ListFooterColorLegend items={[OLD_MONTH_LEGEND, CURRENT_MONTH_LEGEND]} compact scrollStrip />}
+          centerContent={<ListFooterColorLegend items={[PENDING_LEGEND, CURRENT_MONTH_LEGEND]} compact scrollStrip />}
           selected={isMasterTab ? null : selected}
           selectedRecord={selectedRecord}
           selectionLabel={imsSelectionLabel.shortage}

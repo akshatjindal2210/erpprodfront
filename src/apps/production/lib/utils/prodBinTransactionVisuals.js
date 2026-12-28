@@ -48,9 +48,9 @@ export function binTxSourceLabel(row) {
     return ref ? `Production Entry · #${ref}` : "Production Entry";
   }
   if (String(row?.type || "").toLowerCase() === BIN_TX_TYPES.DELETE) {
-    return ref ? `Bin Manage · delete #${ref}` : "Bin Manage · delete";
+    return ref ? `Material Handling · delete #${ref}` : "Material Handling · delete";
   }
-  return ref ? `Bin Manage · #${ref}` : "Bin Manage";
+  return ref ? `Material Handling · #${ref}` : "Bin Manage";
 }
 
 /** Legacy encoded notes (PE#…|action=apply|in=…|out=…) — hide; not user remarks. */

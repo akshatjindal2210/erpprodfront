@@ -1,7 +1,8 @@
 "use client";
 
-import { binLiveEntryTypeLabel, binLiveRefClass, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
+import { binLiveEntryTypeLabel, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
+import { FormLabel, OK_INPUT } from "@/ui/common/Constants";
 
 function hasVal(v) {
   return v != null && String(v).trim() !== "";
@@ -14,20 +15,6 @@ function qtyText(v) {
 function kgText(v) {
   return Number(v) > 0 ? `${Number(v)} kg` : "—";
 }
-
-/** One label / value cell in the field grid. */
-function Field({ label, value, mono = false, tone = "text-slate-800" }) {
-  return (
-    <div className="min-w-0">
-      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
-      <p className={`text-sm font-semibold truncate mt-0.5 ${mono ? "font-mono" : ""} ${tone}`} title={hasVal(value) ? String(value) : undefined}>
-        {hasVal(value) ? value : "—"}
-      </p>
-    </div>
-  );
-}
-
-const CARD = "rounded-xl border border-slate-200 bg-white px-4 py-3";
 
 /**
  * Register (prod_bin_transaction) / live bin detail — used by View drawer and Edit drawer.
@@ -42,36 +29,42 @@ export default function BinManageDetailPanel({ row, kind = "register", hideRemar
   const data = d?.data && typeof d.data === "object" ? d.data : {};
   const isLive = kind === "pending" || kind === "bins";
 
-  /* ---------- Live bin (Pending / Report → By Bin) ---------- */
+  /* ---------- Root Card / bin details — compact disabled fields used by IMS views ---------- */
   if (isLive) {
-    const status = d.pending ? "Awaiting qty" : d.occupied ? "Occupied" : "Vacant";
-    const statusTone =
-      d.pending || d.occupied
-        ? "bg-amber-50 text-amber-800 border-amber-200"
-        : "bg-emerald-50 text-emerald-700 border-emerald-100";
+    const status = d.rootstatus || (d.occupied ? "Occupied" : "Vacant");
+    const fields = [
+      ["Root Card", d.rootcode],
+      ["Bin", d.code],
+      ["Job Card", d.pjobcardno],
+      ["Item Code", d.item_code],
+      ["Machine", d.machine_name],
+      ["MRN UID", d.rm_code],
+      ["Lot", d.lot],
+      ["Status", status],
+      ["Qty", qtyText(d.qty)],
+      ["Qty (kg)", kgText(d.kg)],
+      ["Location", d.location_no],
+      ["Run Process", d.run_proc_name || d.run_proc],
+      ["Next Process", d.next_proc_name || d.next_proc],
+      ["Entry Type", d.entrytype ? binLiveEntryTypeLabel(d.entrytype) : null],
+      ["Ref", d.ref],
+    ];
     return (
-      <div className="space-y-3 pb-1">
-        <div className={`${CARD} flex items-center justify-between gap-3`}>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Bin</p>
-            <p className="font-mono text-xl font-black text-slate-900 truncate">{d.code || "—"}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-2">
+        {fields.map(([label, value]) => (
+          <div key={label} className={`min-w-0 space-y-1 ${label === "Root Card" ? "sm:col-span-2" : ""}`}>
+            <FormLabel>{label}</FormLabel>
+            <input
+              type="text"
+              aria-label={label}
+              readOnly
+              disabled
+              value={hasVal(value) ? String(value) : "—"}
+              title={hasVal(value) ? String(value) : undefined}
+              className={`${OK_INPUT} truncate disabled:bg-slate-50 disabled:text-slate-700 disabled:cursor-default`}
+            />
           </div>
-          <span className={`shrink-0 px-2 py-0.5 text-[10px] font-black uppercase border ${statusTone}`}>{status}</span>
-        </div>
-
-        <div className={`${CARD} grid grid-cols-2 gap-x-4 gap-y-3`}>
-          <Field label="Job Card" value={d.pjobcardno} mono />
-          <Field label="Item Code" value={d.item_code} mono />
-          <Field label="Qty" value={qtyText(d.qty)} tone="text-emerald-700" />
-          <Field label="Qty (kg)" value={kgText(d.kg)} tone="text-indigo-600" />
-          <Field label="Entry Type" value={d.entrytype ? binLiveEntryTypeLabel(d.entrytype) : null} />
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Ref</p>
-            <p className={`text-sm truncate mt-0.5 ${binLiveRefClass(d.entrytype)}`}>{d.ref || "—"}</p>
-          </div>
-          <Field label="Location" value={d.location_no} mono />
-          <Field label="Run / Next Process" value={[d.run_proc_name || d.run_proc, d.next_proc_name || d.next_proc].filter(hasVal).join(" → ") || null} />
-        </div>
+        ))}
       </div>
     );
   }

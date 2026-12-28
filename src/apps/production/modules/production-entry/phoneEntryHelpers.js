@@ -4,11 +4,10 @@ import { normalizeScanInput } from "@/apps/ims/lib/helpers/qrScan";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 
 /**
- * Bin scan from process stage → live tray / bin_flow (log → prod_bin_transaction_log):
- * - START → Output bin(s)  → end_bin (+OK assign)
- * - MID   → Input + Output → start_bin + end_bin (transfer)
- * - END   → Input bin(s)   → start_bin (−OK relieve)
- * UI names: Input = start_bin · Output = end_bin (multi allowed).
+ * Root Card mode for a process stage:
+ * START adds quantity to Output Root Cards.
+ * MID transfers quantity from Input to Output Root Cards.
+ * END relieves quantity from Input Root Cards.
  */
 export function binModeForStage(stage) {
   const s = Number(stage);
@@ -17,18 +16,18 @@ export function binModeForStage(stage) {
   return "transfer"; // MID (or unknown)
 }
 
-/** Short UI label for which bin(s) this stage needs. */
+/** Describes the Root Cards required by a mode. */
 export function binModeLabel(mode) {
-  if (mode === "assign") return "Output bin(s)";
-  if (mode === "relieve") return "Input bin(s)";
-  return "Input + Output bin(s)";
+  if (mode === "assign") return "Output Root Card";
+  if (mode === "relieve") return "Input Root Card";
+  return "Input and Output Root Cards";
 }
 
-/** Next scan field label. */
+/** Label of the Root Card field being scanned. */
 export function binScanFieldLabel(mode, target) {
-  if (mode === "assign") return "Output bin";
-  if (mode === "relieve") return "Input bin";
-  return target === "end_bin" ? "Output bin" : "Input bin";
+  if (mode === "assign") return "Output Root Card";
+  if (mode === "relieve") return "Input Root Card";
+  return target === "end_bin" ? "Output Root Card" : "Input Root Card";
 }
 
 /** Strip public machine QR URL → plain macno. */

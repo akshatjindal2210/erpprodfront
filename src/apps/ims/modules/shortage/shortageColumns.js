@@ -235,15 +235,11 @@ export function buildShortageItemWiseHeaders() {
 
 /* ── Reports › Primary Report (grouped by prime item, same columns as Maintain Job Card → New Shortage) ── */
 
-const primeIdsText = (row) => (row.shortage_ids || []).join(", ");
 const primeItemsText = (row) => (row.items || []).map((it) => `${it.item_code} (${Number(it.qty).toLocaleString()})`).join(", ");
 
 /** onDrillToItems(row) → opens Register with this prime item's entries (same as Report item code). */
 export function buildShortagePrimeHeaders({ onDrillToItems } = {}) {
   return [
-    ["Shortage ID", "shortage_ids", (_v, row) => (
-      <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={primeIdsText(row)}>{primeIdsText(row) || "—"}</span>
-    ), { width: "160px", sortable: false, copyValue: primeIdsText }],
     ["Prime Item", "prime_item_code", (v, row) => drillButton(
       v || "—",
       onDrillToItems ? () => onDrillToItems(row) : null,
@@ -263,6 +259,7 @@ export function buildShortagePrimeHeaders({ onDrillToItems } = {}) {
       </div>
     ), { width: "340px", sortable: false, copyValue: primeItemsText }],
     ["Description", "prime_item_desc", (v) => <span className="text-[10px] text-slate-500 italic truncate block">{v || "—"}</span>, { width: "220px" }],
+    ["Shortage ID", ...REPORT_SHORTAGE_NO_COL.slice(1)],
   ];
 }
 
@@ -277,8 +274,8 @@ const shortageNoText = (row) => (row.shortage_ids || []).join(", ");
 
 /** Shortage No column (all entry ids of the row). Example: "1049, 1330" */
 export const REPORT_SHORTAGE_NO_COL = ["Shortage No", "shortage_ids", (_v, row) => (
-  <span className="font-mono text-indigo-600 font-bold text-[11px] truncate block" title={shortageNoText(row)}>{shortageNoText(row) || "—"}</span>
-), { width: "140px", sortable: false, copyValue: shortageNoText }];
+  <span className="font-mono text-indigo-600 font-bold text-[11px] whitespace-normal break-words block">{shortageNoText(row) || "—"}</span>
+), { width: "220px", wrap: true, sortable: false, copyValue: shortageNoText }];
 
 /** Days since the last approval — red after 30 days. Example: approved 2 Dec, today 17 Dec → "15 days" · never approved → "—". */
 const ageText = (row) => (row.age_days == null ? "—" : `${row.age_days} days`);

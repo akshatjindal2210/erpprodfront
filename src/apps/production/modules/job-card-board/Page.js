@@ -652,12 +652,11 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const [pendingView, setPendingView] = useState(PENDING_VIEW.PENDING);
   const [registerOpened, setRegisterOpened] = useState(false);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
-  const pendingCountRef = useRef(0);
   /** Once user picks View, keep it until queue goes empty (then force Report). */
   const pendingViewUserPicked = useRef(false);
   const isPendingTab = pageTab === "pending";
   const isRegisterTab = pageTab === "register";
-  /** Hold/Extend approvals — Board Pending view only (not on Calendar). */
+  /** Hold/Extend/Complete approvals — Board Pending view only (not on Calendar). */
   const isExtendPendingView = isBoard && isPendingTab && pendingView === PENDING_VIEW.PENDING;
   /** Board Report grid, or Calendar Pending tab (always calendar). */
   const isBoardReportView = isPendingTab && (!isBoard || pendingView === PENDING_VIEW.REPORT);
@@ -673,7 +672,6 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     (n) => {
       if (!isBoard) return;
       const count = Math.max(0, Number(n) || 0);
-      pendingCountRef.current = count;
       if (count <= 0) {
         pendingViewUserPicked.current = false;
         setPendingView(PENDING_VIEW.REPORT);
@@ -687,10 +685,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   const onPendingViewChange = useCallback(
     (id) => {
       if (!isBoard) return;
-      if (id !== PENDING_VIEW.REPORT && pendingCountRef.current <= 0) {
-        setPendingView(PENDING_VIEW.REPORT);
-        return;
-      }
+      // Opening Pending reloads the queue and returns to Report when it is empty.
       pendingViewUserPicked.current = true;
       setPendingView(id === PENDING_VIEW.REPORT ? PENDING_VIEW.REPORT : PENDING_VIEW.PENDING);
     },
@@ -1315,8 +1310,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     const id = String(card.id);
     const prevCards = cards;
     const prevMachines = machines;
-    /** Hold without approve-on-save stays Running until Accept. */
-    const optimistic = status !== "Hold" || approve;
+    /** Hold without approve-on-save stays Running until Accept. Complete may also need approval. */
+    const optimistic = status !== "Complete" && (status !== "Hold" || approve);
     const nextCards = optimistic ? cards.map((c) => (String(c.id) === id ? { ...c, status } : c)) : cards;
     setBusyId(id);
     if (optimistic) {
@@ -1328,6 +1323,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       const res = await updatePlanLineStatus(card, statusApi, remark, { approve });
       if (status === "Hold" && (res?.pending || !approve)) {
         toast.info(res?.message || "Hold sent for approval.");
+      } else if (status === "Complete" && res?.pending) {
+        toast.info(res.message || "Complete sent for approval.");
       } else if (status === "Hold") {
         toast.success(res?.message || "Hold approved.");
       } else if (status === "Complete") {

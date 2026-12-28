@@ -243,7 +243,7 @@ export default function AppActivityLogPage({ appType, moduleSlug, moduleName = "
       "log_data",
       (v, row) => {
         const mod = String(row.module || row.entity || "").toLowerCase();
-        const isEntryLog = mod === "entry" || mod === "production_entry";
+        const isEntryLog = mod === "entry" || mod === "production_entry" || mod === "production_bin_manage";
         const isOpen = expandedLogId === row.id;
 
         if (isEntryLog) {

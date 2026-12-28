@@ -186,7 +186,7 @@ export default function BinTransactionLogPage() {
         options: [
           { label: "All sources", value: "" },
           { label: "Production Entry", value: BIN_TX_SOURCES.PRODUCTION_ENTRY },
-          { label: "Bin Manage", value: BIN_TX_SOURCES.BIN_MANAGE },
+          { label: "Material Handling", value: BIN_TX_SOURCES.BIN_MANAGE },
         ],
       },
     ],

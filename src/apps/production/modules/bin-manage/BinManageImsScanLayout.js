@@ -1,8 +1,9 @@
 "use client";
 
-import { CameraOff, Inbox, Loader2, MapPin, Package, QrCode, ScanLine, Trash2 } from "lucide-react";
-import LaserScanField from "@/ui/common/scan/LaserScanField";
-import ScanEnterInput from "@/ui/common/scan/ScanEnterInput";
+import { Inbox, Loader2, MapPin, Package, Trash2 } from "lucide-react";
+import SmartSelectInput from "@/ui/common/forms/SmartSelectInput";
+import { useInputSettings } from "@/platform/hooks/input/useInputSettings";
+import { rootCardMeta as binMeta } from "@/apps/production/lib/helpers/binManageHelper";
 import QrScannerOverlay from "@/ui/common/scan/QrScannerOverlay";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 
@@ -49,15 +50,6 @@ const ACCENT = {
   },
 };
 
-function binMeta(bin) {
-  if (!bin) return null;
-  const parts = [];
-  if (bin.pjobcardno) parts.push(`JC ${bin.pjobcardno}`);
-  if (bin.qty != null && Number(bin.qty) > 0) parts.push(`Qty ${Number(bin.qty)}`);
-  if (bin.location_no) parts.push(`Loc ${bin.location_no}`);
-  return parts.length ? parts.join(" · ") : null;
-}
-
 /**
  * One slot card (From / To) — same as Manage Tray Reassign.
  * state: "done" (value scanned) | "active" (scan now) | "waiting" (next)
@@ -93,7 +85,7 @@ function SlotCard({ label, Icon, state, value, meta, emptyText, onClear, saving,
       {state === "done" ? (
         <>
           <p className="text-base font-bold font-mono text-slate-900 truncate">{value || "—"}</p>
-          {meta ? <p className="text-[11px] text-slate-600 mt-0.5 truncate">{meta}</p> : null}
+          {meta ? <p className="text-[11px] text-slate-600 mt-0.5 break-words">{meta}</p> : null}
         </>
       ) : (
         <p className={`text-[11px] ${state === "active" ? "text-slate-600" : "text-slate-400"}`}>{emptyText}</p>
@@ -126,13 +118,10 @@ export default function BinManageImsScanLayout({
   addTransferLine,
   showScanRow,
   scanPrompt,
-  showLaser,
-  keyboardType,
-  showPhoneQr,
   open,
   hydrating,
   processScan,
-  inputRef,
+  fetchOptions,
   cameraOn,
   setCameraOn,
   prepareQrScanSession,
@@ -145,7 +134,8 @@ export default function BinManageImsScanLayout({
   remark,
   setRemark,
 }) {
-  const accent = ACCENT[action] || ACCENT.transfer;
+  const input = useInputSettings({ enabled: open });
+  const accent = ACCENT[action] || (action === "complete" ? ACCENT.relieve : ACCENT.transfer);
   const HeroIcon = hero.Icon || Package;
   const busy = scanning || saving;
   const queueTitle = action === "location" || action === "transfer" ? `Linked (${lines.length})` : `Queued (${lines.length})`;
@@ -159,12 +149,12 @@ export default function BinManageImsScanLayout({
     slots = (
       <div className="shrink-0 grid grid-cols-2 gap-2.5">
         <SlotCard
-          label="Bin"
+          label="Root Card"
           Icon={Package}
           state={binDone ? "done" : "active"}
           value={binLive?.code}
           meta={binMeta(binLive)}
-          emptyText="Scan bin first"
+          emptyText="Scan Root Card first"
           saving={saving}
           accent={accent}
           onClear={() => {
@@ -177,7 +167,7 @@ export default function BinManageImsScanLayout({
           Icon={MapPin}
           state={locationLive?.location_id ? "done" : binDone ? "active" : "waiting"}
           value={locationLive?.location_no}
-          emptyText={binDone ? `Scan location for ${binLive.code}` : "Scan bin first"}
+          emptyText={binDone ? `Scan location for ${binLive.code}` : "Scan Root Card first"}
           saving={saving}
           accent={accent}
           onClear={() => setLocationLive(null)}
@@ -190,12 +180,12 @@ export default function BinManageImsScanLayout({
     slots = (
       <div className="shrink-0 grid grid-cols-2 gap-2.5">
         <SlotCard
-          label="From bin"
+          label="From Root Card"
           Icon={Package}
           state={fromDone ? "done" : "active"}
           value={fromLive?.code}
           meta={binMeta(fromLive)}
-          emptyText="Scan start bin"
+          emptyText="Scan Root Card"
           saving={saving}
           accent={accent}
           onClear={() => {
@@ -205,12 +195,12 @@ export default function BinManageImsScanLayout({
           }}
         />
         <SlotCard
-          label="To bin"
+          label="To Root Card / Bin"
           Icon={Package}
           state={toDone ? "done" : fromDone ? "active" : "waiting"}
           value={binLive?.code}
           meta={binMeta(binLive)}
-          emptyText={fromDone ? `Move ${fromLive.code} → scan end bin` : "Scan start bin first"}
+          emptyText={fromDone ? `Move ${fromLive.code} → scan Root Card or bin` : "Scan Root Card first"}
           saving={saving}
           accent={accent}
           onClear={() => {
@@ -249,62 +239,31 @@ export default function BinManageImsScanLayout({
 
       {/* Scan field */}
       {showScanRow ? (
-        <div className="shrink-0 flex items-end gap-2">
-          <div className="flex-1 space-y-1.5">
-            <label className="text-xs font-medium text-slate-600 ml-0.5 block">{scanPrompt || "Code"}</label>
-            {showLaser && (
-              <LaserScanField
-                active={open && showLaser && !saving && !hydrating}
-                onScanned={(v) => void processScan(v)}
-                keyboardInputRef={inputRef}
-                requireArmButton={false}
-              />
-            )}
-            {keyboardType && (
-              <div className="relative">
-                {scanning ? (
-                  <Loader2 size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 animate-spin ${accent.scanIcon}`} />
-                ) : (
-                  <ScanLine size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${accent.scanIcon}`} />
-                )}
-                <ScanEnterInput
-                  key={`${action}-${scanPrompt}`}
-                  ref={inputRef}
-                  placeholder={`Scan or type ${String(scanPrompt || "code").toLowerCase()}`}
-                  onEnter={(v) => void processScan(v)}
-                  className={`w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 ${accent.focus}`}
-                />
-              </div>
-            )}
-            {!showLaser && !keyboardType && <p className="text-xs text-slate-500">Enable scanner in Settings.</p>}
-          </div>
-          {showPhoneQr ? (
-            <button
-              type="button"
-              disabled={saving || hydrating}
-              onClick={() => {
-                if (cameraOn) {
-                  setCameraOn(false);
-                  return;
-                }
-                void (async () => {
-                  const prep = await prepareQrScanSession();
-                  if (!prep.cameraOk) {
-                    toast.error(prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA);
-                    return;
-                  }
-                  setCameraOn(true);
-                })();
-              }}
-              className={`w-12 h-11 shrink-0 rounded-xl border flex items-center justify-center disabled:opacity-40 ${
-                cameraOn ? "bg-rose-50 border-rose-200 text-rose-600" : accent.cam
-              }`}
-              title="Camera QR"
-            >
-              {cameraOn ? <CameraOff size={20} /> : <QrCode size={20} />}
-            </button>
-          ) : null}
-        </div>
+        <SmartSelectInput
+          key={`${action}-${scanPrompt}`}
+          className="shrink-0"
+          label={scanPrompt || "Code"}
+          disabled={saving || hydrating}
+          scanning={scanning}
+          placeholder={`${input.enableDropdown ? "Select, scan or type" : "Scan or type"} ${String(scanPrompt || "code").toLowerCase()}`}
+          enableDropdown={input.enableDropdown}
+          enableType={input.enableType}
+          enableLaser={input.enableLaser}
+          enableQr={input.enableQr}
+          laserActive={open && input.enableLaser}
+          qrOn={cameraOn}
+          onToggleQr={() => {
+            if (cameraOn) return setCameraOn(false);
+            void prepareQrScanSession().then((prep) => {
+              if (prep.cameraOk) setCameraOn(true);
+              else toast.error(prep.cameraDenied ? SCAN_SNACK_MSG.CAMERA_DENIED : SCAN_SNACK_MSG.CAMERA);
+            });
+          }}
+          fetchService={fetchOptions}
+          getByIdService={async (id) => ({ id, label: String(id) })}
+          onSelect={(id) => id && void processScan(id)}
+          onEnterCode={(v) => void processScan(v)}
+        />
       ) : null}
 
       <QrScannerOverlay
@@ -391,11 +350,15 @@ export default function BinManageImsScanLayout({
                 <Package size={22} className="mx-auto text-slate-200 mb-2" />
               )}
               <p className="text-[11px] text-slate-400">
-                {action === "relieve"
-                  ? "No bins yet — scan bins to relieve"
+                {action === "handover"
+                  ? "No Root Cards yet — scan Root Cards to hand over"
+                  : action === "complete"
+                  ? "No Root Cards yet — scan Root Cards to complete"
+                  : action === "relieve"
+                  ? "No Root Cards yet — scan Root Cards to relieve"
                   : action === "location"
-                    ? "No links yet — scan bin, then location"
-                    : "No moves yet — scan start bin, then end bin"}
+                    ? "No links yet — scan Root Card, then location"
+                    : "No moves yet — scan Root Card, then destination"}
               </p>
             </div>
           ) : (
@@ -426,7 +389,10 @@ export default function BinManageImsScanLayout({
                     ) : (
                       <>
                         <Package size={12} className={`shrink-0 ${accent.chip}`} />
-                        <span className="text-slate-800 truncate">{L.code || L.end_bin}</span>
+                        <span className="min-w-0">
+                          <span className="block text-slate-800 truncate">{L.code || L.end_bin}</span>
+                          {L.meta ? <span className="block font-sans text-[10px] font-medium text-slate-500">{L.meta}</span> : null}
+                        </span>
                       </>
                     )}
                   </div>

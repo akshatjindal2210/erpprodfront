@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Inbox, MapPin, Package, Split } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, FileText, Inbox, MapPin, Package, Split } from "lucide-react";
 import Drawer from "@/ui/primitives/Drawer";
+import RootCardScanModal from "@/apps/production/modules/production-entry/RootCardScanModal";
 import BinManageActionModal from "@/apps/production/modules/bin-manage/BinManageActionModal";
 
 const ACCENT = {
@@ -39,28 +40,52 @@ const OPTIONS = [
   //   hint: "Scan bin · Scan machine",
   // },
   {
+    id: "root_card",
+    title: "Generate Root Card",
+    description: "Create a Root Card with an optional bin.",
+    icon: FileText,
+    accent: "sky",
+    hint: "Machine · Job Card · RM · Bin",
+  },
+  {
     id: "transfer",
     title: "Transfer",
-    description: "Move qty between bins.",
+    description: "Move material between Root Cards or bins.",
     icon: ArrowRightLeft,
     accent: "indigo",
     hint: "Scan start · Scan end",
   },
   {
-    id: "relieve",
-    title: "Relieve",
-    description: "Clear bin qty.",
-    icon: Inbox,
-    accent: "emerald",
-    hint: "Scan bin",
-  },
-  {
     id: "location",
     title: "Location",
-    description: "Map bin to location.",
+    description: "Set Root Card location.",
     icon: MapPin,
     accent: "amber",
-    hint: "Scan bin · Scan location",
+    hint: "Scan Root Card · Scan location",
+  },
+  {
+    id: "relieve",
+    title: "Relieve",
+    description: "Clear Root Card qty.",
+    icon: Inbox,
+    accent: "emerald",
+    hint: "Scan Root Card",
+  },
+  {
+    id: "handover",
+    title: "Handover",
+    description: "Hand over to the next process, stage or machine.",
+    icon: Package,
+    accent: "sky",
+    hint: "Scan Root Card",
+  },
+  {
+    id: "complete",
+    title: "Complete",
+    description: "Complete Root Card and free its bin.",
+    icon: CheckCircle2,
+    accent: "emerald",
+    hint: "Scan Root Card",
   },
 ];
 
@@ -83,9 +108,9 @@ const TRANSFER_MODES = [
   },
 ];
 
-const TITLES = { assign: "Assign", transfer: "Transfer", relieve: "Relieve", location: "Location" };
+const TITLES = { assign: "Assign", transfer: "Transfer", relieve: "Relieve", location: "Location", handover: "Handover", complete: "Complete" };
 
-export default function BinManageStartModal({ open, onClose, onDone, editItem = null, readOnly = false }) {
+export default function BinManageStartModal({ open, onClose, onDone, onCreated, editItem = null, readOnly = false }) {
   const isEdit = Boolean(editItem?.id) && !readOnly;
   const isView = Boolean(editItem?.id) && readOnly;
   const [action, setAction] = useState(null);
@@ -121,6 +146,10 @@ export default function BinManageStartModal({ open, onClose, onDone, editItem = 
   }, [open, editItem?.id, editItem?.type, readOnly]);
 
   const close = () => onClose?.();
+
+  if (action === "root_card") {
+    return <RootCardScanModal open={open} onClose={close} onBack={() => setAction(null)} onUpdated={onCreated} />;
+  }
 
   const changeType = () => {
     setAction(null);

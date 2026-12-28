@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * Desktop: SearchableSelect — pick or type/Enter.
- * Phone: scan/type (Laser/QR).
- * Full-width rows only — Input before Target Qty, Output last. Hide if not needed.
+ * Input and Output Root Card selection for Production Entry.
+ * Desktop offers a dropdown or typed entry; phone uses a single scan field.
  */
 
 import { useCallback, useRef } from "react";
@@ -11,7 +10,7 @@ import { toast } from "react-toastify";
 import SmartSelectInput from "@/ui/common/forms/SmartSelectInput";
 import { useInputSettings } from "@/platform/hooks/input/useInputSettings";
 import { entryService } from "@/apps/production/lib/services/entry";
-import { assertBinFreeForJc, assertStartBinHasQty, assertTrayEligibleForPe } from "./entryBinLedger";
+import { assertBinFreeForJc, assertStartBinHasQty, assertTrayEligibleForPe, sameBin } from "./entryBinLedger";
 
 function qtyKg(gweight, qty) {
   const q = Number(qty);
@@ -41,8 +40,8 @@ function BinChipList({
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-2 py-1">
         <p className="min-w-0 truncate text-[9px] font-bold uppercase tracking-wide text-slate-400">
           {title}
-          {showQty && twoBins ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· type 1 → other auto</span> : null}
-          {showQty && oneBinLocked ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· = OK qty</span> : null}
+          {showQty && twoBins ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· the other quantity adjusts automatically</span> : null}
+          {showQty && oneBinLocked ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· equals OK qty</span> : null}
         </p>
         <div className="flex items-center gap-2 shrink-0">
           {showQty && onEqualSplit && bins.length > 2 ? (
@@ -51,7 +50,7 @@ function BinChipList({
               disabled={saving}
               onClick={onEqualSplit}
               className="text-[9px] font-bold uppercase text-indigo-600 disabled:opacity-40"
-              title="Split OK qty equally across bins"
+              title="Split the OK quantity evenly across Root Cards"
             >
               Split
             </button>
@@ -65,7 +64,7 @@ function BinChipList({
       </div>
       <div className="divide-y divide-slate-100">
         {bins.map((b, idx) => {
-          // live = tray stock; ok_qty = this entry share (editable). Don't show credited qty as stock.
+          // `live` is the current stock; `ok_qty` is the share of this entry.
           const stock = b.live != null ? Number(b.live) : Number(b.qty) || 0;
           const stockKg = b.kg != null ? Number(b.kg) : qtyKg(gweight, stock);
           const okKg = qtyKg(gweight, b.ok_qty);
@@ -75,7 +74,10 @@ function BinChipList({
               <span className="w-3.5 shrink-0 text-[9px] font-bold tabular-nums text-slate-400">{idx + 1}</span>
               <p className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold uppercase text-indigo-600">
                 {label}
-                {/* 1 bin locked: show like View — CODE  qty · kg */}
+                {b.bincode ? (
+                  <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">({b.bincode})</span>
+                ) : null}
+                {/* A single Root Card shows its fixed quantity. */}
                 {showQty && oneBinLocked && Number(b.ok_qty) > 0 ? (
                   <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
                     {b.ok_qty}
@@ -101,7 +103,7 @@ function BinChipList({
                     className={`h-7 w-[4.75rem] rounded border bg-white px-1.5 font-mono text-[11px] font-bold tabular-nums text-slate-800 outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-500/20 ${
                       mismatch ? "border-rose-400" : "border-slate-200"
                     }`}
-                    title={twoBins ? "Type qty — other bin auto-adjusts to OK" : "OK share for this bin"}
+                    title={twoBins ? "Enter a quantity; the other Root Card takes the remainder" : "Quantity for this Root Card"}
                   />
                   {okKg != null ? (
                     <span className="w-14 shrink-0 text-right text-[9px] font-semibold tabular-nums text-slate-400">{okKg} kg</span>
@@ -137,7 +139,7 @@ function BinFieldBlock({
   machine,
   run_proc,
   run_stage = null,
-  excludeIds,
+  exclude,
   saving,
   scanning,
   open,
@@ -153,11 +155,12 @@ function BinFieldBlock({
   onPick,
   onTypeEnter,
   gweight = null,
-  /** Phone: single scan row (`part="scan"`) — avoid duplicate QR on Input/Output blocks. */
+  /** Hidden on phone, which uses the shared scan field. */
   showPicker = true,
 }) {
-  const excludeRef = useRef(excludeIds);
-  excludeRef.current = excludeIds;
+  const excludeRef = useRef(exclude);
+  excludeRef.current = exclude;
+  const what = role === "output" ? "Root Card" : "Root Card or bin";
   const gweightRef = useRef(gweight);
   gweightRef.current = gweight;
 
@@ -174,21 +177,16 @@ function BinFieldBlock({
         limit: Math.min(80, Math.max(1, Number(limit) || 50)),
       });
       const raw = Array.isArray(res?.data) ? res.data : [];
-      const exclude = new Set((excludeRef.current || []).map((id) => Number(id)));
+      const taken = excludeRef.current || [];
       const gw = Number(gweightRef.current);
       const data = raw
-        .filter((r) => !exclude.has(Number(r.id)))
+        .filter((r) => !taken.some((b) => sameBin(b, r)))
         .map((r) => {
-          // Enrich dropdown kg from form gweight (API skips IMS for speed).
+          // Adds the weight from the item's unit weight.
           if (!(Number(r.qty) > 0) || !(gw > 0) || r.kg != null) return r;
           const kg = qtyKg(gw, r.qty);
           if (kg == null) return r;
-          const code = String(r.code || "").trim() || `BIN ${r.id}`;
-          return {
-            ...r,
-            kg,
-            label: r.group === "same_jc" ? `${code} · ${r.qty} · ${kg} kg` : r.label,
-          };
+          return { ...r, kg, label: `${r.label} · ${kg} kg` };
         });
       return { data, total: data.length };
     },
@@ -202,7 +200,7 @@ function BinFieldBlock({
           label={label}
           disabled={saving}
           scanning={scanning}
-          placeholder={inputSettings?.enableDropdown ? "Select, search, or type bin…" : "Scan or type bin…"}
+          placeholder={inputSettings?.enableDropdown ? `Select, search, or type ${what}…` : `Scan or type ${what}…`}
           enableDropdown={inputSettings?.enableDropdown}
           enableType={inputSettings?.enableType}
           enableLaser={inputSettings?.enableLaser}
@@ -239,7 +237,7 @@ function BinFieldBlock({
 
 /**
  * @param {"all"|"header"|"input"|"output"|"scan"} [part="all"]
- *   Split placement: header+input before Target Qty; output last; scan with active part.
+ *   The header and Input appear before the quantities; Output appears after them.
  */
 export default function EntryBinPickPanel({
   part = "all",
@@ -252,7 +250,6 @@ export default function EntryBinPickPanel({
   binMode,
   processLabel,
   binNeedLabel,
-  binScanLabel,
   phoneScanHint,
   phoneScanTarget,
   setPhoneScanTarget,
@@ -289,33 +286,20 @@ export default function EntryBinPickPanel({
   const okKg = qtyKg(gweight, entryOkQty);
   const binKg = qtyKg(gweight, binOkSum);
 
-  const pickInput = (bin) => {
-    if (!inputEnabled) return;
+  const pick = (role) => (bin) => {
+    const input = role === "input";
     try {
-      assertTrayEligibleForPe(bin, { jc, role: "input", run_proc, run_stage, prev_stage });
-      assertBinFreeForJc(bin, jc, "input");
-      assertStartBinHasQty(bin);
-      onAddInput(bin);
-      if (isTransfer) setPhoneScanTarget("end_bin");
+      assertTrayEligibleForPe(bin, { jc, role, run_proc, run_stage, prev_stage });
+      assertBinFreeForJc(bin, jc);
+      if (input) assertStartBinHasQty(bin);
+      (input ? onAddInput : onAddOutput)(bin);
+      if (isTransfer) setPhoneScanTarget(input ? "end_bin" : "start_bin");
     } catch (err) {
-      toast.error(err?.message || "Bin not free.");
+      toast.error(err?.message || "This Root Card cannot be used.");
     }
   };
 
-  const pickOutput = (bin) => {
-    if (!outputEnabled) return;
-    try {
-      assertTrayEligibleForPe(bin, { jc, role: "output", run_proc, run_stage, prev_stage });
-      assertBinFreeForJc(bin, jc, "output");
-      onAddOutput(bin);
-      if (isTransfer) setPhoneScanTarget("start_bin");
-    } catch (err) {
-      toast.error(err?.message || "Bin not free.");
-    }
-  };
-
-  const scanTargetEnabled =
-    phoneScanTarget === "end_bin" ? outputEnabled : phoneScanTarget !== "end_bin" ? inputEnabled : true;
+  const scanTargetEnabled = phoneScanTarget === "end_bin" ? outputEnabled : inputEnabled;
 
   if (!showHeader && !showInput && !showOutput && !showScan) return null;
 
@@ -330,7 +314,7 @@ export default function EntryBinPickPanel({
           </p>
           {showBinQtyInputs ? (
             <p className={`text-[11px] font-semibold ${binOkMismatch ? "text-rose-600" : "text-slate-800"}`}>
-              Bin {binOkSum}
+              Root Card {binOkSum}
               {binKg != null ? ` (${binKg} kg)` : ""} / OK {entryOkQty}
               {okKg != null ? ` (${okKg} kg)` : ""}
               {binOkMismatch ? " — must match" : " ✓"}
@@ -341,14 +325,14 @@ export default function EntryBinPickPanel({
 
       {showInput ? (
         <BinFieldBlock
-          label="Input bin"
+          label="Input Root Card"
           bins={inputBins}
           role="input"
           jc={jc}
           machine={machine}
           run_proc={run_proc}
           run_stage={run_stage}
-          excludeIds={inputBins.map((b) => b.id)}
+          exclude={inputBins}
           saving={saving}
           scanning={scanning}
           open={open}
@@ -362,7 +346,7 @@ export default function EntryBinPickPanel({
           onRemove={removeInputBin}
           onClear={clearInputBins}
           onEqualSplit={onEqualSplit}
-          onPick={pickInput}
+          onPick={pick("input")}
           onTypeEnter={(v) => onScanEnter(v, { forceTarget: "start_bin" })}
           showPicker={!isPhone}
         />
@@ -370,14 +354,14 @@ export default function EntryBinPickPanel({
 
       {showOutput ? (
         <BinFieldBlock
-          label="Output bin"
+          label="Output Root Card"
           bins={outputBins}
           role="output"
           jc={jc}
           machine={machine}
           run_proc={run_proc}
           run_stage={run_stage}
-          excludeIds={[...outputBins, ...inputBins].map((b) => b.id)}
+          exclude={[...outputBins, ...inputBins]}
           saving={saving}
           scanning={scanning}
           open={open}
@@ -391,7 +375,7 @@ export default function EntryBinPickPanel({
           onRemove={removeOutputBin}
           onClear={clearOutputBins}
           onEqualSplit={onEqualSplit}
-          onPick={pickOutput}
+          onPick={pick("output")}
           onTypeEnter={(v) => onScanEnter(v, { forceTarget: "end_bin" })}
           showPicker={!isPhone}
         />
@@ -402,7 +386,7 @@ export default function EntryBinPickPanel({
           <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
             Scan / type <span className="text-rose-500">*</span>
           </span>
-          {isTransfer && inputEnabled && outputEnabled && (part === "all" || part === "scan") ? (
+          {isTransfer && inputEnabled && outputEnabled ? (
             <div className="flex gap-2">
               <button
                 type="button"
@@ -428,7 +412,7 @@ export default function EntryBinPickPanel({
             label=""
             disabled={saving || !scanTargetEnabled}
             scanning={scanning}
-            placeholder={scanTargetEnabled ? phoneScanHint : "Complete previous bin first…"}
+            placeholder={scanTargetEnabled ? phoneScanHint : "Complete the previous step first…"}
             enableDropdown={false}
             enableType={inputSettings.enableType}
             enableLaser={inputSettings.enableLaser}

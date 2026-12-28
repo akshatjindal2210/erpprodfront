@@ -60,7 +60,7 @@ export default function PlanLineDrawer({ row, mode = "edit", onClose, onSaved })
     try {
       const res = await planService.update(row.plan_docno || row.id, { status });
       if (res?.success === false) throw new Error(res?.message);
-      toast.success(res?.message || "Plan line updated.");
+      (res?.pending ? toast.info : toast.success)(res?.message || "Plan line updated.");
       onSaved?.();
     } catch (err) {
       toast.error(err?.message || "Update failed.");

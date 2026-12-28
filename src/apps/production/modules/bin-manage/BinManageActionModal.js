@@ -6,12 +6,14 @@ import { toast } from "react-toastify";
 import { binManageService } from "@/apps/production/lib/services/binManage";
 import { productionLocationService } from "@/apps/production/lib/services/location";
 import { parseBinScanForApi } from "@/apps/production/lib/helpers/binHelper";
+import { rootCardMeta } from "@/apps/production/lib/helpers/binManageHelper";
 import { extractLocationNo } from "@/apps/ims/lib/helpers/qrScan";
 import { helperPerms } from "@/apps/ims/lib/helpers/helperPerms";
 import { processMasterService } from "@/apps/engineering/lib/services/processMaster";
 import { machineMasterService } from "@/apps/engineering/lib/services/machineMaster";
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { resolveMachineFromScan } from "@/apps/production/modules/production-entry/phoneEntryHelpers";
+import { isRootCardScan } from "@/apps/production/modules/production-entry/entryBinLedger";
 import { useDeviceScanSettings } from "@/platform/hooks/scan/useDeviceScanSettings";
 import { useHtml5QrScanner } from "@/platform/hooks/scan/useHtml5QrScanner";
 import { isLaserScanEnabled } from "@/platform/utils/device/deviceScanSettings";
@@ -24,6 +26,12 @@ import FormTextarea from "@/ui/common/forms/FormTextarea";
 
 const MOD = "production_bin_manage";
 const SCANNER_ID = "bin-manage-action-scanner";
+
+// Accept printed Root Card QR codes as well as existing bin scans.
+function parseHandlingScan(rawInput) {
+  const text = String(rawInput ?? "").trim();
+  return isRootCardScan(text) ? { normalizedRaw: text, lookupKey: text, valid: true } : parseBinScanForApi(rawInput);
+}
 
 /**
  * Process Master stage → bin_role (columns):
@@ -235,12 +243,12 @@ export default function BinManageActionModal({
       try {
         // 1) Bin first (always)
         if (!firstBin?.id) {
-          const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
-          if (!valid) throw new Error("Invalid bin scan.");
+          const { normalizedRaw, lookupKey, valid } = parseHandlingScan(rawInput);
+          if (!valid) throw new Error("Invalid scan. Scan a Root Card or bin.");
           const res = await binManageService.scan(lookupKey || normalizedRaw);
-          if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
+          if (res?.success === false) throw new Error(res?.message || "Scan failed.");
           const bin = res?.data;
-          if (!bin?.id) throw new Error("Bin not found. Use an active Production bin.");
+          if (!bin?.id) throw new Error("Root Card or bin not found.");
           const holdJc = String(bin.pjobcardno || "").trim();
           if (holdJc || bin.occupied) {
             throw new Error(`Bin ${bin.code} already assigned to JC ${holdJc || "—"}. Relieve or transfer first.`);
@@ -301,14 +309,14 @@ export default function BinManageActionModal({
           toast.info("Pair ready — Submit, or clear end bin to rescan.");
           return;
         }
-        const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
-        if (!valid) throw new Error("Invalid bin scan.");
+        const { normalizedRaw, lookupKey, valid } = parseHandlingScan(rawInput);
+        if (!valid) throw new Error("Invalid scan. Scan a Root Card or bin.");
         const res = await binManageService.scan(lookupKey || normalizedRaw);
-        if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
+        if (res?.success === false) throw new Error(res?.message || "Scan failed.");
         const bin = res?.data;
-        if (!bin?.id) throw new Error("Bin not found. Use an active Production bin.");
+        if (!bin?.id) throw new Error("Root Card or bin not found.");
         if (Number(bin.id) === Number(firstBin.id)) {
-          toast.error("End bin must be different from start bin.");
+          toast.error("Destination must be different from the source.");
           return;
         }
         const holdJc = String(bin.pjobcardno || "").trim();
@@ -393,22 +401,23 @@ export default function BinManageActionModal({
           return;
         }
 
-        const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
-        if (!valid) throw new Error("Invalid bin scan.");
+        const { normalizedRaw, lookupKey, valid } = parseHandlingScan(rawInput);
+        if (!valid) throw new Error("Invalid scan. Scan a Root Card or bin.");
         const res = await binManageService.scan(lookupKey || normalizedRaw);
-        if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
+        if (res?.success === false) throw new Error(res?.message || "Scan failed.");
         const bin = res?.data;
-        if (!bin?.id) throw new Error("Bin not found. Use an active Production bin.");
+        if (!bin?.id) throw new Error("Root Card or bin not found.");
 
-        // Relieve: each scan queues a bin (Receive-style)
-        if (action === "relieve") {
-          setLines((prev) => {
-            if (prev.some((L) => Number(L.end_bin) === Number(bin.id))) {
-              toast.info("Bin already queued.");
-              return prev;
-            }
-            return [...prev, { end_bin: Number(bin.id), code: bin.code }];
-          });
+        const toSide = action === "transfer" && fromLive?.id;
+        if (!bin.rootcode && !toSide) throw new Error(`Bin ${bin.code} has no Root Card.`);
+
+        // Relieve / Handover / Complete: each scan queues a Root Card (Receive-style)
+        if (action === "relieve" || action === "handover" || action === "complete") {
+          if (lines.some((L) => Number(L.end_bin) === Number(bin.id))) {
+            toast.info("This Root Card is already in the list.");
+            return;
+          }
+          setLines((prev) => [...prev, { end_bin: Number(bin.id), code: bin.code, meta: rootCardMeta(bin) }]);
           setBinLive(null);
           toast.success(`Queued ${bin.code}`);
           void playScanSuccessBeep();
@@ -422,9 +431,14 @@ export default function BinManageActionModal({
               ? "to"
               : scanWhich;
 
-        if (action === "transfer" && which === "to" && fromLive?.id && Number(bin.id) === Number(fromLive.id)) {
-          toast.error("End bin must be different from start bin.");
-          return;
+        if (action === "transfer" && which === "to" && fromLive?.id) {
+          if (Number(bin.id) === Number(fromLive.id)) throw new Error("Destination must be different from the source.");
+          if (bin.pjobcardno && bin.pjobcardno !== fromLive.pjobcardno) throw new Error(`${bin.code} belongs to job card ${bin.pjobcardno}.`);
+          if (!bin.rootcode && transferMode !== "full") throw new Error(`Bin ${bin.code} has no Root Card. Use Full transfer or scan another Root Card.`);
+          if (bin.rootcode && !(Number(fromLive.qty) > 0)) throw new Error(`${fromLive.code} has no quantity. Scan an empty bin to place it.`);
+        }
+        if (action === "transfer" && which === "from" && transferMode === "partial" && !(Number(bin.qty) > 0)) {
+          throw new Error(`${bin.code} has no quantity to transfer.`);
         }
 
         // Transfer: end scan → auto-add pair when Full (or Partial with qty)
@@ -462,7 +476,7 @@ export default function BinManageActionModal({
           if (action === "transfer") setScanWhich("from");
           if (action === "location") setLocationLive(null);
         }
-        toast.success(which === "from" ? `Start ${bin.code}` : `Bin ${bin.code}`);
+        toast.success(which === "from" ? `Start ${bin.code}` : bin.code);
         void playScanSuccessBeep();
       } catch (err) {
         toast.error(err?.message || "Scan failed");
@@ -479,14 +493,45 @@ export default function BinManageActionModal({
       action,
       transferMode,
       qty,
+      lines,
       fromLive?.id,
       fromLive?.code,
+      fromLive?.qty,
+      fromLive?.pjobcardno,
       binLive?.id,
       binLive?.code,
       locationLive?.location_id,
       scanWhich,
       resolveProductionLocation,
     ]
+  );
+
+  /** Dropdown choices for the current scan step, same input settings as Production Entry. */
+  const pickLocation = action === "location" && Boolean(binLive?.id) && !locationLive?.location_id;
+  const fromId = action === "transfer" ? Number(fromLive?.id) || 0 : 0;
+  const fromJc = fromLive?.pjobcardno;
+  const fetchOptions = useCallback(
+    async ({ search = "", page = 1, limit = 30 } = {}) => {
+      if (pickLocation) {
+        const res = await productionLocationService.getViews({ search, page, limit, ...PERMS });
+        const data = (res?.data || []).map((r) => ({ id: String(r.location_no || r.location_id), label: String(r.location_no || r.location_id) }));
+        return { ...res, data };
+      }
+      search = String(search).replace(/^.*[?&](?:route|root)_card=/i, "");
+      const res = await binManageService.getPending({ search, page, limit });
+      const taken = new Set(lines.map((L) => Number(L.end_bin)));
+      const data = (res?.data || [])
+        .filter((r) => (fromId
+          ? -r.id !== fromId && r.pjobcardno === fromJc
+          : !taken.has(-r.id) && !(action === "transfer" && transferMode === "partial" && !(r.qty > 0))))
+        .map((r) => ({ id: r.rootcode, label: `${r.rootcode} · ${rootCardMeta({ ...r, bincode: r.code })}` }));
+      if (fromId && transferMode === "full" && page === 1) {
+        const bins = await binManageService.reportBins({ byBin: true, pool: "vacant", search, limit });
+        data.push(...(bins?.data || []).map((b) => ({ id: b.code, label: `${b.code} · Empty bin` })));
+      }
+      return { ...res, data };
+    },
+    [PERMS, action, fromId, fromJc, lines, pickLocation, transferMode]
   );
 
   const processScan = useCallback(
@@ -546,7 +591,7 @@ export default function BinManageActionModal({
       return true;
     }
     if (action === "location") return lines.length > 0;
-    if (action === "relieve") return lines.length > 0;
+    if (action === "relieve" || action === "handover" || action === "complete") return lines.length > 0;
     if (action === "transfer") {
       if (lines.length > 0) return true;
       if (transferMode !== "partial" && transferMode !== "full") return false;
@@ -559,11 +604,15 @@ export default function BinManageActionModal({
 
   const addTransferLine = useCallback(() => {
     if (!fromLive?.id || !binLive?.id) {
-      toast.info("Scan start and end bin first.");
+      toast.info("Scan source and destination first.");
       return;
     }
     if (transferMode === "partial" && !(Number(qty) > 0)) {
       toast.info("Enter transfer qty.");
+      return;
+    }
+    if (transferMode === "partial" && Number(qty) > Number(fromLive.qty)) {
+      toast.error(`Only ${fromLive.qty} is available on ${fromLive.code}.`);
       return;
     }
     const line = {
@@ -626,6 +675,12 @@ export default function BinManageActionModal({
           mode: transferMode,
           remark: remark || null,
           lines: transferLines,
+        });
+      } else if (action === "handover" || action === "complete") {
+        res = await binManageService.batch({
+          type: action,
+          remark: remark || null,
+          lines: lines.map((L) => ({ end_bin: L.end_bin, code: L.code })),
         });
       } else if (action === "relieve") {
         res = await binManageService.batch({
@@ -732,17 +787,23 @@ export default function BinManageActionModal({
     }
     if (action === "location") {
       if (binLive?.id && !locationLive?.location_id) {
-        return { title: "Scan location", sub: `Bin ${binLive.code} → scan its location`, tone: "amber", Icon: MapPin };
+        return { title: "Scan location", sub: `${binLive.code} → scan its location`, tone: "amber", Icon: MapPin };
       }
-      return { title: "Scan bin", sub: "Scan bin, then location — repeat, then one submit.", tone: "amber", Icon: Package };
+      return { title: "Scan Root Card", sub: "Scan Root Card, then location — repeat, then one submit.", tone: "amber", Icon: Package };
     }
     if (action === "relieve") {
-      return { title: "Scan bins", sub: "Keep scanning bins to relieve, then one submit.", tone: "emerald", Icon: Inbox };
+      return { title: "Scan Root Cards", sub: "Keep scanning Root Cards to relieve, then one submit.", tone: "emerald", Icon: Inbox };
+    }
+    if (action === "handover") {
+      return { title: "Scan Root Cards", sub: "Scan Root Cards to hand over to the next process, stage or machine, then submit.", tone: "sky", Icon: Package };
+    }
+    if (action === "complete") {
+      return { title: "Scan Root Cards", sub: "Scan Root Cards to complete and free their bins, then submit.", tone: "emerald", Icon: Inbox };
     }
     if (action === "transfer") {
       if (!transferModeReady) return { title: "Partial or Full?", sub: "", tone: "indigo", Icon: ArrowRightLeft };
-      if (!fromLive?.id) return { title: "Scan start bin", sub: "Bin to move material from", tone: "indigo", Icon: Package };
-      if (!binLive?.id) return { title: "Scan end bin", sub: `From ${fromLive.code} → scan target bin`, tone: "indigo", Icon: ArrowRightLeft };
+      if (!fromLive?.id) return { title: "Scan Root Card", sub: "Root Card to move material from", tone: "indigo", Icon: Package };
+      if (!binLive?.id) return { title: "Scan destination", sub: `From ${fromLive.code} → scan Root Card or empty bin`, tone: "indigo", Icon: ArrowRightLeft };
       return { title: "Enter qty", sub: "Then Add pair, or Submit", tone: "indigo", Icon: ArrowRightLeft };
     }
     return { title: "Scan", sub: "", tone: "slate", Icon: Package };
@@ -757,12 +818,12 @@ export default function BinManageActionModal({
           ? "End bin"
           : null
     : action === "transfer" && !fromLive?.id
-      ? "Start bin"
+      ? "Root Card"
       : action === "transfer" && fromLive?.id && !binLive?.id
-        ? "End bin"
+        ? "Destination Root Card or bin"
         : action === "location" && binLive?.id && !locationLive?.location_id
           ? "Location"
-          : "Bin";
+          : "Root Card";
 
   const showScanRow =
     !hydrating &&
@@ -770,7 +831,7 @@ export default function BinManageActionModal({
     transferModeReady &&
     (isAssign
       ? Boolean(assignScanKind)
-      : action === "location" || action === "relieve"
+      : action === "location" || action === "relieve" || action === "handover" || action === "complete"
         ? true
         : action === "transfer"
           ? !fromLive?.id || !binLive?.id
@@ -880,13 +941,10 @@ export default function BinManageActionModal({
           addTransferLine={addTransferLine}
           showScanRow={showScanRow}
           scanPrompt={scanPrompt}
-          showLaser={showLaser}
-          keyboardType={keyboardType}
-          showPhoneQr={showPhoneQr}
           open={open}
           hydrating={hydrating}
           processScan={processScan}
-          inputRef={inputRef}
+          fetchOptions={fetchOptions}
           cameraOn={cameraOn}
           setCameraOn={setCameraOn}
           prepareQrScanSession={prepareQrScanSession}

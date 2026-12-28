@@ -301,6 +301,8 @@ export default function CoilFinderDrawer({ open, onClose, permissionModule = "rm
                     <p className={`text-[11px] mt-1 ${headerTone.meta}`}>
                       Heat <span className="font-mono font-semibold">{coilData.heat_no ?? "—"}</span>
                       <span className="mx-1 opacity-50">·</span>
+                      Total Qty <span className="font-semibold">{coilData.tqty ?? "—"}</span>
+                      <span className="mx-1 opacity-50">·</span>
                       Qty <span className="font-semibold">{coilData.qty ?? "—"}</span>
                     </p>
                     <div className={`mt-2 pt-2 border-t ${headerTone.divider} space-y-2.5`}>

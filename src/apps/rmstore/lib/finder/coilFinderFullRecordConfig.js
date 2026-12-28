@@ -24,6 +24,7 @@ export const coilFinderFullRecordFields = /** @type {CoilFinderFullRecordField[]
   { id: "mrn_uid", label: "MRN UID", show: true, value: (c) => c?.mrn_uid },
   { id: "mrn_dt", label: "MRN Date", show: true, value: (c) => (c?.mrn_dt ? formatDocDate(c.mrn_dt) : null) },
   { id: "heat_no", label: "Heat No", show: true, value: (c) => c?.heat_no },
+  { id: "tqty", label: "Total Qty", show: true, value: (c) => c?.tqty },
   { id: "qty", label: "Qty", show: true, value: (c) => c?.qty },
   { id: "item_code", label: "Item Code", show: true, value: (c) => c?.item_code },
   { id: "item_desc", label: "Description", show: true, value: (c) => c?.item_desc },

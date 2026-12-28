@@ -1,5 +1,7 @@
 export const BIN_MANAGE_TYPE_LABELS = {
   assign: "Assign",
+  handover: "Handover",
+  complete: "Complete",
   transfer: "Transfer",
   relieve: "Relieve",
   location: "Location",
@@ -7,12 +9,29 @@ export const BIN_MANAGE_TYPE_LABELS = {
 
 /** Live tray `entrytype` — where last qty/JC came from. */
 export const BIN_LIVE_ENTRY_LABELS = {
+  create: "Create",
+  handover: "Handover",
+  complete: "Complete",
   production: "Production",
   assign: "Assign",
   transfer: "Transfer",
   relieve: "Relieve",
   location: "Location",
+  closed: "Relieved",
 };
+
+/** Short details of a scanned Root Card. */
+export function rootCardMeta(bin) {
+  if (!bin) return null;
+  return [
+    bin.bincode ? `Bin ${bin.bincode}` : bin.rootcode ? "No bin" : null,
+    bin.pjobcardno,
+    bin.lot != null ? `Lot ${bin.lot}` : null,
+    Number(bin.qty) > 0 ? `Qty ${Number(bin.qty)}` : null,
+    bin.run_proc_name ? `${bin.run_proc_name} → ${bin.next_proc_name || "End"}` : null,
+    bin.location_no ? `Loc ${bin.location_no}` : null,
+  ].filter(Boolean).join(" · ") || null;
+}
 
 export function binManageTypeLabel(type) {
   const key = String(type ?? "").trim().toLowerCase();

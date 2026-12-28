@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * Pending tab — Hold + Extend awaiting authorize.
+ * Pending tab — Hold, Extend and Complete awaiting authorize.
  * Accept → board reflects · Reject → no change.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, CheckCircle, Loader2, MessageSquareQuote, Pause, RefreshCcw, Shield, Timer, XCircle } from "lucide-react";
+import { Activity, CheckCircle, Loader2, MessageSquareQuote, Pause, RefreshCcw, Shield, Square, Timer, XCircle } from "lucide-react";
 import { toast } from "react-toastify";
 
 import { planService } from "@/apps/production/lib/services/plan";
@@ -47,6 +47,13 @@ const DECIDE = {
 const BTN_REJECT =
   "shrink-0 min-w-[140px] px-6 py-2.5 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-all inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-100 disabled:opacity-50";
 
+const KIND = {
+  hold: { label: "Hold", Icon: Pause, hint: "Accept will put the job on Hold. Reject leaves the board unchanged." },
+  extend: { label: "Extend", Icon: Timer, hint: "Accept will add extend hours. Reject leaves run hours unchanged." },
+  complete: { label: "Complete", Icon: Square, hint: "Accept will complete the job. Reject leaves the board unchanged." },
+};
+const kindOf = (kind) => KIND[String(kind || "").toLowerCase()] || KIND.extend;
+
 function fmtJc(no) {
   const s = String(no || "").trim();
   if (!s) return "—";
@@ -71,14 +78,14 @@ function fmtWhen(v) {
 export function logRowToPendingItem(row) {
   if (!row) return null;
   const action = String(row.action || "").toLowerCase();
-  if (action !== "hold_request" && action !== "extend_request") return null;
+  if (!["hold_request", "extend_request", "complete_request"].includes(action)) return null;
 
   const approval = String(row.details?.approval_status || "").toLowerCase();
   if (approval === "approved" || approval === "rejected") return null;
   // Prefer explicit pending; otherwise only treat as pending when not yet audited.
   if (approval !== "pending" && (row.approved_by_name || row.approved_at != null)) return null;
 
-  const kind = action === "hold_request" ? "hold" : "extend";
+  const kind = action.replace("_request", "");
   const hours =
     row.details?.extend_hours != null
       ? Number(row.details.extend_hours)
@@ -108,8 +115,9 @@ export function isPendingHoldOrExtendRow(row) {
   return Boolean(logRowToPendingItem(row));
 }
 
-/** Hold / Extend kind from log action, or null. */
-function holdExtendKind(action) {
+/** Hold / Extend / Complete kind from log action, or null. */
+function requestKind(action) {
+  if (action === "complete_reject") return "complete";
   if (action === "hold" || action === "hold_request" || action === "hold_reject") return "hold";
   if (action === "extend" || action === "extend_request" || action === "extend_reject") return "extend";
   return null;
@@ -148,7 +156,7 @@ export function logRowToUndoItem(row) {
     };
   }
 
-  const kind = holdExtendKind(action);
+  const kind = requestKind(action);
   if (!kind) return null;
 
   const approval = String(row.details?.approval_status || "").toLowerCase();
@@ -171,19 +179,19 @@ export function logRowToUndoItem(row) {
 export function undoDeleteModalCopy(item, fmtJc) {
   if (!item) return null;
   const jc = fmtJc(item.pjobcardno);
-  const kind = item.kind === "hold" ? "Hold" : item.kind === "extend" ? "Extend" : "Start";
+  const kind = KIND[item.kind]?.label || "Start";
   const jcEl = <span className="font-semibold text-slate-800 font-mono">{jc}</span>;
 
   if (item.undo === "delete_pending") {
     return {
-      tone: item.kind === "hold" ? "hold" : "extend",
+      tone: item.kind,
       entityLabel: `${kind} request`,
       title: `Delete ${kind} Request`,
       confirmPrompt: <>Do you want to delete this pending {kind} request for {jcEl}?</>,
       warningMessage:
-        item.kind === "hold"
-          ? "This pending Hold request will be removed. Board status will not change."
-          : "This pending Extend request will be removed. Run hours will not change.",
+        item.kind === "extend"
+          ? "This pending Extend request will be removed. Run hours will not change."
+          : `This pending ${kind} request will be removed. Board status will not change.`,
     };
   }
   if (item.undo === "restore_pending") {
@@ -237,13 +245,12 @@ export function PendingDecideDrawer({ item, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   if (!item) return null;
 
-  const isHold = String(item.kind || "").toLowerCase() === "hold";
-  const kindLabel = isHold ? "Hold" : "Extend";
-  const KindIcon = isHold ? Pause : Timer;
+  const { label: kindLabel, Icon: KindIcon, hint } = kindOf(item.kind);
+  const isExtend = kindLabel === "Extend";
   const close = () => !saving && onClose();
   const saveClass =
     type === "reject" ? BTN_REJECT : type ? IMS_DRAWER_BTN_APPROVE : `${IMS_DRAWER_BTN_APPROVE} opacity-50`;
-  const hours = !isHold && item.extend_hours != null ? `+${Math.round(Number(item.extend_hours) * 10) / 10}h` : null;
+  const hours = isExtend && item.extend_hours != null ? `+${Math.round(Number(item.extend_hours) * 10) / 10}h` : null;
   const details = [
     item.machine_name || (item.maccode != null ? `M${item.maccode}` : null),
     item.process_name,
@@ -309,34 +316,32 @@ export function PendingDecideDrawer({ item, onClose, onSaved }) {
       <div className="space-y-3 pb-2">
         <div
           className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${
-            isHold ? "border-amber-200 bg-amber-50" : "border-violet-200 bg-violet-50"
+            isExtend ? "border-violet-200 bg-violet-50" : "border-amber-200 bg-amber-50"
           }`}
         >
           <div
             className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
-              isHold ? "border-amber-200 bg-white text-amber-600" : "border-violet-200 bg-white text-violet-600"
+              isExtend ? "border-violet-200 bg-white text-violet-600" : "border-amber-200 bg-white text-amber-600"
             }`}
           >
             <KindIcon size={16} />
           </div>
           <div className="min-w-0">
-            <p className={`text-sm font-bold ${isHold ? "text-amber-900" : "text-violet-900"}`}>
+            <p className={`text-sm font-bold ${isExtend ? "text-violet-900" : "text-amber-900"}`}>
               {kindLabel} request
             </p>
-            <p className={`text-[11px] ${isHold ? "text-amber-700" : "text-violet-700"}`}>
-              {isHold
-                ? "Accept will put the job on Hold. Reject leaves the board unchanged."
-                : "Accept will add extend hours. Reject leaves run hours unchanged."}
+            <p className={`text-[11px] ${isExtend ? "text-violet-700" : "text-amber-700"}`}>
+              {hint}
             </p>
           </div>
         </div>
 
-        <DrawerSection title={`${kindLabel} Request`} bar={isHold ? "bg-amber-500" : "bg-violet-500"}>
+        <DrawerSection title={`${kindLabel} Request`} bar={isExtend ? "bg-violet-500" : "bg-amber-500"}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
             <DrawerDetailField
               label="Job Card No"
               value={
-                <span className={`font-mono font-bold ${isHold ? "text-amber-800" : "text-violet-800"}`}>
+                <span className={`font-mono font-bold ${isExtend ? "text-violet-800" : "text-amber-800"}`}>
                   {fmtJc(item.pjobcardno)}
                 </span>
               }
@@ -344,7 +349,7 @@ export function PendingDecideDrawer({ item, onClose, onSaved }) {
             <DrawerDetailField
               label="Type"
               value={
-                <span className={`font-semibold ${isHold ? "text-amber-700" : "text-violet-700"}`}>
+                <span className={`font-semibold ${isExtend ? "text-violet-700" : "text-amber-700"}`}>
                   {kindLabel}
                 </span>
               }
@@ -420,12 +425,12 @@ export function PendingDecideDrawer({ item, onClose, onSaved }) {
   );
 }
 
-/** Edit pending Hold / Extend hours + remark before approve. */
+/** Edit a pending request before approval. */
 export function PendingEditDrawer({ item, onClose, onSaved }) {
-  const isHold = String(item?.kind || "").toLowerCase() === "hold";
-  const kindLabel = isHold ? "Hold" : "Extend";
+  const kindLabel = kindOf(item?.kind).label;
+  const isExtend = kindLabel === "Extend";
   const [hours, setHours] = useState(
-    !isHold && item?.extend_hours != null ? String(Math.round(Number(item.extend_hours) * 10) / 10) : ""
+    isExtend && item?.extend_hours != null ? String(Math.round(Number(item.extend_hours) * 10) / 10) : ""
   );
   const [remark, setRemark] = useState(item?.remark || "");
   const [saving, setSaving] = useState(false);
@@ -443,7 +448,7 @@ export function PendingEditDrawer({ item, onClose, onSaved }) {
 
   const submit = async () => {
     if (saving) return;
-    if (!isHold) {
+    if (isExtend) {
       const h = Number(hours);
       if (!Number.isFinite(h) || h <= 0) {
         setHoursError("Enter hours greater than 0.");
@@ -454,7 +459,7 @@ export function PendingEditDrawer({ item, onClose, onSaved }) {
     setSaving(true);
     try {
       const body = { remark: String(remark || "").trim() };
-      if (!isHold) body.extend_hours = Math.round(Number(hours) * 10) / 10;
+      if (isExtend) body.extend_hours = Math.round(Number(hours) * 10) / 10;
       const res = await planService.extendUpdate(item.id, body);
       if (res?.success === false) throw new Error(res?.message || "Update failed.");
       toast.success(res?.message || `${kindLabel} request updated.`);
@@ -487,12 +492,12 @@ export function PendingEditDrawer({ item, onClose, onSaved }) {
       }
     >
       <div className="space-y-3 pb-2">
-        <DrawerSection title={`${kindLabel} Request`} bar={isHold ? "bg-amber-500" : "bg-violet-500"}>
+        <DrawerSection title={`${kindLabel} Request`} bar={isExtend ? "bg-violet-500" : "bg-amber-500"}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3">
             <DrawerDetailField
               label="Job Card No"
               value={
-                <span className={`font-mono font-bold ${isHold ? "text-amber-800" : "text-violet-800"}`}>
+                <span className={`font-mono font-bold ${isExtend ? "text-violet-800" : "text-amber-800"}`}>
                   {fmtJc(item.pjobcardno)}
                 </span>
               }
@@ -500,7 +505,7 @@ export function PendingEditDrawer({ item, onClose, onSaved }) {
             <DrawerDetailField
               label="Type"
               value={
-                <span className={`font-semibold ${isHold ? "text-amber-700" : "text-violet-700"}`}>{kindLabel}</span>
+                <span className={`font-semibold ${isExtend ? "text-violet-700" : "text-amber-700"}`}>{kindLabel}</span>
               }
             />
             <DrawerDetailField label="Details" value={details || "—"} wide />
@@ -509,7 +514,7 @@ export function PendingEditDrawer({ item, onClose, onSaved }) {
         </DrawerSection>
 
         <div className="pt-1 space-y-4">
-          {!isHold ? (
+          {isExtend ? (
             <div className="space-y-1.5">
               <FormLabel required>Extend Hours</FormLabel>
               <input
@@ -607,7 +612,6 @@ export default function ExtendPendingPanel({
         r.pjobcardno,
         fmtJc(r.pjobcardno),
         r.kind,
-        r.kind === "hold" ? "hold" : "extend",
         r.machine_name,
         r.process_name,
         r.requested_by,
@@ -639,8 +643,8 @@ export default function ExtendPendingPanel({
     getSelectedRow: () => selectedRow,
     openApprove: (row) => setDecideItem(row),
     canApproveSelection: () => Boolean(selectedRow),
-    approveBlockedMessage: "Select a pending Hold / Extend row to Approve (Ctrl+A).",
-    onApproveBlocked: () => toast.info("Select a pending Hold / Extend row to Approve (Ctrl+A)."),
+    approveBlockedMessage: "Select a pending request to Approve (Ctrl+A).",
+    onApproveBlocked: () => toast.info("Select a pending request to Approve (Ctrl+A)."),
   });
 
   const headers = useMemo(
@@ -656,10 +660,10 @@ export default function ExtendPendingPanel({
         "Type",
         "kind",
         (v) => {
-          const hold = String(v || "").toLowerCase() === "hold";
+          const { label } = kindOf(v);
           return (
-            <span className={`${IMS_TABLE_CELL_TEXT} font-semibold ${hold ? "text-amber-700" : "text-sky-700"}`}>
-              {hold ? "Hold" : "Extend"}
+            <span className={`${IMS_TABLE_CELL_TEXT} font-semibold ${label === "Extend" ? "text-sky-700" : "text-amber-700"}`}>
+              {label}
             </span>
           );
         },
@@ -669,6 +673,9 @@ export default function ExtendPendingPanel({
         "Detail",
         "extend_hours",
         (v, row) => {
+          if (String(row.kind || "").toLowerCase() === "complete") {
+            return <span className={`${IMS_TABLE_CELL_TEXT} text-slate-600`}>Qty mismatch</span>;
+          }
           if (String(row.kind || "").toLowerCase() === "hold") {
             return <span className={`${IMS_TABLE_CELL_TEXT} text-slate-600`}>Pause job</span>;
           }
@@ -678,7 +685,7 @@ export default function ExtendPendingPanel({
             </span>
           );
         },
-        { width: "90px", align: "right" },
+        { width: "110px", align: "right" },
       ],
       [
         "Seq",
@@ -829,7 +836,7 @@ export default function ExtendPendingPanel({
           selectedId={selected}
           onSelect={(id) => setSelected((prev) => (String(prev) === String(id) ? null : id))}
           emptyIcon={Activity}
-          emptyMessage="No extend requests pending approval"
+          emptyMessage="No requests pending approval"
           {...tableHotkeyProps}
         />
       </div>
@@ -837,7 +844,7 @@ export default function ExtendPendingPanel({
       <AppListFooter
         leftContent={
           <span className={FOOTER_TEXT_CLASS}>
-            Showing {filtered.length} of {rows.length} pending extends
+            Showing {filtered.length} of {rows.length} pending requests
             {selectedRow ? ` · Selected ${fmtJc(selectedRow.pjobcardno)}` : ""}
           </span>
         }

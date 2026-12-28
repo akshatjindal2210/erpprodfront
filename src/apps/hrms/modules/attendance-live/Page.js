@@ -13,7 +13,7 @@ import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import { ListPageToolbarBlock } from "@/ui/common/list/listPageToolbarBlock";
 import { AppListFooter, ListPageShell, ListPageTableArea, appListFooterFromClientFilter } from "@/ui/common/list/listPageUi";
-import { fetchAllListPages } from "@/ui/common/list/clientListSearch";
+import { fetchAllListPages, nextSortParams, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 import DataTable from "@/ui/primitives/DataTable";
 
 /** Auto-refresh interval (ms). Unused while poll below is commented — re-enable both together. */
@@ -58,11 +58,20 @@ function punchTime(row) {
   return row?.event_datetime_display || row?.event_timestamp || "—";
 }
 
-function buildLivePeople(punches) {
+function buildLivePeople(punches, dayStart, now) {
   const sorted = [...(punches || [])].sort((a, b) =>
     String(a?.event_timestamp || "").localeCompare(String(b?.event_timestamp || ""))
   );
   const map = new Map();
+
+  // An open session ends at the next Day Start from Application Configuration.
+  const closeExpired = (row, at) => {
+    if (row.state === "in" && row.cutoff <= at) {
+      row.state = "out";
+      row.outTime = row.cutoffTime;
+      row.outAt = row.cutoff;
+    }
+  };
 
   for (const p of sorted) {
     const code = String(p?.employee_code || "").trim().toUpperCase();
@@ -76,24 +85,44 @@ function buildLivePeople(punches) {
         name: p.name || "",
         inTime: null,
         outTime: null,
+        inAt: null,
+        outAt: null,
         state: null,
       };
       map.set(code, row);
     }
 
+    const at = Date.parse(p.event_timestamp);
+    closeExpired(row, at);
     const kind = punchKind(p, row.state);
     const time = punchTime(p);
     row.name = p.name || row.name;
 
     if (kind === "in") {
-      if (row.state === "out" || !row.inTime) row.inTime = time;
-      if (row.state === "out") row.outTime = null;
+      if (row.state === "out" || !row.inTime) {
+        row.inTime = time;
+        row.inAt = Number.isFinite(at) ? at : null;
+        row.cutoff = undefined;
+        if (dayStart && Number.isFinite(at)) {
+          const ts = String(p.event_timestamp);
+          const date = dayjs(ts.slice(0, 10)).add(ts.slice(11, 16) >= dayStart ? 1 : 0, "day").format("YYYY-MM-DD");
+          row.cutoff = Date.parse(`${date}T${dayStart}:00+05:30`);
+          row.cutoffTime = `${dayjs(`${date}T${dayStart}:00`).format("DD/MM/YYYY hh:mm A")} (Auto)`;
+        }
+      }
+      if (row.state === "out") {
+        row.outTime = null;
+        row.outAt = null;
+      }
       row.state = "in";
     } else {
       row.outTime = time;
+      row.outAt = Number.isFinite(at) ? at : null;
       row.state = "out";
     }
   }
+
+  for (const row of map.values()) closeExpired(row, now);
 
   return [...map.values()].sort((a, b) => {
     if (a.state !== b.state) return a.state === "in" ? -1 : 1;
@@ -124,17 +153,22 @@ const HEADERS = [
   ["Status", "state", liveStatusCell, { width: "90px", copyValue: (r) => (r?.state === "in" ? "In" : "Out") }],
 ];
 
+/** Time columns show formatted text, so sort them by their raw timestamps. */
+const SORT_FIELDS = { inTime: "inAt", outTime: "outAt" };
+const DEFAULT_SORT = { sortKey: "", sortDir: "asc" };
+
 export default function AttendanceLivePage() {
   const router = useRouter();
   const authUser = useSelector((s) => s.auth?.user);
   const authRole = useSelector((s) => s.auth?.role);
   const allowed = useMemo(() => isSuperAdmin(authUser, authRole), [authUser, authRole]);
 
-  const today = dayjs().format("YYYY-MM-DD");
-  const [fromDate, setFromDate] = useState(today);
-  const [toDate, setToDate] = useState(today);
+  // Empty dates follow the current company day returned by the backend.
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState(DEFAULT_SORT);
 
   const [punches, setPunches] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -142,19 +176,27 @@ export default function AttendanceLivePage() {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [selected, setSelected] = useState(null);
 
-  const people = useMemo(() => buildLivePeople(punches), [punches]);
+  const [dayInfo, setDayInfo] = useState({});
+  const today = dayInfo.current_day || dayjs().format("YYYY-MM-DD");
+  const people = useMemo(
+    () => buildLivePeople(punches, dayInfo.day_start, updatedAt?.getTime()),
+    [punches, dayInfo, updatedAt]
+  );
 
   const filtered = useMemo(() => {
     const q = String(search || "").trim().toLowerCase();
-    return people.filter((row) => {
+    const rows = people.filter((row) => {
       if (status && row.state !== status) return false;
       if (!q) return true;
-      return (
-        String(row.employee_code || "").toLowerCase().includes(q) ||
-        String(row.name || "").toLowerCase().includes(q)
-      );
+      // Search all columns shown in Live Attendance.
+      return [row.employee_code, row.name, row.inTime, row.outTime, row.state]
+        .some((value) => String(value ?? "").toLowerCase().includes(q));
     });
-  }, [people, search, status]);
+    if (!sort.sortKey) return rows;
+    return sortRowsByKey(rows, SORT_FIELDS[sort.sortKey] || sort.sortKey, sort.sortDir);
+  }, [people, search, status, sort]);
+
+  const handleSort = useCallback((key) => setSort((prev) => nextSortParams(prev, key)), []);
 
   const insideCount = people.filter((p) => p.state === "in").length;
   const outCount = people.length - insideCount;
@@ -172,7 +214,9 @@ export default function AttendanceLivePage() {
         to_date: toDate,
         fromDate,
         toDate,
+        live: true,
       };
+      let info = {};
       const { data } = await fetchAllListPages(async (page, limit) => {
         const res = await attendanceLogService.list({
           page,
@@ -181,10 +225,12 @@ export default function AttendanceLivePage() {
           order: "ASC",
           filters,
         });
+        info = { day_start: res?.day_start, current_day: res?.current_day };
         const chunk = Array.isArray(res?.data) ? res.data : [];
         const reported = Number(res?.total);
         return { data: chunk, total: Number.isFinite(reported) ? reported : chunk.length };
       }, PAGE_SIZE);
+      setDayInfo(info);
       setPunches(data);
       setUpdatedAt(new Date());
     } catch (err) {
@@ -216,11 +262,12 @@ export default function AttendanceLivePage() {
   );
 
   const handleReset = useCallback(() => {
-    setFromDate(today);
-    setToDate(today);
+    setFromDate("");
+    setToDate("");
     setStatus("");
     setSearch("");
-  }, [today]);
+    setSort(DEFAULT_SORT);
+  }, []);
 
   const extraFilters = useMemo(
     () => [
@@ -273,8 +320,8 @@ export default function AttendanceLivePage() {
 
       <ListPageFilterStrip>
         <DateRangeFilter
-          fromDate={fromDate}
-          toDate={toDate}
+          fromDate={fromDate || today}
+          toDate={toDate || today}
           onApply={handleApply}
           onReset={handleReset}
           showSearchButton={false}
@@ -282,7 +329,7 @@ export default function AttendanceLivePage() {
           extraFilters={extraFilters}
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Code, name…"
+          searchPlaceholder="Search all columns…"
           searchLabel="Quick Search"
           searchVariant="quick"
           applyOnSearchEnter={false}
@@ -298,6 +345,9 @@ export default function AttendanceLivePage() {
             data={filtered}
             loading={loading && people.length === 0}
             viewMode="table"
+            sortKey={sort.sortKey}
+            sortDir={sort.sortDir}
+            onSort={handleSort}
             showSelection
             allowCopy
             selectedId={selected}

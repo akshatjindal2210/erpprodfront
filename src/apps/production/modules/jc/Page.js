@@ -14,14 +14,14 @@ import { api } from "@/platform/api/apiClient";
 import { isProductionSuperAdmin } from "@/apps/production/lib/utils/superAdmin";
 import { canForceNewJc } from "@/apps/production/lib/utils/productionSpecialPermissions";
 import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_TEXT, IMS_TABLE_CELL_NUMBER } from "@/ui/common/list/listPageShellClasses";
-import { FormLabel, OK_INPUT } from "@/ui/common/Constants";
+import { FormLabel, OK_INPUT, ERR_INPUT } from "@/ui/common/Constants";
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
 import { ListPageAddButton, ListPageEditButton, ListPageViewButton, ListPageApproveButton, ListPageDeleteButton, LIST_PAGE_OUTLINE_ACTION, LIST_PAGE_DANGER_ACTION } from "@/ui/common/list/listPageCrud";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
 import AppListFooter, { ListFooterColorLegend } from "@/ui/common/list/listPageFooter";
-import { CURRENT_MONTH_LEGEND, OLD_MONTH_LEGEND, OLD_MONTH_TONE, PENDING_LEGEND, CANCELLED_LEGEND, isOldMonthRow } from "@/apps/ims/modules/shortage/shortageStatus";
+import { CURRENT_MONTH_LEGEND, PENDING_LEGEND, CANCELLED_LEGEND, isOldMonthRow } from "@/apps/ims/modules/shortage/shortageStatus";
 import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import ActionButton from "@/ui/primitives/ActionButton";
@@ -72,8 +72,8 @@ const REGISTER_TABS = [
 const btn = LIST_PAGE_ACTION_CLASS;
 const NOT_APPROVED_TIP = "This shortage is not accepted yet. Accept it first, then click New.";
 /** Footer color legend: New Shortage rows are pending (yellow); Pending Job Card rows are white, rejected red. */
-const NEW_LEGEND = [PENDING_LEGEND, OLD_MONTH_LEGEND];
-const SCHEDULE_LEGEND = [OLD_MONTH_LEGEND, CURRENT_MONTH_LEGEND, CANCELLED_LEGEND];
+const NEW_LEGEND = [PENDING_LEGEND];
+const SCHEDULE_LEGEND = [PENDING_LEGEND, CURRENT_MONTH_LEGEND, CANCELLED_LEGEND];
 const REJECTED_TIP = "This item was cancelled. Use Delete to move it back to New Shortage (Accept / Reject again).";
 const JOBWORK_TIP = "This shortage is already accepted. Create the job card from Type → Pending Job Card.";
 const EMPTY = { rows: [], headers: [] };
@@ -793,9 +793,9 @@ const pendingStatusFilter = (value) => ({
   ...compact("md:w-[7rem]"),
 });
 
-/** Row tint: Old Month violet first, then pending / cancelled. */
+/** Row tint: open entries from earlier months use the same yellow as Pending in IMS Shortage. */
 function shortageRowTone(row) {
-  if (isOldMonthRow(row)) return OLD_MONTH_TONE;
+  if (isOldMonthRow(row)) return SHORTAGE_ROW_TONE.pending;
   return SHORTAGE_ROW_TONE[row.status] || "";
 }
 
@@ -847,7 +847,6 @@ function ShortageTab({
     jobCard: true,
     hideNumberedJobCards: false,
     defaultSort: { sortKey: "latest_id", sortDir: "desc" },
-    pinFirst: isOldMonthRow, // old month at OLD_MONTH_POSITION
     multiSelect: true,
     onDataChange: isNew ? onDataChange : undefined,
   });
@@ -862,7 +861,6 @@ function ShortageTab({
     jobCard: true,
     hideNumberedJobCards: true,
     defaultSort: { sortKey: "docno", sortDir: "desc" }, // latest accept first
-    pinFirst: isOldMonthRow, // old month at OLD_MONTH_POSITION
     multiSelect: false, // Pending Job Card — one row at a time
     onDataChange: !isNew ? onDataChange : undefined,
   });
@@ -2101,6 +2099,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
   const [status, setStatus] = useState("Pending");
   const [remarks, setRemarks] = useState("");
   const [jobDate, setJobDate] = useState("");
+  const [showErrors, setShowErrors] = useState(false);
   const [stages, setStages] = useState(undefined);
   const [picks, setPicks] = useState({});
   const [toolingRequired, setToolingRequired] = useState(false);
@@ -2133,7 +2132,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
         setDetail(row);
         setStatus(row.status || "Pending");
         setRemarks(row.remarks || "");
-        setJobDate(String(row.doc_dt ?? row.job_date ?? "").slice(0, 10));
+        setJobDate(String(row.doc_dt ?? row.job_date ?? "").slice(0, 10) || (!readOnly ? new Date().toLocaleDateString("en-CA") : ""));
         const seeded = Number(row.planqty) > 0 ? row.planqty : row.qty ?? row.total_qty ?? "";
         setPlanQty(String(seeded ?? ""));
 
@@ -2271,7 +2270,14 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
       onConfirm();
       return;
     }
-    if (qtyEditable && !parsedQty.ok) return toast.error(parsedQty.message);
+    setShowErrors(true);
+    const incomplete = (stages || []).some((s) => {
+      const pick = picks[s.stage_no] || {};
+      return Object.values(missingStageFields(s.processes.find((p) => p.process_id === pick.process_id), pick)).some(Boolean);
+    });
+    if (!jobDate || !status || (qtyEditable && !parsedQty.ok) || incomplete) {
+      return toast.error("Please fill in all required fields marked in red.");
+    }
     if (missing) return toast.error(missing);
     if (showAsNew && !stages?.length) return toast.error("Add process plan before saving new job card.");
     if (stages?.length && toolingBlock) return toast.error(toolingBlock);
@@ -2350,10 +2356,9 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
       loading={saving}
       disabled={
         loading ||
-        Boolean(missing) ||
+        Boolean(merge && missing) ||
         Boolean(showAsNew && !stages?.length) ||
-        Boolean(!readOnly && stages?.length && toolingBlock) ||
-        Boolean(qtyEditable && !parsedQty.ok)
+        Boolean(!readOnly && stages?.length && toolingBlock)
       }
       readOnly={isView}
       isEdit={!isView && !merge}
@@ -2476,7 +2481,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
                       readOnly ? (
                         <span className="tabular-nums">{formatDocDate(detail.doc_dt ?? detail.job_date) || "—"}</span>
                       ) : (
-                        <input type="date" value={jobDate} onChange={(e) => setJobDate(e.target.value)} disabled={saving} className={OK_INPUT} />
+                        <input type="date" value={jobDate} onChange={(e) => setJobDate(e.target.value)} disabled={saving} className={showErrors && !jobDate ? ERR_INPUT : OK_INPUT} />
                       )
                     }
                   />
@@ -2488,7 +2493,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
                           {detail.status || "—"}
                         </span>
                       ) : (
-                        <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={saving} className={OK_INPUT}>
+                        <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={saving} className={showErrors && !status ? ERR_INPUT : OK_INPUT}>
                           {JOB_CARD_STATUSES.map((s) => (
                             <option key={s} value={s}>{s}</option>
                           ))}
@@ -2525,6 +2530,7 @@ function JobCardDrawer({ card, mode, merge = null, onConfirm = null, stackLevel 
               />
             ) : (
               <PlanBody
+                showErrors={showErrors}
                 stages={stages}
                 picks={picks}
                 disabled={saving}
@@ -2590,6 +2596,14 @@ function defaultsFor(process) {
     machine_status,
   };
 }
+
+// Required selections for a stage; machine and RM depend on the selected process.
+const missingStageFields = (p, pick) => ({
+  process: !p,
+  machine: p?.machines?.length && !pick.machine_ids?.length,
+  rm: (p?.rm_wire || p?.rm_items?.length) && !pick.rm_item_dcodes?.length,
+});
+const stageCell = (error) => TD + (error ? " !bg-red-100 ring-1 ring-inset ring-red-500" : "");
 
 /* ───────────── Drawer UI pieces (IMS style) ───────────── */
 
@@ -2925,7 +2939,7 @@ function MachineStatusCell({
 }
 
 /** New / Edit body: loading / empty / editable table. RM Available from estimate (backend). */
-function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
+function PlanBody({ stages, picks, showErrors = false, disabled, onPick, estimate, estimateLoading, issueQty, showMachineStatus = false, tooling_approved, tooling }) {
   const user = useSelector(selectUser);
   const authRole = useSelector(selectRole);
   // Mapped wires from prime process. SA/SP1 = pick among mapped; others = first locked.
@@ -2949,6 +2963,7 @@ function PlanBody({ stages, picks, disabled, onPick, estimate, estimateLoading, 
           key={s.stage_no}
           stage={s}
           pick={picks[s.stage_no] || {}}
+          showErrors={showErrors}
           disabled={disabled}
           onChange={(patch) => onPick(s.stage_no, patch)}
           estimate={estimate}
@@ -3023,6 +3038,7 @@ function SavedPlanTable({ plan, stages, estimate, estimateLoading = false, issue
 function StageRow({
   stage,
   pick,
+  showErrors,
   disabled,
   onChange,
   estimate,
@@ -3113,13 +3129,13 @@ function StageRow({
   return (
     <tr>
       <StageNo no={stage.stage_no} />
-      <td className={TD}>
+      <td className={stageCell(showErrors && !process)}>
         <ListSelect label="Process" options={processOptions} value={pick.process_id} disabled={disabled} onChange={(id) => {
           const next = stage.processes.find((p) => p.process_id === id);
           onChange(next ? defaultsFor(next) : { process_id: null, machine_ids: [], rm_item_dcodes: [], machine_status: {} });
         }} />
       </td>
-      <td className={TD}>
+      <td className={stageCell(showErrors && missingStageFields(process, pick).machine)}>
         {/* Default 1 machine (or all if default_mc). multi_jc / default_mc → multi-select. */}
         <ListSelect
           key={`m-${pick.process_id}`}
@@ -3144,7 +3160,7 @@ function StageRow({
         {process?.default_mc ? <span className="mt-1 block text-[9px] font-bold uppercase text-emerald-600">Default all MC</span> : null}
       </td>
       <MacLoadCell machineIds={pick.machine_ids} loadById={machineLoadById} ready={machineLoadReady} kind="load" />
-      <td className={TD}>
+      <td className={stageCell(showErrors && missingStageFields(process, pick).rm)}>
         {hasRm ? (
           // Mapped RMs from prime process; if none → All RM master (user picks).
           <div className="min-w-0 w-full max-w-full">

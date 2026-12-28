@@ -35,7 +35,7 @@ import { SHORTAGE_STATUS, canCancelShortage, canCompleteShortage, isOldMonthRow,
 /*
  * IMS → Shortage
  *   Reports  — View: Action Pending (one row per entry: Pending + Rejected) · Report (item + month totals) ·
- *              Primary Report (grouped by prime item, like Maintain Job Card → New Shortage). Report views are view only.
+ *              Primary Report (grouped by prime item, like Maintain Job Card → New Shortage). Reports allow actions on single-entry rows.
  *   Register — every entry · Status (checkboxes) · Type · From / To (created date)
  * Reports show every open entry (no date filter). Open rows from an earlier month use Pending color.
  */
@@ -171,7 +171,7 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
     view = pickedView || (loading || actionRows.length > 0 ? "action" : "report");
   }
   const isReport = view === "report";
-  // Report + Primary Report: grouped rows from the server, view only (no Edit / Approve / …)
+  // Report + Primary Report: grouped rows from the server. Actions are available for single-entry rows.
   const isSummary = isReport || view === "primary_report";
   const config = VIEWS[view];
 
@@ -223,7 +223,14 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
 
   const tableLoading = isSummary ? report.key !== reportKey : loading;
   const selectedRow = rows.find((row) => row.id === selected) || null;
-  const entry = isSummary ? null : selectedRow; // Report views are view only → no actions
+  // A report row with one shortage entry acts on that entry.
+  // For multiple entries, open the item in Register and select an individual entry.
+  const singleReportId = isSummary && !tableLoading && selectedRow?.shortage_ids?.length === 1
+    ? selectedRow.shortage_ids[0]
+    : null;
+  const entry = isSummary
+    ? (singleReportId != null ? allRows.find((row) => String(row.id) === String(singleReportId)) || null : null)
+    : selectedRow;
 
   /* ── Register checkboxes → Complete ── */
   // Example: tick 1572 + 1573 → checkedIds [1572, 1573] (the last ticked row is also the selected row)
@@ -238,9 +245,9 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
     setSelected(ids.length ? ids[ids.length - 1] : null);
   };
   // Rows Complete works on: ticked rows (or the one selected row), only Approved / Accepted
-  let picked = rows.filter((row) => checkedSet.has(String(row.id)));
+  let picked = isSummary ? [] : rows.filter((row) => checkedSet.has(String(row.id)));
   if (!picked.length && entry) picked = [entry];
-  const completable = isSummary ? [] : picked.filter(canCompleteShortage);
+  const completable = picked.filter(canCompleteShortage);
 
   const refresh = () => {
     fetchRows();
@@ -340,7 +347,11 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
 
   /* ── Actions: New · Edit · Approve · Delete · Cancel ── */
   const act = (mode, row = entry) => {
-    if (isSummary) return toast.info("Reports are view only. Use Action Pending or Register to change an entry.");
+    if (isSummary && !entry) {
+      return toast.info(selectedRow?.shortage_ids?.length > 1
+        ? "Click the item code to open its entries in Register, then select one."
+        : "Select a row first.");
+    }
     if (!row) return toast.info("Select a row first.");
     // Accepted / Complete = Production / Purchase has it → no edit / delete until they remove it
     if ((mode === "edit" || mode === "delete") && isShortageLocked(row)) return toast.warning(shortageLockedMessage(row, mode));
@@ -365,13 +376,16 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
   });
 
   /* ── Table ── */
-  // Report: Shortage No first, then the item columns, then Days · Last Approved · Last Remark
+  // Report: item columns, then Shortage No · Days · Last Approved · Last Remark
   const reportHeaders = useMemo(
-    () => [REPORT_SHORTAGE_NO_COL, ...buildShortageMasterHeaders({ onDrillToItems: drillToRegister }), ...REPORT_TRACK_COLS],
+    () => [...buildShortageMasterHeaders({ onDrillToItems: drillToRegister }), REPORT_SHORTAGE_NO_COL, ...REPORT_TRACK_COLS],
     [drillToRegister]
   );
-  // Primary Report: prime item click → Register; then Days · Last Approved · Last Remark
-  const primeHeaders = useMemo(() => [...buildShortagePrimeHeaders({ onDrillToItems: drillToRegister }), ...REPORT_TRACK_COLS], [drillToRegister]);
+  // Primary Report: prime item click → Register; then Shortage ID · Days · Last Approved · Last Remark
+  const primeHeaders = useMemo(
+    () => [...buildShortagePrimeHeaders({ onDrillToItems: drillToRegister }), ...REPORT_TRACK_COLS],
+    [drillToRegister]
+  );
   let headers = ITEM_HEADERS;
   if (view === "action") headers = ACTION_HEADERS;
   if (isReport) headers = reportHeaders;

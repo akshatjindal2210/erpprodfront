@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import Drawer from "@/ui/primitives/Drawer";
+import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CLOSE } from "@/apps/ims/lib/helpers/masterListUi";
 import { binManageService } from "@/apps/production/lib/services/binManage";
 import { binManageTypeLabel } from "@/apps/production/lib/helpers/binManageHelper";
 import BinManageDetailPanel from "@/apps/production/modules/bin-manage/BinManageDetailPanel";
@@ -45,7 +46,7 @@ export default function BinManageViewDrawer({ open, row, kind = "register", onCl
   const type = String(d?.type || "").toLowerCase();
   const isLive = kind === "pending" || kind === "bins";
   const title = isLive
-    ? d?.code || `Bin #${d?.id || "—"}`
+    ? d?.rootcode ? "View Root Card" : "View Bin"
     : `${binManageTypeLabel(type)} #${d?.id || "—"}`;
 
   return (
@@ -53,17 +54,16 @@ export default function BinManageViewDrawer({ open, row, kind = "register", onCl
       isOpen={open}
       onClose={onClose}
       title={title}
-      description={isLive ? (d?.pjobcardno ? `Live bin · JC ${d.pjobcardno}` : "Live bin") : d?.pjobcardno ? `JC ${d.pjobcardno}` : "Register"}
-      maxWidth="max-w-xl"
-      headerVariant="form"
+      description={isLive
+        ? [d?.rootcode || d?.code, d?.pjobcardno].filter(Boolean).join(" · ")
+        : d?.pjobcardno ? `JC ${d.pjobcardno}` : "Register"}
+      maxWidth={isLive ? "max-w-3xl" : "max-w-2xl"}
       footer={
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-5 py-2 text-sm font-bold text-slate-600 rounded-xl border border-slate-200 hover:bg-slate-50"
-        >
-          Close
-        </button>
+        <div className={IMS_DRAWER_FOOTER_WRAP}>
+          <button type="button" onClick={onClose} className={IMS_DRAWER_BTN_CLOSE}>
+            Close
+          </button>
+        </div>
       }
     >
       {loading ? (

@@ -42,6 +42,8 @@ const ACTION_BADGE = {
   hold_request: "bg-slate-50 text-slate-700 border-slate-200",
   hold_reject: "bg-rose-50 text-rose-700 border-rose-100",
   complete: "bg-slate-50 text-slate-700 border-slate-200",
+  complete_request: "bg-amber-50 text-amber-700 border-amber-100",
+  complete_reject: "bg-rose-50 text-rose-700 border-rose-100",
   extend: "bg-violet-50 text-violet-700 border-violet-100",
   extend_request: "bg-amber-50 text-amber-700 border-amber-100",
   extend_reject: "bg-rose-50 text-rose-700 border-rose-100",
@@ -156,7 +158,7 @@ function completeColValue(row) {
 /** Reorder / master edits — no session hours expected. */
 const NO_SESSION_HOURS = new Set(["reorder", "delete", "add", "update", "edit"]);
 /** Start / Hold family — show 0h when ledger min missing (new starts write 0). */
-const SESSION_ZERO_OK = new Set(["start", "hold", "hold_request", "hold_reject", "machine", "status"]);
+const SESSION_ZERO_OK = new Set(["start", "hold", "hold_request", "hold_reject", "complete_request", "complete_reject", "machine", "status"]);
 
 /**
  * Hours column:
@@ -219,6 +221,8 @@ function actionLabel(row) {
   if (a === "hold_request") return "Hold Req";
   if (a === "hold_reject") return "Hold Reject";
   if (a === "complete" || (a === "status" && to === "complete")) return "Complete";
+  if (a === "complete_request") return "Complete Req";
+  if (a === "complete_reject") return "Complete Reject";
   if (a === "extend_request") return "Extend Req";
   if (a === "extend_reject") return "Extend Reject";
   if (a === "extend" || a === "mp_dates") return "Extend";
@@ -249,6 +253,8 @@ const ACTION_FILTER_ORDER_BOARD = [
   "hold_request",
   "hold_reject",
   "complete",
+  "complete_request",
+  "complete_reject",
   "extend_request",
   "extend",
   "extend_reject",
@@ -681,18 +687,18 @@ export default function PlanHistoryRegister({
   }, [load, onChanged]);
 
   const openApprove = useCallback(() => {
-    if (!pendingItem) return toast.info("Select a pending Hold / Extend request to Approve.");
+    if (!pendingItem) return toast.info("Select a pending request to Approve.");
     setDecideItem(pendingItem);
   }, [pendingItem]);
 
   const openEdit = useCallback(() => {
-    if (!pendingItem) return toast.info("Select a pending Hold / Extend request to Edit.");
+    if (!pendingItem) return toast.info("Select a pending request to Edit.");
     setEditItem(pendingItem);
   }, [pendingItem]);
 
   const openDelete = useCallback(() => {
     if (!undoItem) {
-      return toast.info("Select a Start / Hold / Extend log to Delete.");
+      return toast.info("Select a Start / Hold / Extend / Complete request log to Delete.");
     }
     setDeleteItem(undoItem);
   }, [undoItem]);
@@ -708,8 +714,8 @@ export default function PlanHistoryRegister({
       if (pendingItem) setDecideItem(pendingItem);
     },
     canApproveSelection: () => Boolean(pendingItem),
-    approveBlockedMessage: "Select a pending Hold / Extend request to Approve (Ctrl+A).",
-    onApproveBlocked: () => toast.info("Select a pending Hold / Extend request to Approve (Ctrl+A)."),
+    approveBlockedMessage: "Select a pending request to Approve (Ctrl+A).",
+    onApproveBlocked: () => toast.info("Select a pending request to Approve (Ctrl+A)."),
   });
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
@@ -786,7 +792,7 @@ export default function PlanHistoryRegister({
                     module={module}
                     disabled={!pendingItem}
                     onClick={openEdit}
-                    title="Edit pending Hold / Extend"
+                    title="Edit pending request"
                     className={`${LIST_PAGE_OUTLINE_ACTION} text-slate-700`}
                   />
                   <ActionButton
@@ -797,14 +803,14 @@ export default function PlanHistoryRegister({
                     icon={CheckCircle}
                     disabled={!pendingItem}
                     onClick={openApprove}
-                    title="Approve pending Hold / Extend (Ctrl+A)"
+                    title="Approve pending request (Ctrl+A)"
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300 text-emerald-600`}
                   />
                   <ListPageDeleteButton
                     module={module}
                     disabled={!undoItem}
                     onClick={openDelete}
-                    title="Delete Start / Hold / Extend log"
+                    title="Delete Start / Hold / Extend / Complete request log"
                   />
                 </>
               ) : null}

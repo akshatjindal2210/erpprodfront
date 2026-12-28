@@ -4,6 +4,7 @@ Cross-app **internal helper API** catalog (paths, allowlists, caller pages): [..
 
 | Note | Topic |
 |------|--------|
+| [v5.2.17.md](./v5.2.17.md) | **Latest item codes** across the application, exports, and edits · **IMS Shortage** reports allow actions on single-entry rows · **HRMS Live Attendance** follows company Day Start · **Production Root Card** and **Material Handling** |
 | [v5.2.16.md](./v5.2.16.md) | **Shortage** — `statuscode` (no `approved`) · **IMS Shortage page** simplified (Register · Reports: Action Pending / Report / Primary Report) · carry forward + **Old Month** · new **Purchase → BOP Shortage** · Maintain JC Status filter · DataTable scroll fix · **Task** filters kept on the task detail page (like Reports) · **Job Openings** Close / Reopen + newest-first match list, `jobs/clone` + careers seed script removed |
 | [v5.2.15.md](./v5.2.15.md) | **Production Job Card split** — `prod_jc` (accept / Tooling) + `mjcnew` (job card) · auto migration · module-wise Fetch / Add / Edit / Delete map |
 | [v5.2.14.md](./v5.2.14.md) | HRMS **Job Openings** · **Employee Master** · Route Card **Qty = PE OK** · PE **Coil/Bin dropdown speed** · RM IPR · Attendance |

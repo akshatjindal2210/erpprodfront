@@ -4,8 +4,8 @@ import { renderCoilCompactCell, renderCoilCustomerCell, renderCoilInwardUidCell,
 
 export const COIL_CARD_CONFIG = {
   titleKey: "coil_no_uid",
-  badgeIndices: [4],
-  detailKeys: ["mrn_uid", "item_code", "item_desc", "qc_uid", "rm_uid", "sa_id", "ipr_uid", "in_uid", "out_uid", "pjobcardno", "macname", "heat_no", "acc_name", "location_no"],
+  badgeIndices: [5],
+  detailKeys: ["tqty", "mrn_uid", "item_code", "item_desc", "qc_uid", "rm_uid", "sa_id", "ipr_uid", "in_uid", "out_uid", "pjobcardno", "macname", "heat_no", "acc_name", "location_no"],
   footerKey: "acc_name",
 };
 
@@ -15,6 +15,8 @@ export const COIL_HEADERS = [
   ["MRN UID", "mrn_uid", renderCoilMrnCell, { width: "72px" }],
   ["Item Code", "item_code", (v) => renderCoilCompactCell(v, "font-mono font-bold"), { width: "108px" }],
   ["Description", "item_desc", (v) => renderCoilCompactCell(v, "font-bold text-slate-700 truncate max-w-[140px] block", v), { width: "148px" }],
+  // Total Qty = original quantity when the coil was created; Qty = current quantity.
+  ["Total Qty", "tqty", (v, row) => v == null ? "—" : renderCoilQtyCell(v, row), { width: "90px", align: "center" }],
   ["Qty", "qty", renderCoilQtyCell, { width: "52px", align: "center" }],
   ["Area", "location_no", renderCoilLocationCell, { width: "100px", align: "center", copyValue: (row) => resolveCoilLocationLabel(row)}],
   ["QC", "qc_uid", renderCoilQcIdStatusCell, { width: "96px", align: "center", copyValue: resolveCoilQcIdStatusLabel }],

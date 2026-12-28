@@ -108,7 +108,7 @@ export const QUICK_LAUNCH_CODES = [
   { code: "PMP", label: "Manpower",                   route: ROUTES.PRODUCTION_JOB_CARD_CALENDAR, module: "production_manpower", app: "production" },
   { code: "PTT", label: "Table",                      route: ROUTES.PRODUCTION_PLANNING_TABLE, module: "production_table",         app: "production" },
   { code: "PRE", label: "Production Entry",           route: ROUTES.PRODUCTION_ENTRY,        module: "production_entry",          app: "production" },
-  { code: "PBG", label: "Bin Management",             route: ROUTES.PRODUCTION_BIN_MANAGE,   module: "production_bin_manage",     app: "production" },
+  { code: "PBG", label: "Material Handling",             route: ROUTES.PRODUCTION_BIN_MANAGE,   module: "production_bin_manage",     app: "production" },
   { code: "PRA", label: "Production Activity Logs",   route: ROUTES.PRODUCTION_ACTIVITY_LOGS,module: "production_activity_logs",  app: "production" },
   { code: "PBL", label: "Bin Transaction Log",        route: ROUTES.PRODUCTION_BIN_LOGS,     module: "production_bin_manage",     app: "production" },
 

@@ -1,5 +1,6 @@
 import { Layers, List } from "lucide-react";
 import { formatDateTime, formatDocDate } from "@/platform/utils/core/utilHelper";
+import { REPORT_TRACK_COLS } from "@/apps/ims/modules/shortage/shortageColumns";
 import { isShortageAuthorized, latestShortageRemark } from "@/apps/ims/modules/shortage/shortageStatus";
 
 /** Calendar YYYY-MM (date prefix, no TZ shift). */
@@ -179,9 +180,7 @@ export function buildShortageMasterHeaders({ onDrillToItems } = {}) {
       <span className="text-[10px] text-slate-500 truncate block" title={v || row?.approved_by || ""}>{v || row?.approved_by || "—"}</span>
     ), { width: "140px" }],
     */
-    ["Approved At", "approved_at", (v) => (
-      <span className="text-[10px] text-slate-400 font-medium">{v ? formatDateTime(v) : "—"}</span>
-    ), { width: "150px", copyValue: (row) => (row.approved_at ? formatDateTime(row.approved_at) : "—") }],
+    ...REPORT_TRACK_COLS, // Days · Last Approved · Last Remark (same as IMS Shortage reports)
   ];
 }
 

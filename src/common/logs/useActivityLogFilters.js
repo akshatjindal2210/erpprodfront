@@ -38,8 +38,20 @@ const APP_ACTION_TYPE_OPTIONS = [
   { value: "UNLOCK", label: "Unlock" },
 ];
 
+/** Root Card and Material Handling actions. */
+const PRODUCTION_ACTION_TYPE_OPTIONS = [
+  { value: "PRINT", label: "Print" },
+  { value: "ASSIGN", label: "Assign" },
+  { value: "TRANSFER", label: "Transfer" },
+  { value: "RELIEVE", label: "Relieve" },
+  { value: "LOCATION", label: "Location" },
+  { value: "HANDOVER", label: "Handover" },
+  { value: "COMPLETE", label: "Complete" },
+];
+
 function actionTypeOptions({ crossApp = false, appType = "" } = {}) {
   const scopedToApp = !crossApp || Boolean(String(appType || "").trim());
+  if (String(appType || "").toLowerCase() === "production") return [...APP_ACTION_TYPE_OPTIONS, ...PRODUCTION_ACTION_TYPE_OPTIONS];
   if (scopedToApp) return APP_ACTION_TYPE_OPTIONS;
   return [
     APP_ACTION_TYPE_OPTIONS[0],

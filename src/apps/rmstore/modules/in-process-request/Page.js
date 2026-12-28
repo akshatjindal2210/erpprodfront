@@ -743,7 +743,7 @@ export default function InProcessRequestPage() {
                   action="add"
                   label="New"
                   icon={Plus}
-                  onClick={openNewModal}
+                  onClick={openBlankNew}
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0"
                 />
                 <ActionButton
@@ -938,7 +938,10 @@ export default function InProcessRequestPage() {
         }}
       />
 
-      <RootCardScanModal open={rootCardOpen} onClose={() => setRootCardOpen(false)} onBack={openBlankNew} />
+      <RootCardScanModal open={rootCardOpen} onClose={() => setRootCardOpen(false)} onBack={() => {
+          setRootCardOpen(false);
+          openBlankNew();
+        }} />
       <DeleteModal
         item={deleteItem}
         onClose={() => setDeleteItem(null)}

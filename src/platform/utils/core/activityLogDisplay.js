@@ -167,6 +167,11 @@ const ACTION_LABELS = {
   ASSIGN: "Assign",
   REASSIGN: "Reassign",
   RECEIVE: "Receive",
+  TRANSFER: "Transfer",
+  RELIEVE: "Relieve",
+  LOCATION: "Location",
+  HANDOVER: "Handover",
+  COMPLETE: "Complete",
 };
 
 const ACTION_BADGE_CLASS = {
@@ -189,6 +194,12 @@ const ACTION_BADGE_CLASS = {
   REJECT: "bg-rose-50 text-rose-600 border-rose-100",
   UNDO: "bg-rose-50 text-rose-600 border-rose-100",
   GENERATE: "bg-violet-50 text-violet-700 border-violet-100",
+  ASSIGN: "bg-indigo-50 text-indigo-600 border-indigo-100",
+  TRANSFER: "bg-blue-50 text-blue-600 border-blue-100",
+  RELIEVE: "bg-amber-50 text-amber-700 border-amber-100",
+  LOCATION: "bg-sky-50 text-sky-700 border-sky-100",
+  HANDOVER: "bg-violet-50 text-violet-700 border-violet-100",
+  COMPLETE: "bg-emerald-50 text-emerald-600 border-emerald-100",
 };
 
 const MODULE_LABELS = {
@@ -231,8 +242,8 @@ const MODULE_LABELS = {
   production_table: "Production Table",
   production_manpower: "Production Manpower",
   production_entry: "Production Entry",
-  entry: "Entry",
-  production_bin_manage: "Bin Management",
+  entry: "Production Entry",
+  production_bin_manage: "Material Handling",
   production_tooling: "Tooling",
   production_activity_logs: "Activity Logs",
   rm_mrn_portal: "MRN Portal",
@@ -440,6 +451,7 @@ const PRODUCTION_MODULE_ROUTES = {
   production_table: PRODUCTION_ROUTES.PRODUCTION_PLANNING_TABLE,
   production_manpower: PRODUCTION_ROUTES.PRODUCTION_JOB_CARD_CALENDAR,
   production_entry: PRODUCTION_ROUTES.PRODUCTION_ENTRY,
+  entry: PRODUCTION_ROUTES.PRODUCTION_ENTRY,
   production_bin_manage: PRODUCTION_ROUTES.PRODUCTION_BIN_MANAGE,
   production_tooling: PRODUCTION_ROUTES.PRODUCTION_TOOLING,
   production_activity_logs: PRODUCTION_ROUTES.PRODUCTION_ACTIVITY_LOGS,

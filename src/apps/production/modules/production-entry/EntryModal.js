@@ -34,9 +34,8 @@ import { appConfigService } from "@/apps/settings/lib/services/appConfigService"
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
 import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, assertTrayEligibleForPe, binPairsFieldToRows, binQtyDisplayRows,
-  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, parseIdQtyPairs, sumBinOkQty } from "./entryBinLedger";
+  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, isBinId, isRootCardScan, parseIdQtyPairs, sameBin, sumBinOkQty } from "./entryBinLedger";
 import EntryBinPickPanel from "./EntryBinPickPanel";
-import EntryCoilPickPanel from "./EntryCoilPickPanel";
 
 const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
 const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
@@ -340,7 +339,7 @@ const KgHint = ({ gweight, qty }) => {
   if (kg == null) return null;
   return <p className="text-[10px] font-semibold tabular-nums text-indigo-500/80 leading-tight mt-0.5">{kg} kg</p>;
 };
-/** View-only Input / Output bin list (create layout mirror). */
+/** Read-only list of Input or Output Root Cards. */
 const ViewBinSection = ({ title, rows, gweight }) => {
   if (!rows?.length) return null;
   return (
@@ -403,7 +402,6 @@ const EMPTY = {
   lose_qty: "",
   rej_qty: "",
   ok_qty: "",
-  coil_no_uid: "",
   remark: "",
 };
 
@@ -518,45 +516,15 @@ function qtyField(v) {
   return v != null && v !== "" ? v : "";
 }
 
-/** Hydrate selected coils from get/list row (API `coils` or JSON `coildocnos`). */
-function coilsFromEntry(row) {
-  if (!row) return [];
-  let raw = Array.isArray(row.coils) ? row.coils : null;
-  if (!raw && typeof row.coildocnos === "string" && row.coildocnos.trim().startsWith("[")) {
-    try {
-      const p = JSON.parse(row.coildocnos.trim());
-      raw = Array.isArray(p) ? p : [];
-    } catch {
-      raw = [];
-    }
+/** RM coils saved on older entries (now picked on Generate Root Card). */
+function oldEntryCoils(row) {
+  const text = String(row?.coildocnos || "").trim();
+  if (!text.startsWith("[")) return text;
+  try {
+    return JSON.parse(text).map((c) => c?.coil_no_uid).filter(Boolean).join(", ");
+  } catch {
+    return "";
   }
-  if (!raw?.length && typeof row.coildocnos === "string" && row.coildocnos.trim()) {
-    raw = row.coildocnos.split(",").map((u) => ({ coil_no_uid: u.trim() }));
-  }
-  return (raw || [])
-    .map((c) => {
-      const uid = String(typeof c === "string" ? c : c?.coil_no_uid || "").trim();
-      if (!uid) return null;
-      const qty = c?.qty != null && c?.qty !== "" ? Number(c.qty) : null;
-      const consumed = c?.consume === true;
-      return {
-        coil_no_uid: uid,
-        qty,
-        available_qty: qty,
-        lot: c?.lot != null && c?.lot !== "" ? Number(c.lot) : null,
-        // Keep consume flag for save; UI shows unchecked when locked.
-        consume: consumed,
-        consumeLocked: consumed,
-        status: consumed ? "consumed" : "pending",
-        heat_no: c?.heat_no ? String(c.heat_no).trim() : null,
-        label: uid,
-      };
-    })
-    .filter(Boolean);
-}
-
-function coilUidListFromEntry(row) {
-  return coilsFromEntry(row).map((c) => c.coil_no_uid);
 }
 
 function toForm(row) {
@@ -599,7 +567,6 @@ function toForm(row) {
     lose_qty: qtyField(row.lose_qty ?? row.lqty),
     rej_qty: qtyField(row.rej_qty ?? row.rqty),
     ok_qty: qtyField(row.ok_qty ?? row.oqty),
-    coil_no_uid: row.coil_no_uid || row.coil || "",
     remark: row.remark || "",
     docdt,
     start_dt,
@@ -712,15 +679,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [lockI4Qty, setLockI4Qty] = useState(false);
   const [machineLabel, setMachineLabel] = useState("");
   const [procStage, setProcStage] = useState(PROCESS_STAGE.MID);
-  /** Input = start_bin · Output = end_bin (multi allowed). */
+  /** Selected Input and Output Root Cards. */
   const [inputBins, setInputBins] = useState([]);
   const [outputBins, setOutputBins] = useState([]);
-  /** Assign setup bins for this JC+machine — pick instead of scan when already linked. */
+  /** Root Cards linked to this job card and machine through Material Handling setup. */
   const [linkedStarts, setLinkedStarts] = useState([]);
   const [linkedEnds, setLinkedEnds] = useState([]);
   const [linkedPairs, setLinkedPairs] = useState([]);
-  const [selectedCoils, setSelectedCoils] = useState([]);
-  /** View mode: bin ledger lines for this entry (code + qty). */
+  /** Root Cards saved on the viewed entry. */
   const [viewBinLines, setViewBinLines] = useState([]);
   /** Phone scan target: machine | start_bin | end_bin */
   const [phoneScanTarget, setPhoneScanTarget] = useState("machine");
@@ -734,8 +700,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   latestFormRef.current = form;
   const lastProdNoRef = useRef("");
   const machineScanRef = useRef(async () => {});
-  const coilScanRef = useRef(null);
-  const qrDecodeTargetRef = useRef("bin");
   const toastRef = useRef({});
   const scanBusyRef = useRef(false);
   const inputBinsRef = useRef([]);
@@ -744,7 +708,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const closeSnackbar = useCallback(() => setSnackbar((s) => ({ ...s, open: false })), []);
   const { showScanToast, showScanSuccess } = useScanSnackbarActions(setSnackbar, toastRef);
   const inputSettings = useInputSettings({ enabled: open });
-  /** Create + edit: live bins. View: read-only bin block. */
+  /** Create and edit require Root Cards; view mode is read-only. */
   const needsBinFlow = !isView;
   const hasMachine = Number(form.machine) > 0;
   const hasJc = Boolean(String(form.jc || "").trim());
@@ -753,7 +717,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const showJcField = isExisting || !isPhone || hasMachine;
   const showAfterJc = hasJc;
   const binMode = binModeForStage(procStage);
-  const showCoilPick = procStage === PROCESS_STAGE.START && hasJc;
   const binsReady =
     !needsBinFlow ||
     (binMode === "assign" && outputBins.length > 0) ||
@@ -762,19 +725,19 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   /** START = out only · MID = both · END = in only (hide unused). */
   const inputEnabled = binMode === "relieve" || binMode === "transfer";
   const outputEnabled = binMode === "assign" || binMode === "transfer";
-  /** START: qty after JC/machine. MID/END: qty + Output only after Input bin selected. */
+  /** START shows quantities after the job card; MID and END wait for an Input Root Card. */
   const inputBinSelected = !inputEnabled || inputBins.length > 0;
   const showQtyRow = isView || (showAfterJc && hasMachine && inputBinSelected);
   const entryOkQty = Math.max(0, (qtyOrZero(form.prd_qty) ?? 0) - (qtyOrZero(form.rej_qty) ?? 0));
   const entryOkQtyRef = useRef(entryOkQty);
   entryOkQtyRef.current = entryOkQty;
   const prdLocked = !isView && lockI4Qty && i4FromApi && Number(form.i4qty) > 0;
-  /** MID/END: stage-1 stock on Input bin(s) — Total Production / OK cannot exceed this. */
+  /** Quantity available on the Input Root Cards; Total Production cannot exceed it. */
   const inputStockQty =
     (binMode === "transfer" || binMode === "relieve") && inputBins.length
       ? inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0)
       : null;
-  // Banner: for MID (transfer) prefer the side that does not match OK so "must match" is clear.
+  // For MID, show the side that does not match the OK quantity.
   const binOkSum = (() => {
     if (binMode === "assign") return sumBinOkQty(outputBins);
     if (binMode === "relieve") return sumBinOkQty(inputBins);
@@ -789,20 +752,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const showBinQtyInputs = binsReady && entryOkQty > 0;
   const viewBinGroups = useMemo(() => {
     if (!isView) return { inputs: [], outputs: [], other: [] };
-    let rows = binQtyDisplayRows(editData?.bin, viewBinLines);
-    if (!rows.length) {
-      rows = [
-        ...binPairsFieldToRows(editData?.inbin, "in"),
-        ...binPairsFieldToRows(editData?.outbin, "out"),
-      ];
-    }
+    const rows = viewBinLines.length
+      ? binQtyDisplayRows(viewBinLines)
+      : [...binPairsFieldToRows(editData?.inroot, "in"), ...binPairsFieldToRows(editData?.outroot, "out")];
     return groupBinQtyDisplayRows(rows);
-  }, [isView, editData?.bin, editData?.inbin, editData?.outbin, viewBinLines]);
+  }, [isView, editData?.inroot, editData?.outroot, viewBinLines]);
   const hasViewBins =
     viewBinGroups.inputs.length > 0 || viewBinGroups.outputs.length > 0 || viewBinGroups.other.length > 0;
-  /** Input (if needed) before Target; Output just after Target — full rows, hide unused. */
   const canShowBinSection = needsBinFlow && hasMachine && hasJc;
-  /** Laptop always types bin code; phone follows device scan settings. */
 
   useEffect(() => {
     inputBinsRef.current = inputBins;
@@ -812,9 +769,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   }, [outputBins]);
 
   /**
-   * Keep bin OK in sync with produce − reject (create + edit).
-   * 1 bin → always full OK (Input changes when Total Production / Reject / OK changes).
-   * 2+ bins → if sum already matches OK keep; else scale to new OK (edit) or equal-split (create).
+   * Keeps Root Card quantities in line with the OK quantity.
+   * A single card takes the full OK quantity; several cards keep matching shares or are redistributed.
    */
   useEffect(() => {
     if (!needsBinFlow) return;
@@ -840,14 +796,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
     const keepOrSplit = (prev) => {
       if (!prev.length) return prev;
-      // 1 bin → always OK qty (edit Input updates when qty fields change).
+      // A single Root Card always takes the full OK quantity.
       if (prev.length === 1) {
         const only = prev[0];
         if (Number(only.ok_qty) === ok) return prev;
         return [{ ...only, ok_qty: ok }];
       }
       if (sumBinOkQty(prev) === ok && prev.every((b) => Number(b.ok_qty) > 0)) return prev;
-      // Edit: keep ratio when OK changes. Create: equal split.
+      // Edit keeps the existing ratio; create splits evenly.
       return isEdit ? scaleToOk(prev) : applySplitQtyToBins(prev, ok);
     };
 
@@ -931,7 +887,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setProcStage(PROCESS_STAGE.MID);
     setInputBins([]);
     setOutputBins([]);
-    setSelectedCoils(isExisting ? coilsFromEntry(editData) : []);
     setLinkedStarts([]);
     setLinkedEnds([]);
     setLinkedPairs([]);
@@ -1002,7 +957,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     };
   }, [open, isExisting, editData?.docno, dateRange.min, dateRange.max, isPhone]);
 
-  // Recompute target / clamp. MID/END: process from input-bin stock only.
+  // Recomputes the target and limits quantities to the Input Root Card stock on MID and END.
   useEffect(() => {
     if (!open || isView) return;
     const maxIn = inputStockQty != null && inputStockQty > 0 ? inputStockQty : null;
@@ -1012,7 +967,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     });
   }, [open, isView, isEdit, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours, inputStockQty]);
 
-  // MID/END: after Input bin select → Total Production = bin stock (process that qty).
+  // MID and END: Total Production defaults to the stock on the selected Input Root Cards.
   useEffect(() => {
     if (!open || isView || isEdit) return;
     if (!(binMode === "transfer" || binMode === "relieve")) return;
@@ -1115,8 +1070,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   }, [open, isView, editData?.docno]);
 
   /**
-   * Edit: load Input/Output ok_qty from prod_entry.inbin/outbin (source of truth).
-   * live = tray stock for display; qty = live (+ ok credit on input) for MID/END validation only.
+   * Edit: reloads the Root Cards saved in prod_entry.inroot and outroot.
+   * `live` is the current stock; `qty` on an Input card also includes this entry's quantity for validation.
    */
   useEffect(() => {
     if (!open || !isEdit || !(Number(editData?.docno) > 0)) return;
@@ -1132,69 +1087,23 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           formPrd > 0 ? formPrd - Math.min(formRej, formPrd) : Math.floor(Number(editData?.ok_qty ?? editData?.oqty) || 0)
         );
 
-        // Prefer saved entry fields — not equal-split guesswork.
-        let inPairs = parseIdQtyPairs(editData?.inbin);
-        let outPairs = parseIdQtyPairs(editData?.outbin);
-
-        if (!inPairs.length && !outPairs.length) {
-          const res = await entryService.getBins(editData.docno);
-          if (!alive) return;
-          const lines = Array.isArray(res?.data) ? res.data : [];
-          const inMap = new Map();
-          const outMap = new Map();
-          const addPair = (map, id, q, code) => {
-            if (!(id > 0) || !(q > 0)) return;
-            const prev = map.get(id) || { id, ok_qty: 0, code: "" };
-            map.set(id, {
-              id,
-              ok_qty: prev.ok_qty + q,
-              code: String(code || prev.code || "").trim(),
-            });
-          };
-          for (const line of lines) {
-            const side = String(line.type || "").toLowerCase();
-            const q = Math.max(0, Math.floor(Number(line.qty) || 0));
-            if (side === "in" || side === "relieve") {
-              addPair(inMap, Number(line.inbin || line.start_bin || line.id) || 0, q, line.label || line.start_code);
-            } else if (side === "out" || side === "assign") {
-              addPair(outMap, Number(line.outbin || line.end_bin || line.id) || 0, q, line.label || line.end_code);
-            } else if (side === "transfer") {
-              addPair(inMap, Number(line.inbin || line.start_bin) || 0, q, line.start_code || line.label);
-              addPair(outMap, Number(line.outbin || line.end_bin) || 0, q, line.end_code || line.label);
-            }
-          }
-          inPairs = [...inMap.values()];
-          outPairs = [...outMap.values()];
-        }
+        const inPairs = parseIdQtyPairs(editData?.inroot);
+        const outPairs = parseIdQtyPairs(editData?.outroot);
 
         const hydrate = async (pair, { credit = false } = {}) => {
-          const id = Number(pair.id) || 0;
-          const ok_qty = Math.max(0, Math.floor(Number(pair.ok_qty) || 0));
-          let code = String(pair.code || "").trim();
-          let live = 0;
-          let pjobcardno = jc || null;
-          // Always scan with a STRING (id or code). Passing a number spreads to {} and fails → "#406".
-          const scanKey = id > 0 ? String(id) : code;
-          if (scanKey) {
-            try {
-              const scanned = await entryService.scanBin(scanKey);
-              const b = scanned?.data || scanned || {};
-              live = Math.max(0, Number(b.qty) || 0);
-              if (b.code) code = String(b.code).trim();
-              if (b.pjobcardno) pjobcardno = String(b.pjobcardno).trim();
-            } catch {
-              /* keep */
-            }
-          }
-          if (!code) code = id ? `#${id}` : "";
+          const { id, ok_qty } = pair;
+          const b = await entryService.scanBin({ root_id: id }).then((r) => r?.data || {}, () => ({}));
+          const live = Math.max(0, Number(b.qty) || 0);
           return {
             id,
-            code,
+            code: b.code || `#${id}`,
+            bincode: b.bincode || null,
+            binid: b.binid || null,
             ok_qty,
             live,
-            // Validation stock: input can use this entry's ok again (stock already moved out).
+            // An Input card can reuse the quantity this entry already took.
             qty: credit ? live + ok_qty : live,
-            pjobcardno,
+            pjobcardno: b.pjobcardno || jc || null,
           };
         };
 
@@ -1204,7 +1113,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         for (const p of outPairs) outs.push(await hydrate(p, { credit: false }));
         if (!alive) return;
 
-        // 1 bin on a side → that side must equal OK (create/edit).
+        // A single Root Card on either side takes the full OK quantity.
         if (formOk > 0 && ins.length === 1) {
           ins[0] = { ...ins[0], ok_qty: formOk, qty: (ins[0].live || 0) + formOk };
         }
@@ -1256,7 +1165,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const jc = String(editData?.jc || editData?.pjobcardno || "").trim();
     let alive = true;
     (async () => {
-      // Same as Add: process stage drives bin UI (START/MID/END), not default MID.
+      // The process stage decides which Root Card fields are shown.
       let run = num(editData?.run_proc);
       let next = num(editData?.next_proc);
       let runStage = num(editData?.run_stage ?? editData?.rstage);
@@ -1682,7 +1591,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     }
   };
 
-  /** Phone: Process Master stage → bin scan mode (START / MID / END). */
+  /** Loads the Process Master stage that sets the Root Card mode. */
   const loadProcStage = async (proccode) => {
     const id = num(proccode);
     if (!(id > 0)) {
@@ -1710,7 +1619,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setPhoneScanTarget(mode === "assign" ? "end_bin" : "start_bin");
   };
 
-  /** Prefer Bin Manage Assign setup for this JC+machine — no re-scan when already linked. */
+  /** Fills Root Cards already linked to this job card and machine. */
   const applyLinkedSetupBins = async (jc, maccode, stage) => {
     try {
       const res = await entryService.getLinkedBins({
@@ -1730,21 +1639,21 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       if (mode === "assign") {
         if (ends.length) {
           setOutputBins(ends);
-          showScanSuccess(`link-e-${ends[0].id}`, `Linked ${ends.length} output bin(s)`, 2000);
+          showScanSuccess(`link-e-${ends[0].id}`, `Linked ${ends.length} output Root Card(s)`, 2000);
         }
         return;
       }
       if (mode === "relieve") {
         if (starts.length) {
           setInputBins(starts);
-          showScanSuccess(`link-s-${starts[0].id}`, `Linked ${starts.length} input bin(s)`, 2000);
+          showScanSuccess(`link-s-${starts[0].id}`, `Linked ${starts.length} input Root Card(s)`, 2000);
         }
         return;
       }
       // MID — take all pairs as input/output lists
       if (pairs.length) {
-        setInputBins(pairs.map((p) => p.start).filter((b) => Number(b?.id) > 0));
-        setOutputBins(pairs.map((p) => p.end).filter((b) => Number(b?.id) > 0));
+        setInputBins(pairs.map((p) => p.start).filter((b) => isBinId(b?.id)));
+        setOutputBins(pairs.map((p) => p.end).filter((b) => isBinId(b?.id)));
         showScanSuccess(
           `link-p-${pairs[0].start?.id}-${pairs[0].end?.id}`,
           `Linked ${pairs.length} pair(s)`,
@@ -1756,7 +1665,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     }
   };
 
-  /** After JC + machine: resolve run/next from plan+Eng route, then process stage for bins. */
+  /** After JC + machine: resolve run/next from plan+Eng route, then the process stage for Root Cards. */
   const syncPhoneAfterJc = async (jc, maccode) => {
     const mac = Number(maccode);
     const loaded = await loadPlan(jc, { maccode: mac, itemdcode: form.itemdcode });
@@ -1989,7 +1898,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     clearErr("machine");
     await loadProcessDept(run_proc);
     await loadProcStage(run_proc);
-    // One place for stage + bin mode (Machine→JC and JC→Machine)
+    // Sets the process stage and Root Card mode.
     if (needsBinFlow && linkedJc) await syncPhoneAfterJc(linkedJc, maccode);
     return true;
   };
@@ -2030,7 +1939,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     async (rawInput, opts = {}) => {
       if (!rawInput || scanBusyRef.current || saving) return;
       const forceTarget = opts?.forceTarget || null;
-      // Phone: machine QR first. Laptop: machine is dropdown — only bin codes here.
+      // On a phone the machine is scanned first; on desktop only Root Cards are scanned here.
       const wantMachine = isPhone && !forceTarget && (phoneScanTarget === "machine" || !Number(form.machine));
       if (!wantMachine && !needsBinFlow) return;
       if (!wantMachine && (!Number(form.machine) || !String(form.jc || "").trim())) {
@@ -2050,27 +1959,32 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           return;
         }
 
-        const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
-        if (!valid) throw new Error("Invalid bin code.");
         const jcNo = String(form.jc || "").trim();
         if (!jcNo) throw new Error("Select job card first.");
         const mode = binModeForStage(procStage);
         const scanRole = forceTarget === "end_bin" ? "output" : forceTarget === "start_bin" ? "input" : mode === "assign" ? "output" : mode === "relieve" ? "input" : phoneScanTarget === "end_bin" ? "output" : "input";
+        // Output accepts a Root Card; Input accepts a Root Card or the bin holding it.
+        const { normalizedRaw, lookupKey, valid } = parseBinScanForApi(rawInput);
+        let scanCode = normalizedRaw;
+        if (scanRole === "input" && !isRootCardScan(normalizedRaw)) {
+          if (!valid) throw new Error("Invalid Root Card or bin code.");
+          scanCode = lookupKey || normalizedRaw;
+        }
         const res = await entryService.scanBin({
-          code: lookupKey || normalizedRaw,
+          code: scanCode,
           jc: jcNo,
           role: scanRole,
           run_proc: num(form.run_proc),
           run_stage: num(form.run_stage),
         });
-        if (res?.success === false) throw new Error(res?.message || "Bin scan failed.");
+        if (res?.success === false) throw new Error(res?.message || "Root Card scan failed.");
         const bin = res?.data;
-        if (!bin?.id) throw new Error("Bin not found.");
+        if (!bin?.id) throw new Error("Root Card not found.");
 
         const pushUnique = (listRef, setter, row, label) => {
           const cur = listRef.current || [];
-          if (cur.some((b) => Number(b.id) === Number(row.id))) {
-            showScanToast("error", "dup-bin", `${row.code} already added.`, 2000);
+          if (cur.some((b) => sameBin(b, row))) {
+            showScanToast("error", "dup-bin", `${row.code} is already added.`, 2000);
             return null;
           }
           const next = [...cur, row];
@@ -2081,44 +1995,29 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           return next;
         };
 
-        if (mode === "assign") {
-          assertTrayEligibleForPe(bin, { jc: jcNo, role: "output", run_proc: form.run_proc });
-          assertBinFreeForJc(bin, jcNo, "output");
-          pushUnique(outputBinsRef, setOutputBins, bin, "Output");
-          return;
-        }
-        if (mode === "relieve") {
-          assertTrayEligibleForPe(bin, { jc: jcNo, role: "input", run_proc: form.run_proc });
-          assertBinFreeForJc(bin, jcNo, "input");
-          assertStartBinHasQty(bin);
-          pushUnique(inputBinsRef, setInputBins, bin, "Input");
-          return;
-        }
         // MID: Input first, then Output (progressive). Desktop can force side via field Enter.
-        const midTarget = forceTarget || phoneScanTarget;
-        if (midTarget !== "end_bin") {
-          assertTrayEligibleForPe(bin, { jc: jcNo, role: "input", run_proc: form.run_proc });
-          assertBinFreeForJc(bin, jcNo, "input");
+        const mid = mode === "transfer";
+        if (mid && scanRole === "output") {
+          if (!(inputBinsRef.current || []).length) {
+            showScanToast("error", "need-in", "Scan the Input Root Card first.", 2000);
+            setPhoneScanTarget("start_bin");
+            return;
+          }
+          if (inputBinsRef.current.some((b) => sameBin(b, bin))) {
+            showScanToast("error", "same-bin", "The Output Root Card must be different from the Input Root Card.", 2000);
+            return;
+          }
+        }
+        assertTrayEligibleForPe(bin, { jc: jcNo, role: scanRole, run_proc: form.run_proc });
+        assertBinFreeForJc(bin, jcNo);
+        if (scanRole === "input") {
           assertStartBinHasQty(bin);
           pushUnique(inputBinsRef, setInputBins, bin, "Input");
-          setPhoneScanTarget("end_bin");
+          if (mid) setPhoneScanTarget("end_bin");
           return;
         }
-        if (!(inputBinsRef.current || []).length) {
-          showScanToast("error", "need-in", "Scan Input bin first.", 2000);
-          setPhoneScanTarget("start_bin");
-          return;
-        }
-        if ((inputBinsRef.current || []).some((b) => Number(b.id) === Number(bin.id))) {
-          showScanToast("error", "same-bin", "Output bin must be different from Input.", 2000);
-          return;
-        }
-        assertTrayEligibleForPe(bin, { jc: jcNo, role: "output", run_proc: form.run_proc });
-        assertBinFreeForJc(bin, jcNo, "output");
         const outs = pushUnique(outputBinsRef, setOutputBins, bin, "Output");
-        if (!outs) return;
-        const ins = (inputBinsRef.current || []).length;
-        setPhoneScanTarget(outs.length < ins ? "end_bin" : "start_bin");
+        if (mid && outs) setPhoneScanTarget(outs.length < inputBinsRef.current.length ? "end_bin" : "start_bin");
       } catch (err) {
         showScanToast("error", "phone-scan", err?.message || "Scan failed.", 2400);
       } finally {
@@ -2139,10 +2038,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     elementId: PHONE_SCANNER_ID,
     onDecoded: (raw) => {
       setCameraOn(false);
-      if (qrDecodeTargetRef.current === "coil" && typeof coilScanRef.current === "function") {
-        void coilScanRef.current(raw);
-        return;
-      }
       void machineScanRef.current(raw);
     },
     fps: 15,
@@ -2153,7 +2048,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     },
   });
 
-  /** Which bin to scan now (DB: START→end_bin, MID→both, END→start). */
+  /** Label of the field being scanned. */
   const binScanLabel =
     phoneScanTarget === "machine" || !hasMachine
       ? "Machine"
@@ -2161,7 +2056,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const phoneScanHint =
     phoneScanTarget === "machine" || !hasMachine
       ? "Scan or type machine…"
-      : `Scan or type ${String(binScanLabel).toLowerCase()}…`;
+      : `Scan or type ${binScanLabel}…`;
   const processLabel = stageMeta(procStage).label;
 
   const clearInputBins = () => {
@@ -2188,7 +2083,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     outputBinsRef.current = next;
     setOutputBins(next);
   };
-  /** 2 bins → type one, other = OK − typed. 1 bin → always full OK. 3+ → manual (Split still available). */
+  /** Updates a Root Card quantity. With two cards, the other card takes the remaining OK quantity. */
   const setBinQty = (side, id, qty) => {
     const raw = String(qty ?? "").trim();
     const n = raw === "" ? "" : Math.max(0, Math.floor(Number(raw) || 0));
@@ -2196,14 +2091,14 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     const tid = Number(id);
     const patch = (prev) => {
       const list = Array.isArray(prev) ? prev : [];
-      // Single bin must equal OK — never allow a different qty (causes "must match").
+      // A single Root Card always equals the OK quantity.
       if (list.length === 1) {
         const only = list[0];
         if (Number(only.ok_qty) === need) return list;
         return [{ ...only, ok_qty: need }];
       }
       if (list.length === 2 && need > 0) {
-        // Empty typed field → clear other too; otherwise other = OK − typed.
+        // Clearing one field clears the other.
         const rest = n === "" ? "" : Math.max(0, need - n);
         return list.map((b) =>
           Number(b.id) === tid ? { ...b, ok_qty: n } : { ...b, ok_qty: rest }
@@ -2227,7 +2122,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (errors.bin) clearErr("bin");
   };
 
-  /** Re-apply equal split (after manual edits). */
+  /** Splits the OK quantity evenly across the selected Root Cards. */
   const equalSplitBins = () => {
     if (!(entryOkQty > 0)) return;
     if (binMode === "assign" || binMode === "transfer") {
@@ -2241,7 +2136,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const addInputBin = useCallback((bin) => {
     const cur = inputBinsRef.current || [];
-    if (cur.some((x) => Number(x.id) === Number(bin.id))) return;
+    if (cur.some((x) => sameBin(x, bin))) return;
     const next = [...cur, bin];
     inputBinsRef.current = next;
     setInputBins(next);
@@ -2249,7 +2144,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const addOutputBin = useCallback((bin) => {
     const cur = outputBinsRef.current || [];
-    if (cur.some((x) => Number(x.id) === Number(bin.id))) return;
+    if (cur.some((x) => sameBin(x, bin))) return;
     const next = [...cur, bin];
     outputBinsRef.current = next;
     setOutputBins(next);
@@ -2284,14 +2179,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     saving,
     scanning: scanningMachine,
     cameraOn,
-    setCameraOn: (on) => {
-      if (on) qrDecodeTargetRef.current = "bin";
-      setBinCameraOn(on);
-    },
+    setCameraOn: setBinCameraOn,
     binMode,
     processLabel,
     binNeedLabel: binModeLabel(binMode),
-    binScanLabel,
     phoneScanHint,
     phoneScanTarget,
     setPhoneScanTarget,
@@ -2497,11 +2388,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       e.bin =
         binMode === "transfer"
           ? !inputBins.length
-            ? "Scan Input bin(s)."
-            : "Scan matching Output bin(s)."
+            ? "Scan the Input Root Card."
+            : "Scan the matching Output Root Card."
           : binMode === "assign"
-            ? "Scan Output bin(s)."
-            : "Scan Input bin(s).";
+            ? "Scan the Output Root Card."
+            : "Scan the Input Root Card.";
     }
     const docDay = String(form.docdt || "").slice(0, 10);
     if (!docDay) e.docdt = "Select date.";
@@ -2539,45 +2430,30 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       inputStockQty > 0 &&
       prd > inputStockQty
     ) {
-      e.prd_qty = `Cannot exceed input bin qty (${inputStockQty}).`;
+      e.prd_qty = `Cannot exceed the Input Root Card quantity (${inputStockQty}).`;
     }
     if (rej == null || rej < 0) e.rej_qty = "Enter reject qty (0 or more).";
     else if (rej > (prd ?? 0)) e.rej_qty = "Reject cannot exceed produce.";
-    // Bin ledger moves OK qty (produce − reject)
+    // Root Cards move the OK quantity (production minus rejection).
     const okQty = Math.max(0, (prd ?? 0) - (rej ?? 0));
     if (needsBinFlow && !e.prd_qty && !e.rej_qty && okQty <= 0) {
-      e.prd_qty = "OK qty must be greater than 0 for bin.";
+      e.prd_qty = "OK quantity must be greater than 0.";
     }
     if (needsBinFlow && binsReady && !e.prd_qty && !e.bin && (binMode === "transfer" || binMode === "relieve")) {
       try {
         for (const b of inputBins) assertStartBinHasQty(b);
         if (okQty > 0 && inputStockQty != null && inputStockQty < okQty) {
-          e.bin = `Input bins have only ${inputStockQty}; need OK qty ${okQty}.`;
+          e.bin = `Input Root Cards have only ${inputStockQty} available; ${okQty} is required.`;
         }
       } catch (binErr) {
-        e.bin = binErr?.message || "Input bin has no qty.";
+        e.bin = binErr?.message || "The Input Root Card has no quantity.";
       }
     }
     if (needsBinFlow && binsReady && !e.prd_qty && !e.rej_qty && !e.bin && okQty > 0) {
       try {
         assertEntryBinQtys(binMode, inputBins, outputBins, okQty);
       } catch (binErr) {
-        e.bin = binErr?.message || "Bin qty must equal OK qty.";
-      }
-    }
-    if (showCoilPick && selectedCoils.length) {
-      for (const c of selectedCoils) {
-        const uid = String(c.coil_no_uid || "").trim();
-        const consumed =
-          String(c.status || "").toLowerCase() === "consumed" || c.consumeLocked === true;
-        if (!consumed && !(Number(c.available_qty ?? c.qty) > 0)) {
-          e.coil = `${uid || "Coil"}: no qty.`;
-          break;
-        }
-        if (!(Number(c.lot) > 0)) {
-          e.coil = `${uid || "Coil"}: lot required.`;
-          break;
-        }
+        e.bin = binErr?.message || "Root Card quantity must equal the OK quantity.";
       }
     }
     return e;
@@ -2603,9 +2479,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       const endHm = toHm(form.end_time);
       let endDay = String(form.end_dt || startDay).slice(0, 10);
       if (startHm && endHm && endHm <= startHm && endDay === startDay) endDay = addDaysYmd(startDay, 1);
-      const binFields = needsBinFlow
-        ? formatEntryBinFields(binMode, inputBins, outputBins)
-        : { inbin: editData?.inbin || null, outbin: editData?.outbin || null };
+      const binFields = formatEntryBinFields(binMode, inputBins, outputBins);
       const body = {
         // Dept UI hidden — always Production until SHOW_DEPT_FIELD is on.
         dept: SHOW_DEPT_FIELD ? deptCode(form.dept) : DEFAULT_DEPT,
@@ -2629,29 +2503,17 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         cycle: form.cycle === "" ? null : Number(form.cycle),
         target_qty: target,
         prd_qty: prd,
-        // Same lose as form (target−prd, or input-bin stock−prd on MID/END).
+        // Loss shown on the form: target or Input stock minus production.
         lose_qty: Math.max(0, qtyOrZero(form.lose_qty) ?? Math.max(0, target - prd)),
         rej_qty: rej,
         ok_qty: Math.max(0, prd - rej),
         i4qty: Math.max(0, qtyOrZero(form.i4qty) ?? 0),
-        inbin: binFields.inbin,
-        outbin: binFields.outbin,
+        inroot: binFields.inroot,
+        outroot: binFields.outroot,
         remark: form.remark || null,
-        ...(showCoilPick
-          ? {
-              coils: selectedCoils
-                .map((c) => ({
-                  coil_no_uid: String(c.coil_no_uid || "").trim(),
-                  qty: Number(c.available_qty ?? c.qty) || 0,
-                  lot: Number(c.lot),
-                  consume: Boolean(c.consume),
-                }))
-                .filter((c) => c.coil_no_uid),
-            }
-          : {}),
       };
 
-      // Create + edit: always send bin_flow so tray ledger stays in sync
+      // bin_flow keeps Root Card quantities in sync on create and edit.
       if (needsBinFlow) {
         try {
           body.bin_flow = buildProdEntryBinFlow({
@@ -2664,7 +2526,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             stage: procStage,
           });
         } catch (binErr) {
-          throw new Error(binErr?.message || "Bin check failed.");
+          throw new Error(binErr?.message || "Root Card validation failed.");
         }
       }
 
@@ -2917,13 +2779,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   laserActive={open && inputSettings.enableLaser}
                   labelOnlyDisplay
                   qrOn={cameraOn}
-                  onToggleQr={() => {
-                    if (cameraOn) setCameraOn(false);
-                    else {
-                      qrDecodeTargetRef.current = "machine";
-                      setBinCameraOn(true);
-                    }
-                  }}
+                  onToggleQr={() => setBinCameraOn(!cameraOn)}
                   fetchService={fetchMachineOptions}
                   getByIdService={async (id) => {
                     const m = (await machineMasterService.getViewById(id, helper))?.data || { maccode: id };
@@ -3070,7 +2926,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           ) : null}
         </div>
 
-        {/* Cavity / item above → process → then bin scan */}
+        {/* Item and cavity, followed by the process and Root Cards. */}
         {showAfterJc && hasMachine ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3153,16 +3009,16 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           </>    
         ) : null}
 
-        {/* View: Input bins before qty (same order as create MID). */}
+        {/* View: Input Root Cards appear before the quantities. */}
         {isView ? (
           <div className="space-y-2">
-            <ViewBinSection title="Input bin" rows={viewBinGroups.inputs} gweight={form.gweight} />
+            <ViewBinSection title="Input Root Card" rows={viewBinGroups.inputs} gweight={form.gweight} />
             {!viewBinGroups.inputs.length && !viewBinGroups.outputs.length && viewBinGroups.other.length ? (
-              <ViewBinSection title="Bin" rows={viewBinGroups.other} gweight={form.gweight} />
+              <ViewBinSection title="Root Card" rows={viewBinGroups.other} gweight={form.gweight} />
             ) : null}
             {!hasViewBins ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-slate-400">Bin</p>
+                <p className="text-[10px] font-bold uppercase text-slate-400">Root Card</p>
                 <p className="mt-1 text-[11px] text-slate-400">—</p>
               </div>
             ) : null}
@@ -3171,11 +3027,11 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
         {canShowBinSection && showAfterJc ? (
           <div className="space-y-2" data-field="bin">
-            {/* Already assigned in Bin Manage — pick (no scan) */}
+            {/* Root Cards linked through Material Handling setup. */}
             {hasLinkedPick ? (
               <div className="space-y-1.5">
                 <FormLabel>
-                  {binMode === "assign" ? "Assigned output bin" : binMode === "relieve" ? "Assigned input bin" : "Assigned pair"}
+                  {binMode === "assign" ? "Assigned output Root Card" : binMode === "relieve" ? "Assigned input Root Card" : "Assigned pair"}
                 </FormLabel>
                 {binMode === "assign"
                   ? linkedEnds.map((b) => (
@@ -3185,9 +3041,9 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                         disabled={saving || !outputEnabled}
                         onClick={() => {
                           try {
-                            assertBinFreeForJc(b, form.jc, "output");
+                            assertBinFreeForJc(b, form.jc);
                           } catch (err) {
-                            toast.error(err?.message || "Bin not free.");
+                            toast.error(err?.message || "This Root Card cannot be used.");
                             return;
                           }
                           const cur = outputBinsRef.current || [];
@@ -3210,10 +3066,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                         disabled={saving || !inputEnabled}
                         onClick={() => {
                           try {
-                            assertBinFreeForJc(b, form.jc, "input");
+                            assertBinFreeForJc(b, form.jc);
                             assertStartBinHasQty(b);
                           } catch (err) {
-                            toast.error(err?.message || "Bin not free.");
+                            toast.error(err?.message || "This Root Card cannot be used.");
                             return;
                           }
                           const cur = inputBinsRef.current || [];
@@ -3242,10 +3098,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                         disabled={saving}
                         onClick={() => {
                           try {
-                            if (p.start?.id) assertBinFreeForJc(p.start, form.jc, "input");
-                            if (p.end?.id) assertBinFreeForJc(p.end, form.jc, "output");
+                            if (p.start?.id) assertBinFreeForJc(p.start, form.jc);
+                            if (p.end?.id) assertBinFreeForJc(p.end, form.jc);
                           } catch (err) {
-                            toast.error(err?.message || "Bin not free.");
+                            toast.error(err?.message || "This Root Card cannot be used.");
                             return;
                           }
                           if (p.start?.id) {
@@ -3315,7 +3171,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                 if (!fromBin && kg == null) return null;
                 return (
                   <p className="text-[10px] font-semibold tabular-nums text-slate-500 leading-tight">
-                    {fromBin ? <>From input bin: {inputStockQty}</> : null}
+                    {fromBin ? <>From Input Root Card: {inputStockQty}</> : null}
                     {fromBin && kg != null ? <span className="text-slate-300"> · </span> : null}
                     {kg != null ? <span className="text-indigo-500/80">{kg} kg</span> : null}
                   </p>
@@ -3355,7 +3211,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           </div>
         ) : null}
 
-        {/* Output — just after Target row (START / MID only) */}
+        {/* Output Root Cards follow the quantities on START and MID. */}
         {showQtyRow && canShowBinSection && outputEnabled ? (
           <div className="space-y-2" data-field="bin-out">
             <EntryBinPickPanel part="output" {...binPanelProps} />
@@ -3364,9 +3220,9 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           </div>
         ) : null}
 
-        {/* View: Output bins after qty (create MID order). */}
+        {/* View: Output Root Cards appear after the quantities. */}
         {isView && viewBinGroups.outputs.length ? (
-          <ViewBinSection title="Output bin" rows={viewBinGroups.outputs} gweight={form.gweight} />
+          <ViewBinSection title="Output Root Card" rows={viewBinGroups.outputs} gweight={form.gweight} />
         ) : null}
 
         {showQtyRow ? (
@@ -3380,45 +3236,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           placeholder="Optional notes"
         />
 
-        {showCoilPick && !isView ? (
-          <EntryCoilPickPanel
-            open={open}
-            saving={saving}
-            jc={form.jc}
-            docno={editData?.docno}
-            coils={selectedCoils}
-            cameraOn={cameraOn}
-            onToggleCamera={() => {
-              if (cameraOn) setCameraOn(false);
-              else {
-                qrDecodeTargetRef.current = "coil";
-                setBinCameraOn(true);
-              }
-            }}
-            onRegisterScanHandler={(fn) => {
-              coilScanRef.current = fn;
-            }}
-            onCoilsChange={(list) => {
-              setSelectedCoils((prev) => {
-                const rows = typeof list === "function" ? list(prev) : Array.isArray(list) ? list : [];
-                setForm((f) => ({
-                  ...f,
-                  coil_no_uid: rows.map((c) => c.coil_no_uid).filter(Boolean).join(","),
-                }));
-                return rows;
-              });
-            }}
-            onScanSuccess={(uid, label) => {
-              showScanSuccess(`coil-${uid}`, label || uid, 2000);
-              void playScanSuccessBeep();
-            }}
-            onScanError={(msg) => showScanToast("error", "coil-scan", msg, 4500)}
-          />
-        ) : null}
-        {showCoilPick && isView && coilUidListFromEntry(editData || form).length ? (
+        {isExisting && oldEntryCoils(editData) ? (
           <div className="space-y-1">
             <FormLabel>RM Coil</FormLabel>
-            <input readOnly disabled className={DIS_INP} value={coilUidListFromEntry(editData || form).join(", ")} />
+            <input readOnly disabled className={DIS_INP} value={oldEntryCoils(editData)} />
           </div>
         ) : null}
 

@@ -21,6 +21,7 @@ export default function SmartSelectInput({
   placeholder = "Search or type…",
   dataKey = "id",
   labelKey = "label",
+  subLabelKey = "",
   value = null,
   onSelect,
   onEnterCode,
@@ -97,6 +98,7 @@ export default function SmartSelectInput({
                 }}
                 dataKey={dataKey}
                 labelKey={labelKey}
+                subLabelKey={subLabelKey}
                 placeholder={placeholder}
                 disabled={disabled}
                 preserveApiOrder={preserveApiOrder}

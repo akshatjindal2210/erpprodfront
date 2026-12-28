@@ -853,7 +853,7 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                 : "Fill amber fields · save draft anytime"
       }
       footer={footer}
-      maxWidth="max-w-5xl"
+      maxWidth={canEditExtras ? "max-w-6xl" : "max-w-5xl"}
       bodyScrollable
     >
       {loading ? (
@@ -927,8 +927,8 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                     <th className={`${QC_CELL_PAD} w-8`}>#</th>
                     <th className={`${QC_CELL_PAD} min-w-[100px]`}>Spec</th>
                     <th className={`${QC_CELL_PAD} min-w-[110px]`}>Inspection Method</th>
-                    <th className={`${QC_CELL_PAD} min-w-[56px]`}>Type</th>
-                    {showExpectedResultCols && <th className={`${QC_CELL_PAD} min-w-[80px]`}>Expected</th>}
+                    <th className={`${QC_CELL_PAD} min-w-[56px]`} style={canEditExtras ? { minWidth: 116 } : undefined}>Type</th>
+                    {showExpectedResultCols && <th className={`${QC_CELL_PAD} min-w-[80px]`} style={canEditExtras ? { minWidth: 96 } : undefined}>Expected</th>}
                     <th className={`${QC_CELL_PAD} min-w-[110px]`}>Actual{ReqStar()}</th>
                     {showExpectedResultCols && <th className={`${QC_CELL_PAD} min-w-[64px]`}>Result</th>}
                     {showDocColumn && <th className={`${QC_CELL_PAD} min-w-[110px]`}>Document{ReqStar()}</th>}
@@ -1038,6 +1038,8 @@ export default function QcCheckModal({ open, onClose, onSuccess, row, mode = "in
                       startNo={checklist.length + 1}
                       editable={canEditExtras}
                       showDoc={showDocColumn}
+                      qcId={row?.qc_check_uid}
+                      existingSpecs={checklist}
                       onChange={setExtras}
                     />
                   )}

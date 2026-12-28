@@ -119,7 +119,7 @@ export const MODULES = {
     { name: "production_manpower", label: "Production Manpower" },
     { name: "production_table", label: "Production Table" },
     { name: "production_entry", label: "Production Entry" },
-    { name: "production_bin_manage", label: "Bin Management" },
+    { name: "production_bin_manage", label: "Material Handling" },
     { name: "production_activity_logs", label: "Activity Logs" },
   ],
   engineering: [
