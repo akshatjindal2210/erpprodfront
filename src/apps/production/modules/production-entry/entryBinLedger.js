@@ -2,6 +2,7 @@
  * Production Entry Root Card helpers.
  * Splits the OK quantity across Root Cards, validates the selection and builds the save payload.
  */
+import { PRODUCTION_APP_CONFIG_KEYS } from "@/apps/production/lib/config/app.config";
 
 /** Returns true for a valid Root Card docno. */
 export function isBinId(id) {
@@ -16,6 +17,26 @@ export const sameBin = (a, b) => Number(a?.id) === Number(b?.id);
 export const isRootCardScan = (raw) => /(^|[?&](route|root)_card=)RC_/i.test(String(raw ?? "").trim());
 
 const wholeQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
+
+/** Whole quantity allowed below or above a Root Card qty for the configured percent. */
+export function rootCardToleranceQty(qty, pct) {
+  const q = Math.max(0, Number(qty) || 0);
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  return Math.floor((q * p) / 100);
+}
+
+export function rootCardMaxQty(qty, pct) {
+  const have = Math.max(0, Number(qty) || 0);
+  return have + rootCardToleranceQty(have, pct);
+}
+
+/** Reads Root Card tolerance (%) from Production app config rows. Default 1. */
+export function rootCardTolerancePct(rows) {
+  const hit = (Array.isArray(rows) ? rows : []).find((r) => String(r?.config_key ?? "") === PRODUCTION_APP_CONFIG_KEYS.ROOT_CARD_TOLERANCE_PCT);
+  const pct = Number(hit?.config_value);
+  return Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 1;
+}
+
 const cardName = (bin, fallback = "Root Card") => String(bin?.code || "").trim() || fallback;
 
 function normBins(bins) {
@@ -102,12 +123,13 @@ export function groupBinQtyDisplayRows(rows = []) {
 
 /* ───────────────────────── Validation ───────────────────────── */
 
-export function assertStartBinHasQty(bin, needQty = null) {
+export function assertStartBinHasQty(bin, needQty = null, tolerancePct = 0) {
   const code = cardName(bin, "Input Root Card");
   const have = Number(bin?.qty) || 0;
+  const max = rootCardMaxQty(have, tolerancePct);
   if (!(have > 0)) throw new Error(`${code} has no quantity available.`);
-  if (Number(needQty) > 0 && have < Number(needQty)) {
-    throw new Error(`${code} has only ${have} available; ${needQty} is required.`);
+  if (Number(needQty) > 0 && max < Number(needQty)) {
+    throw new Error(`${code} has only ${max} available; ${needQty} is required.`);
   }
 }
 
@@ -198,7 +220,7 @@ function withOk(list, total) {
 }
 
 /** Builds the bin_flow payload that updates Root Card quantities. */
-export function buildProdEntryBinFlow({ okQty, binMode, inputBins = null, outputBins = null, jc, machine = null, stage = null } = {}) {
+export function buildProdEntryBinFlow({ okQty, binMode, inputBins = null, outputBins = null, jc, machine = null, stage = null, tolerancePct = 0 } = {}) {
   const qty = Math.max(0, Number(okQty) || 0);
   if (!(qty > 0)) throw new Error("OK quantity must be greater than 0.");
   const pjobcardno = String(jc || "").trim();
@@ -235,16 +257,16 @@ export function buildProdEntryBinFlow({ okQty, binMode, inputBins = null, output
 
     let lines;
     if (inRows.length === 1) {
-      assertStartBinHasQty(inRows[0], qty);
+      assertStartBinHasQty(inRows[0], qty, tolerancePct);
       lines = outRows.map((to) => line(inRows[0], to, to.ok_qty));
     } else if (outRows.length === 1) {
       lines = inRows.map((from) => {
-        assertStartBinHasQty(from, from.ok_qty);
+        assertStartBinHasQty(from, from.ok_qty, tolerancePct);
         return line(from, outRows[0], from.ok_qty);
       });
     } else if (inRows.length === outRows.length) {
       lines = inRows.map((from, i) => {
-        assertStartBinHasQty(from, from.ok_qty);
+        assertStartBinHasQty(from, from.ok_qty, tolerancePct);
         if (from.ok_qty !== outRows[i].ok_qty) {
           throw new Error(`${cardName(from)} and ${cardName(outRows[i])} must have the same quantity.`);
         }
@@ -258,7 +280,7 @@ export function buildProdEntryBinFlow({ okQty, binMode, inputBins = null, output
 
   if (!inputs.length) throw new Error("Input Root Card is required.");
   const rows = withOk(inputs, qty);
-  for (const b of rows) assertStartBinHasQty(b, b.ok_qty);
+  for (const b of rows) assertStartBinHasQty(b, b.ok_qty, tolerancePct);
   assertEntryBinQtys("relieve", rows, [], qty);
   return { mode: "relieve", lines: rows.map((b) => ({ start_bin: Number(b.id), qty: b.ok_qty })), qty, ...meta };
 }

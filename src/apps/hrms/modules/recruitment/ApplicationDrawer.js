@@ -297,7 +297,7 @@ export function ApplicationBody({ state, users, active = true, showHistory = tru
             <div className="min-w-0 flex-1">
               <p className="text-sm font-bold text-slate-800 truncate">{app.name}</p>
               <p className="text-[11px] text-slate-500 truncate">
-                #{app.docno} · Job #{app.jobdocno} {app.jobtitle} · {SOURCE[app.source] || app.source} · {formatDateTime(app.datec)}
+                {app.appno || `#${app.docno}`} · {app.slug || `Job #${app.jobdocno}`} {app.jobtitle} · {SOURCE[app.source] || app.source} · {formatDateTime(app.datec)}
               </p>
             </div>
             {hrmsPill(STAGE[app.stage]?.label, STAGE[app.stage]?.color)}

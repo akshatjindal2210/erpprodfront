@@ -17,6 +17,7 @@ const positionsCell = (_, row) => <span className="text-[11px] font-black text-s
 
 export const JOB_HEADERS = [
   ["Docno", "docno", hrmsEmpCodeCell, { fixed: true, width: "70px" }],
+  ["Job No", "slug", hrmsEmpCodeCell, { width: "110px" }],
   ["Title", "title", hrmsNameCell, { width: "200px" }],
   ["Department", "department", hrmsEmpty, { width: "130px" }],
   ["Filled / Positions", "filled", positionsCell, { width: "110px", align: "center" }],
@@ -33,13 +34,15 @@ export const JOB_HEADERS = [
   ["Approved At", "datea", (_, row) => hrmsAuditAtField(row, "datea"), { width: "150px" }],
   ["Remark", "remark", hrmsAuditBy, { width: "160px" }],
 ];
-export const JOB_STATUS_COLUMN = 8;
+export const JOB_STATUS_COLUMN = 9;
 
 export const REGISTER_HEADERS = [
   ["Docno", "docno", hrmsEmpCodeCell, { fixed: true, width: "70px" }],
+  ["Application No", "appno", hrmsEmpCodeCell, { width: "120px" }],
   ["Candidate", "name", hrmsNameCell, { width: "160px" }],
   ["Mobile", "mobile", hrmsEmpty, { width: "110px" }],
-  ["Job", "jobtitle", (v, row) => hrmsEmpty(`#${row.jobdocno} ${v}`), { width: "200px" }],
+  ["Job No", "slug", hrmsEmpCodeCell, { width: "110px" }],
+  ["Job", "jobtitle", hrmsNameCell, { width: "200px" }],
   ["Status", "stagegroup", (v) => hrmsPill(STAGE_GROUP[v]?.label), { width: "110px" }],
   ["Stage", "stage", stageCell, { width: "110px" }],
   ["Experience", "expdisplay", hrmsEmpty, { width: "110px" }],
@@ -51,4 +54,4 @@ export const REGISTER_HEADERS = [
   ["Updated At", "datee", (_, row) => hrmsAuditAtField(row, "datee"), { width: "150px" }],
   ["Reject Reason", "rejreason", hrmsAuditBy, { width: "160px" }],
 ];
-export const REGISTER_STATUS_COLUMN = 4;
+export const REGISTER_STATUS_COLUMN = 6;

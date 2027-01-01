@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, CheckCircle2, FileText, Inbox, MapPin, Package, Split } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, FileText, Inbox, Link2, MapPin, Package } from "lucide-react";
 import Drawer from "@/ui/primitives/Drawer";
 import RootCardScanModal from "@/apps/production/modules/production-entry/RootCardScanModal";
 import BinManageActionModal from "@/apps/production/modules/bin-manage/BinManageActionModal";
@@ -30,30 +30,29 @@ const ACCENT = {
 };
 
 const OPTIONS = [
-  // Temporarily hidden — Assign via Production Entry Input/Output bins for now.
-  // {
-  //   id: "assign",
-  //   title: "Assign",
-  //   description: "Link bin to machine + JC.",
-  //   icon: Link2,
-  //   accent: "sky",
-  //   hint: "Scan bin · Scan machine",
-  // },
   {
     id: "root_card",
     title: "Generate Root Card",
     description: "Create a Root Card with an optional bin.",
     icon: FileText,
     accent: "sky",
-    hint: "Machine · Job Card · RM · Bin",
+    hint: "RM coil · Root Card · Machine · Bin",
+  },
+  {
+    id: "assign",
+    title: "Assign",
+    description: "Attach an empty bin to a Root Card.",
+    icon: Link2,
+    accent: "sky",
+    hint: "Scan Root Card · Scan bin",
   },
   {
     id: "transfer",
     title: "Transfer",
-    description: "Move material between Root Cards or bins.",
+    description: "Move qty to another Root Card, or to one or more bins.",
     icon: ArrowRightLeft,
     accent: "indigo",
-    hint: "Scan start · Scan end",
+    hint: "Root Card to Root Card · Root Card to Bin",
   },
   {
     id: "location",
@@ -66,7 +65,7 @@ const OPTIONS = [
   {
     id: "relieve",
     title: "Relieve",
-    description: "Clear Root Card qty.",
+    description: "Free the Root Card's bin.",
     icon: Inbox,
     accent: "emerald",
     hint: "Scan Root Card",
@@ -89,58 +88,35 @@ const OPTIONS = [
   },
 ];
 
-const TRANSFER_MODES = [
-  {
-    id: "partial",
-    title: "Partial",
-    description: "Move part qty.",
-    icon: Split,
-    accent: "indigo",
-    hint: "Scan start · Scan end",
-  },
-  {
-    id: "full",
-    title: "Full",
-    description: "Move all qty.",
-    icon: Package,
-    accent: "sky",
-    hint: "Scan start · Scan end",
-  },
-];
-
 const TITLES = { assign: "Assign", transfer: "Transfer", relieve: "Relieve", location: "Location", handover: "Handover", complete: "Complete" };
 
 export default function BinManageStartModal({ open, onClose, onDone, onCreated, editItem = null, readOnly = false }) {
   const isEdit = Boolean(editItem?.id) && !readOnly;
   const isView = Boolean(editItem?.id) && readOnly;
   const [action, setAction] = useState(null);
-  const [transferMode, setTransferMode] = useState(null); // null | partial | full
+  const [transferTo, setTransferTo] = useState(null);
   const [bind, setBind] = useState(null);
   const option = OPTIONS.find((o) => o.id === action) || null;
-  const modeOption = TRANSFER_MODES.find((o) => o.id === transferMode) || null;
   const accent = ACCENT[option?.accent] || ACCENT.indigo;
-
-  const needsTransferMode = action === "transfer" && !isEdit && !isView;
-  const awaitingTransferMode = needsTransferMode && !transferMode;
-  const showAction = Boolean(action) && !awaitingTransferMode;
+  const pickingTransfer = action === "transfer" && !transferTo && !editItem?.id;
+  const showAction = Boolean(action) && !pickingTransfer;
 
   useEffect(() => {
     if (!open) {
       setAction(null);
-      setTransferMode(null);
+      setTransferTo(null);
       setBind(null);
       return;
     }
     if (editItem?.id) {
       const t = String(editItem.type || "").toLowerCase();
-      // Edit may still open legacy assign rows even while Assign is hidden from New.
-      const allowed = new Set([...OPTIONS.map((o) => o.id), "assign"]);
+      const allowed = new Set(OPTIONS.map((o) => o.id));
       setAction(allowed.has(t) ? t : OPTIONS[0]?.id || "transfer");
-      setTransferMode(null);
+      setTransferTo(null);
       setBind(null);
     } else {
       setAction(null);
-      setTransferMode(null);
+      setTransferTo(null);
       setBind(null);
     }
   }, [open, editItem?.id, editItem?.type, readOnly]);
@@ -153,58 +129,36 @@ export default function BinManageStartModal({ open, onClose, onDone, onCreated, 
 
   const changeType = () => {
     setAction(null);
-    setTransferMode(null);
+    setTransferTo(null);
     setBind(null);
   };
 
-  const changeTransferMode = () => {
-    setTransferMode(null);
-    setBind(null);
-  };
-
-  const description = !action ? (
-    "Select type"
-  ) : awaitingTransferMode ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
-      <span className="uppercase tracking-tight font-bold">Select Partial or Full</span>
-      <span className="text-slate-300 font-normal" aria-hidden>
-        ·
-      </span>
-      <button
-        type="button"
-        onClick={changeType}
-        className="text-indigo-600 hover:text-indigo-800 underline underline-offset-2 font-bold"
-      >
-        Change type
-      </button>
-    </span>
+  const description = !action || pickingTransfer ? (
+    pickingTransfer ? "Select transfer" : "Select type"
   ) : isView || isEdit ? (
     `${TITLES[action] || "Register"}${editItem.pjobcardno ? ` · ${editItem.pjobcardno}` : ""} · 1 line(s)${isEdit ? " — change the remark, then Update" : ""}`
   ) : (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 normal-case tracking-normal font-semibold">
       <span className="uppercase tracking-tight font-bold">
-        {action === "transfer" && modeOption ? modeOption.hint : option.hint}
+        {transferTo === "root" ? "Root Card to Root Card" : transferTo === "bin" ? "Root Card to Bin · bin count · qty" : option.hint}
       </span>
       <span className="text-slate-300 font-normal" aria-hidden>
         ·
       </span>
-      {action === "transfer" && transferMode ? (
-        <button
-          type="button"
-          onClick={changeTransferMode}
-          className="text-indigo-600 hover:text-indigo-800 underline underline-offset-2 font-bold"
-        >
-          Change mode
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={changeType}
-          className="text-indigo-600 hover:text-indigo-800 underline underline-offset-2 font-bold"
-        >
-          Change type
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => {
+          if (action === "transfer" && transferTo && !editItem?.id) {
+            setTransferTo(null);
+            setBind(null);
+            return;
+          }
+          changeType();
+        }}
+        className="text-indigo-600 hover:text-indigo-800 underline underline-offset-2 font-bold"
+      >
+        {transferTo ? "Change transfer" : "Change type"}
+      </button>
     </span>
   );
 
@@ -264,12 +218,18 @@ export default function BinManageStartModal({ open, onClose, onDone, onCreated, 
       bodyScrollable
       closeOnOutside={!action}
     >
-      {!action ? (
+      {!action || pickingTransfer ? (
         <div className="space-y-3 py-2">
-          <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">Select type</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {OPTIONS.map((item) => {
-              const tone = ACCENT[item.accent];
+          <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">{pickingTransfer ? "Select transfer" : "Select type"}</p>
+          <div className={`grid grid-cols-1 gap-3 ${pickingTransfer ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-4"}`}>
+            {(pickingTransfer
+              ? [
+                  { id: "root", title: "Root Card to Root Card", description: "Move qty to another Root Card of the same job card, MRN and lot.", icon: ArrowRightLeft },
+                  { id: "bin", title: "Root Card to Bin", description: "Enter bin count and qty, then scan that many empty bins.", icon: Package },
+                ]
+              : OPTIONS
+            ).map((item) => {
+              const tone = ACCENT[pickingTransfer ? "indigo" : item.accent];
               const Icon = item.icon;
               return (
                 <button
@@ -277,8 +237,8 @@ export default function BinManageStartModal({ open, onClose, onDone, onCreated, 
                   type="button"
                   onClick={() => {
                     setBind(null);
-                    setTransferMode(null);
-                    setAction(item.id);
+                    if (pickingTransfer) setTransferTo(item.id);
+                    else setAction(item.id);
                   }}
                   className={`p-3 rounded-xl border-2 text-left transition-all active:scale-[0.98] ${tone.card}`}
                 >
@@ -291,48 +251,22 @@ export default function BinManageStartModal({ open, onClose, onDone, onCreated, 
               );
             })}
           </div>
-        </div>
-      ) : awaitingTransferMode ? (
-        <div className="space-y-3 py-2">
-          <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">Select transfer mode</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {TRANSFER_MODES.map((item) => {
-              const tone = ACCENT[item.accent];
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setBind(null);
-                    setTransferMode(item.id);
-                  }}
-                  className={`p-4 rounded-xl border-2 text-left transition-all active:scale-[0.98] ${tone.card}`}
-                >
-                  <div className={`flex items-center gap-2 ${tone.title}`}>
-                    <Icon size={18} />
-                    <span className="text-sm font-black uppercase tracking-wide">{item.title}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600 mt-1.5">{item.description}</p>
-                </button>
-              );
-            })}
-          </div>
+          {pickingTransfer ? (
+            <button type="button" onClick={changeType} className="text-xs font-bold text-indigo-600 underline underline-offset-2">
+              Back
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="animate-in fade-in duration-300">
           <BinManageActionModal
-            key={
-              editItem?.id
-                ? `${isView ? "view" : "edit"}-${editItem.id}`
-                : `new-${action}-${action === "transfer" ? transferMode || "mode" : "x"}`
-            }
+            key={editItem?.id ? `${isView ? "view" : "edit"}-${editItem.id}` : `new-${action}-${transferTo || ""}`}
             embedded
             action={action}
+            transferTo={transferTo}
             open={open}
             readOnly={isView}
             editData={editItem?.id ? editItem : null}
-            initialTransferMode={action === "transfer" ? transferMode : null}
             onClose={close}
             onBind={setBind}
             onSuccess={() => {

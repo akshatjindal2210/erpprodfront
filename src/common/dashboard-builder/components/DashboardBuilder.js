@@ -500,6 +500,7 @@ const DASHBOARD_APP_OPTIONS = [
   { value: "purchase", label: "Purchase Dashboard" },
   { value: "production", label: "Production Dashboard" },
   { value: "engineering", label: "Engineering Dashboard" },
+  { value: "crm", label: "CRM Dashboard" },
   { value: "task", label: "Task Dashboard" },
   { value: "settings", label: "Admin Console Dashboard" },
 ];

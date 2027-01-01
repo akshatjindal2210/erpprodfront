@@ -3,6 +3,7 @@ import { ROUTES as IMS_ROUTES } from "@/apps/ims/lib/utils/routes";
 import { ROUTES as HRMS_ROUTES } from "@/apps/hrms/lib/utils/routes";
 import { ROUTES as PURCHASE_ROUTES } from "@/apps/purchase/lib/utils/routes";
 import { ROUTES as PRODUCTION_ROUTES } from "@/apps/production/lib/utils/routes";
+import { ROUTES as CRM_ROUTES } from "@/apps/crm/lib/utils/routes";
 
 const SKIP_KEYS = new Set([
   "success",
@@ -233,6 +234,7 @@ const MODULE_LABELS = {
   purchase_master: "Product Master",
   purchase_shortage: "Shortage",
   purchase_bop_shortage: "BOP Shortage",
+  purchase_rm_shortage: "RM Shortage",
   purchase_activity_logs: "Activity Logs",
   production_master: "Product Master",
   production_location_master: "Production Location",
@@ -262,6 +264,11 @@ const MODULE_LABELS = {
   rm_activity_logs: "Activity Logs",
   rm_coil_transaction_logs: "Coil Transaction Logs",
   rm_coil_download_logs: "Sticker Download Logs",
+  crm_customer_master: "Customer Master",
+  crm_customer_item_code: "Customer Item Code",
+  crm_contact_master: "Contact Master",
+  crm_schedule_planning: "Schedule Planning",
+  crm_activity_logs: "Activity Logs",
 };
 
 export function formatActivityLogActionLabel(action) {
@@ -329,6 +336,42 @@ export function formatActivityLogValue(value) {
   }
   const text = String(value);
   return text === "[object Object]" ? "—" : text;
+}
+
+export function isCrmHiddenActivityLogKey(key) {
+  const compact = String(key || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+  return compact === "code" || compact.endsWith("code");
+}
+
+export function shouldHideCrmActivityLogCodes(appType, row) {
+  if (String(appType || "").toLowerCase() === "crm") return true;
+  if (String(row?.app_type || "").toLowerCase() === "crm") return true;
+  const moduleKey = String(row?.module || row?.entity || "")
+    .trim()
+    .toLowerCase();
+  return moduleKey.startsWith("crm_");
+}
+
+export function isCrmContactHiddenActivityLogKey(key) {
+  const compact = String(key || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+  return compact === "type" || compact === "typechange";
+}
+
+export function filterCrmActivityLogFields(data, hideCodes, hideContactType = false) {
+  if ((!hideCodes && !hideContactType) || !data || typeof data !== "object" || Array.isArray(data)) return data;
+  const out = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (hideCodes && isCrmHiddenActivityLogKey(key)) continue;
+    if (hideContactType && isCrmContactHiddenActivityLogKey(key)) continue;
+    out[key] = value;
+  }
+  return out;
 }
 
 /** Module/Entity REF: entity_id, else log_data.ref. */
@@ -439,6 +482,7 @@ const PURCHASE_MODULE_ROUTES = {
   purchase_master: PURCHASE_ROUTES.PURCHASE_MASTER,
   purchase_shortage: PURCHASE_ROUTES.PURCHASE_SHORTAGE,
   purchase_bop_shortage: PURCHASE_ROUTES.PURCHASE_BOP_SHORTAGE,
+  purchase_rm_shortage: PURCHASE_ROUTES.PURCHASE_RM_SHORTAGE,
   purchase_activity_logs: PURCHASE_ROUTES.PURCHASE_ACTIVITY_LOGS,
 };
 
@@ -457,6 +501,14 @@ const PRODUCTION_MODULE_ROUTES = {
   production_activity_logs: PRODUCTION_ROUTES.PRODUCTION_ACTIVITY_LOGS,
 };
 
+const CRM_MODULE_ROUTES = {
+  crm_customer_master: CRM_ROUTES.CRM_CUSTOMER_MASTER,
+  crm_customer_item_code: CRM_ROUTES.CRM_CUSTOMER_ITEM_CODE,
+  crm_contact_master: CRM_ROUTES.CRM_CONTACT_MASTER,
+  crm_schedule_planning: CRM_ROUTES.CRM_SCHEDULE_PLANNING,
+  crm_activity_logs: CRM_ROUTES.CRM_ACTIVITY_LOGS,
+};
+
 function moduleRouteMap(appType) {
   const app = String(appType ?? "").trim().toLowerCase();
   if (app === "rmstore") return RMSTORE_MODULE_ROUTES;
@@ -465,6 +517,7 @@ function moduleRouteMap(appType) {
   if (app === "hrms") return HRMS_MODULE_ROUTES;
   if (app === "purchase") return PURCHASE_MODULE_ROUTES;
   if (app === "production") return PRODUCTION_MODULE_ROUTES;
+  if (app === "crm") return CRM_MODULE_ROUTES;
   return null;
 }
 

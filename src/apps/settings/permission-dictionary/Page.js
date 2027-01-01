@@ -12,11 +12,20 @@ import { IMS_LIST_PAGE_SHELL, IMS_TABLE_CELL_TEXT, LIST_PAGE_TABLE_AREA_CLASS } 
 import { ListPageToolbar, ListPageToolbarLayout, LIST_PAGE_ACTION_CLASS } from "@/ui/common/list/ListPageToolbar";
 import ImsSegmentedTabs from "@/ui/common/list/ImsSegmentedTabs";
 import { DEFAULT_CRUD_FLAGS, DICTIONARY_APP_TABS, SPECIAL_PERM_DICTIONARY, mergeDictionaryWithLive, getNavModuleSlugs } from "@/apps/settings/identity/users/moduleCrudMeaning";
+import { moduleAllowsPermField } from "@/config/moduleAppRegistry";
 
 const APP_TABS = DICTIONARY_APP_TABS.map((t) => ({ id: t.id, label: t.label }));
+const FLAG_FIELD = {
+  view: "can_view",
+  add: "can_add",
+  edit: "can_edit",
+  delete: "can_delete",
+  authorize: "can_authorize",
+};
 
 function flagOf(entry, key) {
   if (entry.remapped) return entry.flags?.[key] || "";
+  if (!moduleAllowsPermField(entry.module, FLAG_FIELD[key])) return "— not used";
   return DEFAULT_CRUD_FLAGS[key] || "";
 }
 
@@ -39,9 +48,8 @@ function statusOf(entry) {
   return { label: "On", cls: "bg-emerald-100 text-emerald-800" };
 }
 
-/** True when a remapped module leaves a CRUD flag unused on that screen. */
+/** True when a module leaves a CRUD flag unused on that screen. */
 function hasFlagUnused(entry) {
-  if (!entry?.remapped) return false;
   return ["view", "add", "edit", "delete", "authorize"].some((k) => isOff(flagOf(entry, k)));
 }
 

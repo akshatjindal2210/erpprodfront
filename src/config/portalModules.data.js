@@ -9,6 +9,7 @@ export const APP_GATES = {
   purchase: "app_purchase",
   production: "app_production",
   engineering: "app_engineering",
+  crm: "app_crm",
 };
 
 export const APP_META = {
@@ -20,6 +21,7 @@ export const APP_META = {
   purchase: { label: "Purchase", permissions: true },
   production: { label: "Production", permissions: true },
   engineering: { label: "Engineering", permissions: true },
+  crm: { label: "CRM", permissions: true },
 };
 
 export const APP_TYPE_LABELS = Object.fromEntries(
@@ -33,6 +35,7 @@ export const MODULES = {
     { name: "training_videos", label: "Training Videos" },
     { name: "departments", label: "Departments" },
     { name: "designations", label: "Designations" },
+    { name: "app_configuration", label: "Application Configuration" },
   ],
   ims: [
     { name: "product_master", label: "Product Master" },
@@ -106,6 +109,7 @@ export const MODULES = {
     { name: "purchase_master", label: "Product Master" },
     { name: "purchase_shortage", label: "Shortage" },
     { name: "purchase_bop_shortage", label: "BOP Shortage" },
+    { name: "purchase_rm_shortage", label: "RM Shortage" },
     { name: "purchase_activity_logs", label: "Activity Logs" },
   ],
   // Order = Production sidebar (Masters → Tooling → JC → Planning → Entry → Bin → Logs)
@@ -128,8 +132,15 @@ export const MODULES = {
     { name: "eng_prime_item_master", label: "Prime Process Master" },
     { name: "eng_finish_process_master", label: "Finish Process Master" },
   ],
+  crm: [
+    { name: "crm_customer_master", label: "Customer Master" },
+    { name: "crm_customer_item_code", label: "Customer Item Code" },
+    { name: "crm_contact_master", label: "Contact Master" },
+    { name: "crm_schedule_planning", label: "Schedule Planning" },
+    { name: "crm_activity_logs", label: "Activity Logs" },
+  ],
 };
 
-export const PORTAL_APP_KEYS = ["core", "ims", "rmstore", "task", "hrms", "purchase", "production", "engineering"];
+export const PORTAL_APP_KEYS = ["core", "ims", "rmstore", "task", "hrms", "purchase", "production", "engineering", "crm"];
 
-export const SETTINGS_MODULES = ["users", "modules", "training_videos", "departments", "designations"];
+export const SETTINGS_MODULES = ["users", "modules", "training_videos", "departments", "designations", "app_configuration"];

@@ -716,15 +716,11 @@ export default function ExtendPendingPanel({
             row.process_name,
             row.stage_no != null ? `Stage ${row.stage_no}` : null,
           ].filter(Boolean);
-          return (
-            <div className="flex flex-col gap-0.5 py-1">
-              <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700`}>{parts.length ? parts.join(" · ") : "—"}</span>
-              {row.remark ? <span className="text-[10px] text-slate-500">{row.remark}</span> : null}
-            </div>
-          );
+          return <span className={`${IMS_TABLE_CELL_TEXT} text-slate-700`}>{parts.length ? parts.join(" · ") : "—"}</span>;
         },
-        { width: "280px" },
+        { width: "220px" },
       ],
+      ["Remark", "remark", (v) => <span className={`${IMS_TABLE_CELL_TEXT} whitespace-normal break-words`}>{v || "—"}</span>, { width: "260px" }],
       ["Requested By", "requested_by", (v) => <span className={IMS_TABLE_CELL_TEXT}>{v || "—"}</span>, { width: "120px" }],
       ["Requested At", "requested_at", (v) => <span className={IMS_TABLE_CELL_DATE}>{fmtWhen(v)}</span>, { width: "160px" }],
     ],

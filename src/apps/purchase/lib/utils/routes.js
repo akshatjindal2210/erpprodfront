@@ -5,5 +5,6 @@ export const ROUTES = {
   PURCHASE_MASTER: `${PURCHASE}/master`,
   PURCHASE_SHORTAGE: `${PURCHASE}/shortage`,
   PURCHASE_BOP_SHORTAGE: `${PURCHASE}/bop-shortage`,
+  PURCHASE_RM_SHORTAGE: `${PURCHASE}/rm-shortage`,
   PURCHASE_ACTIVITY_LOGS: `${PURCHASE}/logs`,
 };

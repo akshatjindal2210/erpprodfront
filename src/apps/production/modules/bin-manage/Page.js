@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Clock, Edit3, Eye, Layers, List, Plus, Printer, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 import { binManageService } from "@/apps/production/lib/services/binManage";
-import { binLiveEntryTypeLabel, binManageBinsDisplay, binManageLocationDisplay, binManageQtyDisplay, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
+import { binLiveEntryTypeLabel, binManageBinsDisplay, binManageEndDisplay, binManageLocationDisplay, binManageQtyDisplay, binManageStartDisplay, binManageTypeLabel, binManageTypeTone } from "@/apps/production/lib/helpers/binManageHelper";
 import BinManageStartModal from "@/apps/production/modules/bin-manage/BinManageStartModal";
 import BinManageViewDrawer from "@/apps/production/modules/bin-manage/BinManageViewDrawer";
 import RootCardScanModal from "@/apps/production/modules/production-entry/RootCardScanModal";
@@ -29,8 +29,8 @@ import { auditPair } from "@/platform/utils/list/auditListUi";
 
 const MOD = "production_bin_manage";
 const TABS = { PENDING: "pending", REGISTER: "register" };
-const PENDING_FILTER = { PENDING: "pending", REPORT: "report", BIN: "bin" };
-const VIEW = { PENDING: "pending", REPORT: "report", BIN: "bin" };
+const PENDING_FILTER = { PENDING: "pending", REPORT: "report", BIN: "bin", PROCESS: "process" };
+const VIEW = { PENDING: "pending", REPORT: "report", BIN: "bin", PROCESS: "process" };
 const PENDING_COLOR_LEGEND = [
   { label: "Bin attached", barColor: "#10b981" },
   { label: "No bin", barColor: "#f43f5e" },
@@ -57,6 +57,9 @@ const mono = (v) => (
   <span className="font-mono font-bold text-slate-800 text-[10px] tracking-tight truncate block">{v || "—"}</span>
 );
 const num = (v) => Number(v) || 0;
+const processKey = (r) => (r?.run_proc != null ? String(r.run_proc) : "none");
+/** Column headings of Process Report. */
+const PROCESS_REPORT_HEADINGS = { process: "Process", jc: "Job Card", qty: "Qty" };
 
 export default function BinManagePage() {
   const canAccess = useCanAccess();
@@ -71,7 +74,8 @@ export default function BinManagePage() {
   const movementRegister = tab === TABS.REGISTER && registerView === "movements";
   const [pendingFilter, setPendingFilter] = useState(PENDING_FILTER.PENDING);
   const binReport = pendingTab && pendingFilter === PENDING_FILTER.BIN;
-  const isReport = pendingTab && (pendingFilter === PENDING_FILTER.REPORT || binReport);
+  const processReport = pendingTab && pendingFilter === PENDING_FILTER.PROCESS;
+  const isReport = pendingTab && pendingFilter !== PENDING_FILTER.PENDING;
   const pending = pendingTab && !isReport;
   const [reportView, setReportView] = useState(REPORT_VIEWS.SUMMARY);
   const [reportFilter, setReportFilter] = useState(null);
@@ -102,7 +106,45 @@ export default function BinManagePage() {
     setToDate(dateFilterDefaults.to);
   }, [dateFilterDefaults.from, dateFilterDefaults.to]);
 
+  const processJcView = processReport && Boolean(reportFilter?.process) && !reportFilter?.pjobcardno;
   const summaryRows = useMemo(() => {
+    // Process Report uses the same open Root Card list: first processes, then job cards of one process.
+    if (processReport) {
+      const qtyOf = (r) => num(r.qty);
+      if (processJcView) {
+        const jobs = new Map();
+        for (const r of rows) {
+          if (processKey(r) !== reportFilter.process) continue;
+          const pjobcardno = r.pjobcardno || "__none__";
+          const id = `jc-${reportFilter.process}-${pjobcardno}`;
+          const job = jobs.get(id) || {
+            id,
+            status: reportFilter.label || r.run_proc_name || "Process",
+            process: reportFilter.process,
+            pjobcardno,
+            jc: r.pjobcardno || "No JC",
+            qty: 0,
+          };
+          job.qty += qtyOf(r);
+          jobs.set(id, job);
+        }
+        return [...jobs.values()].sort((a, b) => String(a.jc).localeCompare(String(b.jc)));
+      }
+      const processes = new Map();
+      let totalQty = 0;
+      for (const r of rows) {
+        const process = processKey(r);
+        const status = r.run_proc_name || (process === "none" ? "No process" : process);
+        const row = processes.get(process) || { id: `process-${process}`, status, process, qty: 0 };
+        row.qty += qtyOf(r);
+        totalQty += qtyOf(r);
+        processes.set(process, row);
+      }
+      return [
+        { id: "total", status: "Total", qty: totalQty },
+        ...[...processes.values()].sort((a, b) => a.status.localeCompare(b.status)),
+      ];
+    }
     const s = reportSummary;
     if (!s) return [];
     // Root Card statuses and counts are calculated by the backend.
@@ -121,13 +163,20 @@ export default function BinManagePage() {
         pjobcardno: r.pjobcardno || "__none__",
       })),
     ];
-  }, [reportSummary, binReport]);
+  }, [reportSummary, binReport, processReport, processJcView, reportFilter, rows]);
 
   const reportSummaryView = isReport && reportView === REPORT_VIEWS.SUMMARY;
   const reportDetailsView = isReport && reportView === REPORT_VIEWS.BINS;
   const reportBinsView = binReport && reportDetailsView;
   const rootList = (reportDetailsView && !binReport) || pending || rootRegister;
-  const tableSource = reportSummaryView ? summaryRows : rows;
+  const tableSource = useMemo(() => {
+    if (reportSummaryView) return summaryRows;
+    if (processReport && reportFilter?.process) {
+      return rows.filter((r) => processKey(r) === reportFilter.process
+        && (!reportFilter.pjobcardno || (r.pjobcardno || "__none__") === reportFilter.pjobcardno));
+    }
+    return rows;
+  }, [reportSummaryView, summaryRows, processReport, reportFilter, rows]);
 
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -136,7 +185,10 @@ export default function BinManagePage() {
       let nextRows = [];
       let nextSummary = null;
 
-      if (isReport) {
+      if (processReport) {
+        const res = await binManageService.reportBins({ page: 1, limit: 2000, pool: "all" });
+        nextRows = (Array.isArray(res?.data) ? res.data : []).filter((r) => !r.closed);
+      } else if (isReport) {
         const summaryRes = await binManageService.reportSummary(binReport);
         nextSummary = summaryRes?.data || null;
         if (reportView === REPORT_VIEWS.BINS) {
@@ -185,7 +237,7 @@ export default function BinManagePage() {
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [pendingTab, isReport, binReport, rootRegister, reportView, reportFilter, fromDate, toDate, typeFilter]);
+  }, [pendingTab, isReport, binReport, processReport, rootRegister, reportView, reportFilter, fromDate, toDate, typeFilter]);
 
   useEffect(() => {
     void load();
@@ -207,7 +259,7 @@ export default function BinManagePage() {
     const searched = applyClientSearch(tableSource, tempSearch, {
       getParts: (r) =>
         reportSummaryView
-          ? [r.status, r.jc, r.count, r.pool]
+          ? [r.status, r.jc, processReport ? r.qty : r.count, r.pool]
           : rootList || reportBinsView
             ? [
                 r.id,
@@ -258,7 +310,7 @@ export default function BinManagePage() {
     });
     if (!sort.sortKey) return searched;
     return sortRowsByKey(searched, sort.sortKey, sort.sortDir);
-  }, [tableSource, tempSearch, sort, reportSummaryView, rootList, reportBinsView]);
+  }, [tableSource, tempSearch, sort, reportSummaryView, rootList, reportBinsView, processReport]);
 
   const selectedRow = useMemo(
     () => filtered.find((r) => String(r.id) === String(selected)) ?? null,
@@ -290,7 +342,7 @@ export default function BinManagePage() {
 
   const selectionLabel = useCallback(
     (r) => {
-      if (reportSummaryView) return `Selected: ${r?.status || "—"}${r?.jc ? ` · ${r.jc}` : ""} · ${num(r?.count)}`;
+      if (reportSummaryView) return `Selected: ${r?.jc || r?.status || "—"} · ${num(processReport ? r?.qty : r?.count)}`;
       if (reportBinsView) return `Selected: ${r?.code || "—"} · ${r?.pjobcardno || "—"} · ${r?.occupied ? "Occupied" : "Vacant"}`;
       if (rootList) {
         return `Selected: ${r?.rootcode || "—"} · ${r?.pjobcardno || "—"}${r?.rootstatus ? ` · ${r.rootstatus}` : ""}`;
@@ -298,7 +350,7 @@ export default function BinManagePage() {
       const bin = binManageBinsDisplay(r) || "—";
       return `Selected: #${r?.id ?? "—"} · ${binManageTypeLabel(r?.type)} · ${bin}${r?.pjobcardno ? ` · ${r.pjobcardno}` : ""}`;
     },
-    [reportSummaryView, rootList, reportBinsView]
+    [reportSummaryView, rootList, reportBinsView, processReport]
   );
 
   const handleTabChange = useCallback((nextTab) => {
@@ -317,7 +369,7 @@ export default function BinManagePage() {
   }, [tab, isReport]);
 
   const handlePageViewChange = useCallback((next) => {
-    const nextFilter = next === VIEW.REPORT ? PENDING_FILTER.REPORT : next === VIEW.BIN ? PENDING_FILTER.BIN : PENDING_FILTER.PENDING;
+    const nextFilter = Object.values(PENDING_FILTER).includes(next) ? next : PENDING_FILTER.PENDING;
     if (pendingTab && nextFilter === pendingFilter) return;
     loadSeqRef.current += 1;
     setRows([]);
@@ -330,7 +382,7 @@ export default function BinManagePage() {
     setPendingFilter(nextFilter);
   }, [pendingTab, pendingFilter]);
 
-  const viewValue = !pendingTab ? "" : binReport ? VIEW.BIN : isReport ? VIEW.REPORT : VIEW.PENDING;
+  const viewValue = pendingTab ? pendingFilter : "";
 
   const handlePendingFilterChange = useCallback(
     (next) => {
@@ -359,15 +411,24 @@ export default function BinManagePage() {
 
   const openBinsForRow = useCallback((row) => {
     if (!row) return;
+    // Process Report: process → its job cards → Root Cards of that job card.
+    if (processReport && row.process && !row.pjobcardno) {
+      setReportFilter({ process: row.process, label: row.status });
+      setReportView(REPORT_VIEWS.SUMMARY);
+      setSelected(null);
+      setTempSearch("");
+      return;
+    }
     setReportFilter({
       pool: row.pool || "all",
       pjobcardno: row.pjobcardno || null,
+      process: row.process || null,
       label: row.jc ? `${row.status} · ${row.jc}` : row.status,
     });
     setReportView(REPORT_VIEWS.BINS);
     setSelected(null);
     setTempSearch("");
-  }, []);
+  }, [processReport]);
 
   const handleReportViewChange = useCallback(
     (next) => {
@@ -392,7 +453,7 @@ export default function BinManagePage() {
   const openEdit = useCallback((row) => {
     if (rootRegister && row?.id) {
       if (row.closed) {
-        toast.info("A completed or relieved Root Card cannot be edited.");
+        toast.info("A completed Root Card cannot be edited.");
         return;
       }
       setEditRootId(Number(row.id));
@@ -413,7 +474,7 @@ export default function BinManagePage() {
 
   // Reprint the selected saved Root Card with its existing code.
   const reprintRootCard = async () => {
-    if (!rootRegister || !selectedRow?.id || printing) return;
+    if ((!rootRegister && !pending) || !selectedRow?.id || printing) return;
     setPrinting(true);
     try {
       const res = await binManageService.printRootCard(selectedRow.id);
@@ -494,14 +555,14 @@ export default function BinManagePage() {
       [
         "In Bin",
         "start_bin",
-        (_v, row) => mono(row?.data?.start_code || row?.inbin),
-        { width: "120px", copyValue: (r) => String(r?.data?.start_code || r?.inbin || "") },
+        (_v, row) => mono(binManageStartDisplay(row) || row?.data?.start_code || row?.inbin),
+        { width: "120px", copyValue: (r) => String(binManageStartDisplay(r) || r?.data?.start_code || r?.inbin || "") },
       ],
       [
         "Out Bin",
         "end_bin",
-        (_v, row) => mono(row?.data?.end_code || row?.outbin),
-        { width: "120px", copyValue: (r) => String(r?.data?.end_code || r?.outbin || "") },
+        (_v, row) => mono(binManageEndDisplay(row) || row?.data?.end_code || row?.outbin),
+        { width: "120px", copyValue: (r) => String(binManageEndDisplay(r) || r?.data?.end_code || r?.outbin || "") },
       ],
       ["Job Card", "pjobcardno", (v) => mono(v), { width: "110px" }],
       ["Machine", "maccode", (v) => cell(v != null ? String(v) : null), { width: "80px" }],
@@ -536,12 +597,14 @@ export default function BinManagePage() {
   const summaryHeaders = useMemo(
     () => [
       [
-        "Status",
+        processReport ? PROCESS_REPORT_HEADINGS.process : "Status",
         "status",
-        (v) => (
+        (v, row) => (
           <span
             className={`px-2 py-0.5 text-[9px] font-black uppercase border ${
-              v === "Vacant" || v === "Inactive"
+              processReport && row.process
+                ? "bg-indigo-50 text-indigo-700 border-indigo-100"
+                : v === "Vacant" || v === "Inactive"
                 ? "bg-emerald-50 text-emerald-700 border-emerald-100"
                 : v === "Occupied" || v === "Active" || v === "Awaiting qty"
                   ? "bg-amber-50 text-amber-800 border-amber-200"
@@ -551,10 +614,10 @@ export default function BinManagePage() {
             {v || "—"}
           </span>
         ),
-        { width: "130px", copyValue: (r) => r.status || "" },
+        { width: processReport ? "200px" : "130px", copyValue: (r) => r.status || "" },
       ],
       [
-        "Job Card",
+        processReport ? PROCESS_REPORT_HEADINGS.jc : "Job Card",
         "jc",
         (v) =>
           v ? (
@@ -565,8 +628,8 @@ export default function BinManagePage() {
         { width: "160px", copyValue: (r) => r?.jc || "All" },
       ],
       [
-        binReport ? "Bins" : "Root Cards",
-        "count",
+        processReport ? PROCESS_REPORT_HEADINGS.qty : binReport ? "Bins" : "Root Cards",
+        processReport ? "qty" : "count",
         (v) => (
           <span className="font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 border border-indigo-100 text-[11px] tabular-nums">
             {num(v).toLocaleString()}
@@ -575,7 +638,7 @@ export default function BinManagePage() {
         { width: "90px" },
       ],
     ],
-    [binReport]
+    [binReport, processReport]
   );
 
   const binsHeaders = useMemo(
@@ -674,10 +737,10 @@ export default function BinManagePage() {
 
   // By Bin report: original bin columns, with the current Root Card.
   const reportBinHeaders = useMemo(() => {
-    const col = (label) => binsHeaders.find((h) => h[0] === label);
+    const col = (key) => binsHeaders.find((h) => h[1] === key);
     return [
-      col("Bin"),
-      col("Root Card"),
+      col("code"),
+      col("rootcode"),
       [
         "Status",
         "occupied",
@@ -692,13 +755,13 @@ export default function BinManagePage() {
         ),
         { width: "100px", copyValue: (r) => (r?.occupied ? "Occupied" : "Vacant") },
       ],
-      col("Job Card"),
-      col("Item Code"),
-      col("Qty"),
-      col("Qty (kg)"),
-      col("Run Process"),
-      col("Next Process"),
-      col("Location"),
+      col("pjobcardno"),
+      col("item_code"),
+      col("qty"),
+      col("kg"),
+      col("run_proc_name"),
+      col("next_proc_name"),
+      col("location_no"),
     ];
   }, [binsHeaders]);
 
@@ -712,13 +775,29 @@ export default function BinManagePage() {
     ],
     [binsHeaders, registerHeaders]
   );
-  const headers = reportSummaryView ? summaryHeaders : reportBinsView ? reportBinHeaders : rootRegister ? rootRegisterHeaders : rootList ? binsHeaders : registerHeaders;
+  // Pending colors only the Bin cell: green = bin attached; red = no bin.
+  const pendingHeaders = useMemo(
+    () => binsHeaders.map((h) => (h[1] !== "code" ? h : [
+      h[0],
+      "code",
+      (v, row) => (
+        <span className={`inline-block max-w-full truncate px-2 py-0.5 font-mono text-[10px] font-bold border ${
+          row.binid ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"
+        }`}>
+          {row.binid ? v : "No bin"}
+        </span>
+      ),
+      h[3],
+    ])),
+    [binsHeaders]
+  );
+  const headers = reportSummaryView ? summaryHeaders : reportBinsView ? reportBinHeaders : rootRegister ? rootRegisterHeaders : pending ? pendingHeaders : rootList ? binsHeaders : registerHeaders;
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
     moduleName: isReport
       ? reportDetailsView
         ? binReport ? "Material Handling Bins" : "Material Handling Root Cards"
-        : binReport ? "Material Handling Bin Summary" : "Material Handling Root Card Summary"
+        : processReport ? "Material Handling Process Summary" : binReport ? "Material Handling Bin Summary" : "Material Handling Root Card Summary"
       : pending
         ? "Material Handling Pending"
         : "Material Handling Register",
@@ -739,6 +818,7 @@ export default function BinManagePage() {
           { label: "Pending", value: VIEW.PENDING },
           { label: "Root Card Report", value: VIEW.REPORT },
           { label: "Bin Report", value: VIEW.BIN },
+          { label: "Process Report", value: VIEW.PROCESS },
         ],
       },
     ] : [];
@@ -839,7 +919,7 @@ export default function BinManagePage() {
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 bg-white border-slate-300`}
                   />
                 )}
-                {rootRegister && (
+                {(rootRegister || pending) && (
                   <ActionButton
                     module={MOD}
                     action="view"
@@ -887,7 +967,7 @@ export default function BinManagePage() {
                     onClick={() => openBinsForRow(selectedRow)}
                     className={`${LIST_PAGE_ACTION_CLASS} px-3 sm:px-4 border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 flex items-center gap-1.5`}
                   >
-                    <Layers size={14} /> {binReport ? "View Bins" : "View Root Cards"}
+                    <Layers size={14} /> {binReport ? "View Bins" : processReport && !selectedRow?.pjobcardno && selectedRow?.process ? "View Job Cards" : "View Root Cards"}
                   </button>
                 ) : null}
 
@@ -945,7 +1025,7 @@ export default function BinManagePage() {
             }}
             searchPlaceholder={
               reportSummaryView
-                ? "Status, JC…"
+                ? processReport ? (processJcView ? "JC…" : "Process…") : "Status, JC…"
                 : rootList || reportBinsView
                   ? "Root Card, bin, JC…"
                   : "Root Card, bin, JC, type, remark…"
@@ -964,15 +1044,6 @@ export default function BinManagePage() {
             selectedId={selected}
             onSelect={setSelected}
             getRowId={(r) => String(r.id)}
-            // Pending: green = bin attached; red = no bin.
-            getRowClassName={
-              pending
-                ? (r) =>
-                    r.binid
-                      ? "[&_td]:!bg-emerald-50/70 [&_td:first-child]:!shadow-[inset_3px_0_0_0_#10b981]"
-                      : "[&_td]:!bg-rose-50/70 [&_td:first-child]:!shadow-[inset_3px_0_0_0_#f43f5e]"
-                : undefined
-            }
             allowCopy
             sortKey={sort.sortKey}
             sortDir={sort.sortDir}
@@ -1013,11 +1084,21 @@ export default function BinManagePage() {
           centerContent={pending ? <ListFooterColorLegend items={PENDING_COLOR_LEGEND} compact scrollStrip /> : null}
           // Show the summary drill-down filter in the footer, as in IMS lists.
           contextHint={
-            reportDetailsView && reportFilter ? (
+            (reportDetailsView || processJcView) && reportFilter ? (
               <ListPageFooterContextStrip
                 tone="cyan"
-                onClear={() => setReportFilter(null)}
-                clearLabel={binReport ? "Show all bins" : "Show all Root Cards"}
+                onClear={() => {
+                  // One step back: Root Cards → job cards, job cards → processes.
+                  if (processReport && reportFilter.process && reportFilter.pjobcardno) {
+                    setReportFilter({ process: reportFilter.process, label: String(reportFilter.label || "").split(" · ")[0] });
+                    setReportView(REPORT_VIEWS.SUMMARY);
+                  } else {
+                    setReportFilter(null);
+                    setReportView(REPORT_VIEWS.SUMMARY);
+                  }
+                  setSelected(null);
+                }}
+                clearLabel={processReport ? "Back" : binReport ? "Show all bins" : "Show all Root Cards"}
               >
                 {reportFilter.label}
               </ListPageFooterContextStrip>

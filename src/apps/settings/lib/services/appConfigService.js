@@ -22,5 +22,13 @@ export const appConfigService = {
         permission_action: "edit",
       },
     }),
+  syncWebsite: () =>
+    api(ENDPOINTS.APP_CONFIG.SYNC_WEBSITE, {
+      method: "POST",
+      body: {
+        permission_module: "app_configuration",
+        permission_action: "edit",
+      },
+    }),
 };
 

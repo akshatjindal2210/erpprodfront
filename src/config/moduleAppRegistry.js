@@ -72,6 +72,7 @@ export function partitionModulesForUserForm(modules = []) {
   const purchaseModules = [];
   const productionModules = [];
   const engineeringModules = [];
+  const crmModules = [];
   const sort = (a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0);
   // Production permissions list = same order as sidebar navRegistry
   const productionNavOrder = new Map((MODULES.production || []).map((m, i) => [m.name, i]));
@@ -92,6 +93,7 @@ export function partitionModulesForUserForm(modules = []) {
     else if (t === "purchase") purchaseModules.push(mod);
     else if (t === "production") productionModules.push(mod);
     else if (t === "engineering") engineeringModules.push(mod);
+    else if (t === "crm") crmModules.push(mod);
   }
 
   return {
@@ -103,7 +105,110 @@ export function partitionModulesForUserForm(modules = []) {
     purchaseModules: purchaseModules.sort(sort),
     productionModules: productionModules.sort(sortProduction),
     engineeringModules: engineeringModules.sort(sort),
+    crmModules: crmModules.sort(sort),
   };
+}
+
+/**
+ * Permission flags on the user form and Permission Dictionary.
+ * Put the short name on a module in MODULE_PERM_FLAGS.
+ *
+ * VIEW                  = View
+ * VIEW_ADD              = View, Add
+ * VIEW_EDIT             = View, Edit
+ * VIEW_AUTHORIZE        = View, Approve
+ * VIEW_ADD_EDIT         = View, Add, Edit
+ * VIEW_ADD_DELETE       = View, Add, Delete
+ * VIEW_DELETE_AUTHORIZE = View, Delete, Approve
+ * NO_EDIT               = View, Add, Delete, Approve. Edit is not used.
+ * NO_AUTHORIZE          = View, Add, Edit, Delete. Approve is not used.
+ *
+ * Full CRUD: do not list the module. All five flags stay.
+ * Full CRUD can also be:
+ * ["can_view", "can_add", "can_edit", "can_delete", "can_authorize"]
+ *
+ * These names do not exist: NO_VIEW, EDIT, NO_ADD, NO_DELETE.
+ * If a new action is built later, change that module line here.
+ * Example: product_master: VIEW  ->  product_master: VIEW_ADD
+ */
+const VIEW = ["can_view"];
+const VIEW_EDIT = ["can_view", "can_edit"];
+const VIEW_AUTHORIZE = ["can_view", "can_authorize"];
+const VIEW_ADD = ["can_view", "can_add"];
+const NO_AUTHORIZE = ["can_view", "can_add", "can_edit", "can_delete"];
+const NO_EDIT = ["can_view", "can_add", "can_delete", "can_authorize"];
+const VIEW_ADD_DELETE = ["can_view", "can_add", "can_delete"];
+const VIEW_DELETE_AUTHORIZE = ["can_view", "can_delete", "can_authorize"];
+const VIEW_ADD_EDIT = ["can_view", "can_add", "can_edit"];
+
+/**
+ * Flags the page/API actually use. Modules not listed keep all five flags.
+ * Keep CRM_MODULE_PERM_FLAGS as the CRM subset for older imports.
+ */
+export const MODULE_PERM_FLAGS = {
+  product_master: VIEW,
+  customer_master: VIEW,
+  customer_item_code: VIEW,
+  boxes: VIEW,
+  inventory_report: VIEW,
+  erp_stock_report: VIEW,
+  activity_logs: VIEW,
+  box_transaction_logs: VIEW,
+  sticker_download_logs: VIEW,
+  packing_entry: NO_AUTHORIZE,
+  manage_tray: NO_AUTHORIZE,
+  gate_entry: NO_AUTHORIZE,
+  schedule_planning: NO_EDIT,
+  crm_customer_master: VIEW,
+  crm_customer_item_code: VIEW,
+  crm_contact_master: NO_AUTHORIZE,
+  crm_schedule_planning: NO_EDIT,
+  crm_activity_logs: VIEW,
+  purchase_master: VIEW,
+  purchase_rm_shortage: ["can_view", "can_delete", "can_authorize"],
+  purchase_activity_logs: VIEW,
+  production_master: VIEW,
+  production_entry: NO_AUTHORIZE,
+  production_tooling: VIEW_DELETE_AUTHORIZE,
+  production_bin_manage: NO_AUTHORIZE,
+  production_activity_logs: VIEW,
+  rm_product_master: VIEW,
+  rm_coils: VIEW,
+  rm_inventory_report: VIEW,
+  rm_activity_logs: VIEW,
+  rm_coil_transaction_logs: VIEW,
+  rm_coil_download_logs: VIEW,
+  rm_mrn_portal: NO_EDIT,
+  rm_rejection: NO_EDIT,
+  hrms_employee: VIEW_ADD,
+  hrms_attendance_log: VIEW_ADD_DELETE,
+  hrms_ot_approval: VIEW_AUTHORIZE,
+  hrms_job_application: NO_AUTHORIZE,
+  hrms_activity_logs: VIEW,
+  cl_task: VIEW,
+  task_report: VIEW_EDIT,
+  holiday: NO_AUTHORIZE,
+  category: NO_AUTHORIZE,
+  red_ticket: NO_AUTHORIZE,
+  users: NO_AUTHORIZE,
+  modules: VIEW_ADD_EDIT,
+  departments: NO_AUTHORIZE,
+  designations: NO_AUTHORIZE,
+  app_configuration: VIEW_EDIT,
+};
+
+export const CRM_MODULE_PERM_FLAGS = {
+  crm_customer_master: MODULE_PERM_FLAGS.crm_customer_master,
+  crm_customer_item_code: MODULE_PERM_FLAGS.crm_customer_item_code,
+  crm_contact_master: MODULE_PERM_FLAGS.crm_contact_master,
+  crm_schedule_planning: MODULE_PERM_FLAGS.crm_schedule_planning,
+  crm_activity_logs: MODULE_PERM_FLAGS.crm_activity_logs,
+};
+
+export function moduleAllowsPermField(moduleName, field) {
+  const flags = MODULE_PERM_FLAGS[String(moduleName || "").toLowerCase()];
+  if (!flags) return true;
+  return flags.includes(field);
 }
 
 function permFor(permissions, moduleName) {
@@ -227,6 +332,7 @@ export function applyGlobalModuleDays(prev, permField, dayField, rawValue, modul
   const num = clampDays(rawValue);
   const updated = { ...prev };
   for (const m of moduleList) {
+    if (!moduleAllowsPermField(m.name, permField)) continue;
     if (!updated[m.id]?.[permField]) continue;
     updated[m.id] = { ...updated[m.id], [dayField]: num };
   }
@@ -234,10 +340,11 @@ export function applyGlobalModuleDays(prev, permField, dayField, rawValue, modul
 }
 
 export function toggleAllModulePermField(prev, field, moduleList = []) {
-  const allOn = moduleList.every((m) => prev[m.id]?.[field]);
+  const eligible = moduleList.filter((m) => moduleAllowsPermField(m.name, field));
+  const allOn = eligible.length > 0 && eligible.every((m) => prev[m.id]?.[field]);
   const nextState = !allOn;
   const updated = { ...prev };
-  for (const m of moduleList) {
+  for (const m of eligible) {
     updated[m.id] = { ...(updated[m.id] || emptyPermRow()), [field]: nextState };
     if (field === "can_view" && !nextState) {
       updated[m.id] = {
@@ -260,11 +367,11 @@ export function setAllModulePermissions(prev, moduleList = [], enabled) {
     const cur = updated[m.id] || emptyPermRow();
     updated[m.id] = {
       ...cur,
-      can_view: enabled,
-      can_add: enabled,
-      can_edit: enabled,
-      can_delete: enabled,
-      can_authorize: enabled,
+      can_view: enabled && moduleAllowsPermField(m.name, "can_view"),
+      can_add: enabled && moduleAllowsPermField(m.name, "can_add"),
+      can_edit: enabled && moduleAllowsPermField(m.name, "can_edit"),
+      can_delete: enabled && moduleAllowsPermField(m.name, "can_delete"),
+      can_authorize: enabled && moduleAllowsPermField(m.name, "can_authorize"),
       ...(enabled ? {} : { can_view_days: 0, can_edit_days: 0 }),
     };
   }
@@ -315,7 +422,7 @@ export function moduleIdsForAppType(modules, appTypeKey) {
 
 export function getModulesForAppKey(
   appKey,
-  { imsModules = [], coreModules = [], taskModules = [], rmStoreModules = [], hrmsModules = [], purchaseModules = [], productionModules = [], engineeringModules = [] } = {}
+  { imsModules = [], coreModules = [], taskModules = [], rmStoreModules = [], hrmsModules = [], purchaseModules = [], productionModules = [], engineeringModules = [], crmModules = [] } = {}
 ) {
   if (appKey === "ims") return imsModules;
   if (appKey === "core") return coreModules;
@@ -325,6 +432,7 @@ export function getModulesForAppKey(
   if (appKey === "purchase") return purchaseModules;
   if (appKey === "production") return productionModules;
   if (appKey === "engineering") return engineeringModules;
+  if (appKey === "crm") return crmModules;
   return [];
 }
 

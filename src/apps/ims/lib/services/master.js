@@ -162,15 +162,16 @@ function normalizeItemRow(row = {}) {
   };
 }
 
-function normalizeLedgerRow(row = {}) {
+export function normalizeLedgerRow(row = {}) {
   return {
     acc_code: row.acc_code ?? row.Acc_Code ?? row.Acc_code ?? null,
     acc_name: row.acc_name ?? row.Acc_Name ?? row.Acc_name ?? null,
     city: row.city ?? row.City ?? null,
+    spname: row.spname ?? row.SpName ?? row.Spname ?? row.sp_name ?? null,
   };
 }
 
-function normalizePartyRateRow(row = {}) {
+export function normalizePartyRateRow(row = {}) {
   return {
     acc_code: row.acc_code ?? row.Acc_code ?? row.Acc_Code ?? null,
     itemdcode: row.itemdcode ?? row.ItemDcode ?? row.Itemdcode ?? null,
@@ -264,7 +265,6 @@ export const masterService = {
         const norm = normalizeLedgerRow(l);
         return { ...norm, id: norm.acc_code };
       });
-      cache.ledgers = mapped;
       res.data = mapped;
     }
     return res;

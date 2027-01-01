@@ -31,10 +31,13 @@ function BinChipList({
   saving,
   allowEditList = true,
   gweight = null,
+  showStock = false,
 }) {
   if (!bins?.length) return null;
   const twoBins = bins.length === 2;
   const oneBinLocked = bins.length === 1;
+  const totalStock = bins.reduce((sum, b) => sum + (Number(b.qty) || 0), 0);
+  const totalKg = qtyKg(gweight, totalStock);
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-2 py-1">
@@ -44,6 +47,12 @@ function BinChipList({
           {showQty && oneBinLocked ? <span className="ml-1.5 font-semibold normal-case tracking-normal text-slate-400">· equals OK qty</span> : null}
         </p>
         <div className="flex items-center gap-2 shrink-0">
+          {showStock ? (
+            <span className="text-[10px] font-semibold text-slate-500">
+              Total Qty <span className="ml-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-800">{totalStock}</span>
+              {totalKg != null ? <span className="ml-1.5 text-[9px] tabular-nums text-slate-400">{totalKg} kg</span> : null}
+            </span>
+          ) : null}
           {showQty && onEqualSplit && bins.length > 2 ? (
             <button
               type="button"
@@ -68,6 +77,7 @@ function BinChipList({
           const stock = b.live != null ? Number(b.live) : Number(b.qty) || 0;
           const stockKg = b.kg != null ? Number(b.kg) : qtyKg(gweight, stock);
           const okKg = qtyKg(gweight, b.ok_qty);
+          const inputKg = showStock ? qtyKg(gweight, b.qty) : null;
           const label = String(b.code || "").trim() || (b.id ? `#${b.id}` : "—");
           return (
             <div key={b.id} className="flex items-center gap-1.5 px-2 py-1 hover:bg-slate-50/80">
@@ -78,19 +88,30 @@ function BinChipList({
                   <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">({b.bincode})</span>
                 ) : null}
                 {/* A single Root Card shows its fixed quantity. */}
-                {showQty && oneBinLocked && Number(b.ok_qty) > 0 ? (
+                {showQty && oneBinLocked && Number(b.ok_qty) > 0 && !(showStock && Number(b.ok_qty) === Number(b.qty)) ? (
                   <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
                     {b.ok_qty}
                     {okKg != null ? ` · ${okKg}kg` : ""}
                   </span>
                 ) : null}
-                {!oneBinLocked && stock > 0 ? (
+                {!showStock && !oneBinLocked && stock > 0 ? (
                   <span className="ml-1 font-sans text-[9px] font-semibold normal-case text-slate-400">
                     stock {stock}
                     {stockKg != null ? ` · ${stockKg}kg` : ""}
                   </span>
                 ) : null}
               </p>
+              {showStock ? (
+                <div className="flex shrink-0 items-center gap-1" title="Quantity on this Root Card">
+                  {showQty && !oneBinLocked ? <span className="text-[9px] font-semibold text-slate-400">Stock</span> : null}
+                  <span className="min-w-12 text-right font-mono text-[11px] font-bold tabular-nums text-slate-800">
+                    {Number(b.qty) || 0}
+                  </span>
+                  <span className="w-14 shrink-0 text-right text-[9px] font-semibold tabular-nums text-slate-400">
+                    {inputKg != null ? `${inputKg} kg` : ""}
+                  </span>
+                </div>
+              ) : null}
               {showQty && !oneBinLocked ? (
                 <div className="flex shrink-0 items-center gap-1">
                   <input
@@ -222,6 +243,7 @@ function BinFieldBlock({
       <BinChipList
         bins={bins}
         title="Selected"
+        showStock={role === "input"}
         showQty={showQty}
         mismatch={mismatch}
         saving={saving}

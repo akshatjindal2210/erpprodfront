@@ -16,7 +16,7 @@ import { focusFirstError } from "@/platform/utils/form/formFocus";
 import { partitionModulesForUserForm, resolveAppAccessEnabled, moduleIdsForAppType, sanitizePermissionsPayload, PORTAL_APP_KEYS, clearModulePermissions, buildInitialPerms, toggleModulePerm, setModulePermDays, applyGlobalModuleDays, toggleAllModulePermField, setAllModulePermissions, emptyPermRow } from "@/config/moduleAppRegistry";
 import UserPermissionsPanel from "./UserPermissionsPanel";
 import SpecialPermCheckboxes from "./SpecialPermCheckboxes";
-import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS, PRODUCTION_SPECIAL_PERMS } from "./specialPermissions.ui";
+import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS, PRODUCTION_SPECIAL_PERMS, CRM_SPECIAL_PERMS } from "./specialPermissions.ui";
 import { departmentService } from "@/apps/settings/lib/services/departmentService";
 import { designationService } from "@/apps/settings/lib/services/designationService";
 import { attributeService } from "@/apps/settings/lib/services/attributeService";
@@ -106,6 +106,7 @@ const imsPermDefaults = () => Object.fromEntries(IMS_SPECIAL_PERMS.map((p) => [p
 const rmstorePermDefaults = () => Object.fromEntries(RMSTORE_SPECIAL_PERMS.map((p) => [p.key, false]));
 const hrmsPermDefaults = () => Object.fromEntries(HRMS_SPECIAL_PERMS.map((p) => [p.key, false]));
 const productionPermDefaults = () => Object.fromEntries(PRODUCTION_SPECIAL_PERMS.map((p) => [p.key, false]));
+const crmPermDefaults = () => Object.fromEntries(CRM_SPECIAL_PERMS.map((p) => [p.key, false]));
 
 const FIELD_ORDER = ["name", "email", "phone", "username", "auth_source", "usercode", "password", "type", "status", "department_id", "designation_id"];
 
@@ -177,6 +178,7 @@ const EMPTY_FORM = {
     rmstore: rmstorePermDefaults(),
     hrms: hrmsPermDefaults(),
     production: productionPermDefaults(),
+    crm: crmPermDefaults(),
   },
 };
 
@@ -249,6 +251,10 @@ function normalizedUserPayload(user) {
         production: {
           ...productionPermDefaults(),
           ...(raw.production || {}),
+        },
+        crm: {
+          ...crmPermDefaults(),
+          ...(raw.crm || {}),
         },
       };
     })(),
@@ -373,6 +379,7 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
     purchaseModules,
     productionModules,
     engineeringModules,
+    crmModules,
   } = useMemo(() => partitionModulesForUserForm(modules), [modules]);
 
   const syncAppAccessFromPermissions = useCallback(
@@ -1088,6 +1095,10 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
           ...productionPermDefaults(),
           ...(payload.special_permissions?.production || {}),
         },
+        crm: {
+          ...crmPermDefaults(),
+          ...(payload.special_permissions?.crm || {}),
+        },
       };
 
       if (isDbUpdate) {
@@ -1541,6 +1552,7 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
               purchaseModules={purchaseModules}
               productionModules={productionModules}
               engineeringModules={engineeringModules}
+              crmModules={crmModules}
               appAccess={appAccess}
               activePermTab={activePermTab}
               onActivePermTabChange={setActivePermTab}
@@ -1652,6 +1664,26 @@ export default function UserModal({ open, onClose, onSuccess, editUser }) {
                         special_permissions: {
                           ...prev.special_permissions,
                           hrms: { ...prev.special_permissions?.hrms, [key]: checked },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              }
+              crmSpecialPermissionsSection={
+                <div className="space-y-3">
+                  <h3 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                    CRM Special Permissions
+                  </h3>
+                  <SpecialPermCheckboxes
+                    items={CRM_SPECIAL_PERMS}
+                    checkedOf={(key) => form.special_permissions?.crm?.[key]}
+                    onToggle={(key, checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        special_permissions: {
+                          ...prev.special_permissions,
+                          crm: { ...prev.special_permissions?.crm, [key]: checked },
                         },
                       }))
                     }

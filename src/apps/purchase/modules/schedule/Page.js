@@ -41,6 +41,8 @@ import { clampMonthFieldRange, resolveShortageListDateRange } from "@/platform/u
  *   New Shortage     → Approve (Accept → Pending Schedule · Reject → back to IMS) · Delete a Cancelled item → Pending again
  *   Pending Schedule → New (schedule date + qty) → Running Schedule → Edit · Complete
  *   Register         → every schedule (Pending / Running / Complete)
+ * Default Type cascade (ignore search text):
+ *   New Shortage → if empty → Pending Schedule → if empty → Running Schedule.
  */
 
 const MODULE = "purchase_bop_shortage";
@@ -220,6 +222,7 @@ function ScheduleTab({ view, tabs }) {
 
   const isRegister = view === "register";
   const [type, setType] = useState("new"); // Pending Shortage → Type
+  const [typePicked, setTypePicked] = useState(false); // user chose Type — do not cascade
   const [status, setStatus] = useState("all"); // Register → Status
   const [decision, setDecision] = useState("accepted"); // Pending Schedule → Status (accepted | rejected = Cancelled | all)
   const [report, setReport] = useState(DEFAULT_REPORT);
@@ -255,6 +258,7 @@ function ScheduleTab({ view, tabs }) {
     const body = { ...rangeBody, open_only: openOnly };
     async function load() {
       let rows = [];
+      let failed = false;
       try {
         let res;
         if (mode === "new") res = await scheduleService.getNewShortage({ ...body, decision: "pending" });
@@ -267,15 +271,23 @@ function ScheduleTab({ view, tabs }) {
           rows = rows.map((r) => (r.rejected ? r : { ...r, prime_item_code: r.item_code || r.itemcode, prime_item_desc: r.item_desc }));
         }
       } catch (err) {
+        failed = true;
         toast.error(err?.message || "Failed to load.");
       }
-      if (alive) setLoaded({ key: queryKey, rows });
+      if (alive) {
+        setLoaded({ key: queryKey, rows });
+        // Empty Type → next Type. Search text and a user-picked Type do not cascade.
+        if (!failed && !isRegister && !typePicked && !rows.length) {
+          if (mode === "new") setType("pending");
+          else if (mode === "pending" && decision === "accepted") setType("running");
+        }
+      }
     }
     void load();
     return () => {
       alive = false;
     };
-  }, [queryKey, mode, status, decision, rangeBody, openOnly]);
+  }, [queryKey, mode, status, decision, rangeBody, openOnly, isRegister, typePicked]);
 
   const reload = () => {
     setSelectedIds([]);
@@ -345,7 +357,10 @@ function ScheduleTab({ view, tabs }) {
   }, [isRegister, status, type, decision, draftMode, report.month, report.year]);
 
   const onFilterChange = (key, value) => {
-    if (key === "type") setType(value || "new");
+    if (key === "type") {
+      setTypePicked(true);
+      setType(value || "new");
+    }
     if (key === "decision") setDecision(value || "accepted");
     if (key === "status") setStatus(value || "all");
     if (key === "type" || key === "decision" || key === "status") setSelectedIds([]);
@@ -379,10 +394,12 @@ function ScheduleTab({ view, tabs }) {
     setSearch("");
     setDraftMode(REPORT_MODE.DEFAULT);
     setReport(DEFAULT_REPORT);
+    setTypePicked(false);
     setType("new");
     setDecision("accepted");
     setStatus("all");
     setSelectedIds([]);
+    setReloadTick((n) => n + 1);
   };
 
   const kind = openDrawer?.kind;

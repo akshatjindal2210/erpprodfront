@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { Loader2, Search, Shield } from "lucide-react";
-import { APP_ACCESS, PORTAL_APP_KEYS, getModulesForAppKey } from "@/config/moduleAppRegistry";
+import { APP_ACCESS, PORTAL_APP_KEYS, getModulesForAppKey, moduleAllowsPermField } from "@/config/moduleAppRegistry";
 
 const PERM_COLUMNS = [
   { key: "can_view", label: "View" },
@@ -81,13 +81,17 @@ function ModulePermissionTable({
   onApplyGlobalDays,
   authorizeLabel = "Approve",
   readOnly = false,
+  hideUnusedFlags = true,
 }) {
   const permColumns = useMemo(
-    () =>
-      PERM_COLUMNS.map((c) =>
+    () => {
+      const cols = PERM_COLUMNS.map((c) =>
         c.key === "can_authorize" ? { ...c, label: authorizeLabel } : c
-      ),
-    [authorizeLabel]
+      );
+      if (!hideUnusedFlags) return cols;
+      return cols.filter((c) => moduleList.some((m) => moduleAllowsPermField(m.name, c.key)));
+    },
+    [authorizeLabel, hideUnusedFlags, moduleList]
   );
   const [globalViewDays, setGlobalViewDays] = useState("");
   const [globalEditDays, setGlobalEditDays] = useState("");
@@ -107,11 +111,14 @@ function ModulePermissionTable({
 
   const colState = useCallback(
     (key) => {
-      const total = filteredModuleList.length;
-      const on = filteredModuleList.reduce((n, m) => n + (permissions[m.id]?.[key] ? 1 : 0), 0);
+      const list = hideUnusedFlags
+        ? filteredModuleList.filter((m) => moduleAllowsPermField(m.name, key))
+        : filteredModuleList;
+      const total = list.length;
+      const on = list.reduce((n, m) => n + (permissions[m.id]?.[key] ? 1 : 0), 0);
       return { all: total > 0 && on === total, some: on > 0 && on < total };
     },
-    [filteredModuleList, permissions]
+    [filteredModuleList, permissions, hideUnusedFlags]
   );
 
   // Master "select all" across every module + every permission column.
@@ -120,11 +127,15 @@ function ModulePermissionTable({
     let on = 0;
     filteredModuleList.forEach((m) => {
       permColumns.forEach(({ key }) => {
+        if (!moduleAllowsPermField(m.name, key)) return;
         if (permissions[m.id]?.[key]) on += 1;
       });
     });
-    return { all: total > 0 && on === total, some: on > 0 && on < total };
-  }, [filteredModuleList, permissions, permColumns]);
+    const allowedTotal = hideUnusedFlags
+      ? filteredModuleList.reduce((n, m) => n + permColumns.filter(({ key }) => moduleAllowsPermField(m.name, key)).length, 0)
+      : total;
+    return { all: allowedTotal > 0 && on === allowedTotal, some: on > 0 && on < allowedTotal };
+  }, [filteredModuleList, permissions, permColumns, hideUnusedFlags]);
 
   if (!moduleList?.length) {
     return (
@@ -221,6 +232,7 @@ function ModulePermissionTable({
                     </>
                   ) : null}
                 </th>
+                {(!hideUnusedFlags || moduleList.some((m) => moduleAllowsPermField(m.name, "can_edit"))) ? (
                 <th className="py-1.5 px-2 text-center align-top bg-slate-50">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Edit days</div>
                   {!readOnly ? (
@@ -240,12 +252,13 @@ function ModulePermissionTable({
                     </>
                   ) : null}
                 </th>
+                ) : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {filteredModuleList.length === 0 ? (
                 <tr>
-                  <td colSpan={permColumns.length + 3} className="py-6 text-center text-xs text-slate-400">
+                  <td colSpan={permColumns.length + 2 + ((!hideUnusedFlags || moduleList.some((m) => moduleAllowsPermField(m.name, "can_edit"))) ? 1 : 0)} className="py-6 text-center text-xs text-slate-400">
                     No module matches &ldquo;{moduleSearch.trim()}&rdquo;
                   </td>
                 </tr>
@@ -259,6 +272,9 @@ function ModulePermissionTable({
                     </td>
                     {permColumns.map(({ key, label }) => (
                       <td key={key} className="py-2.5 text-center">
+                        {hideUnusedFlags && !moduleAllowsPermField(mod.name, key) ? (
+                          <span className="text-slate-300">—</span>
+                        ) : (
                         <input
                           type="checkbox"
                           checked={!!row[key]}
@@ -270,6 +286,7 @@ function ModulePermissionTable({
                           }`}
                           aria-label={`${mod.label} ${label}`}
                         />
+                        )}
                       </td>
                     ))}
                     <td className="py-2.5 text-center">
@@ -280,14 +297,20 @@ function ModulePermissionTable({
                         onChange={(v) => onDaysChange(mod.id, "can_view_days", v)}
                       />
                     </td>
+                    {(!hideUnusedFlags || moduleList.some((m) => moduleAllowsPermField(m.name, "can_edit"))) ? (
                     <td className="py-2.5 text-center">
+                      {hideUnusedFlags && !moduleAllowsPermField(mod.name, "can_edit") ? (
+                        <span className="text-slate-300">—</span>
+                      ) : (
                       <DaysNumberInput
                         value={row.can_edit_days ?? 0}
                         disabled={readOnly || !row.can_edit}
                         ariaLabel={`${mod.label} edit days`}
                         onChange={(v) => onDaysChange(mod.id, "can_edit_days", v)}
                       />
+                      )}
                     </td>
+                    ) : null}
                   </tr>
                 );
               })}
@@ -310,6 +333,7 @@ export default function UserPermissionsPanel({
   purchaseModules,
   productionModules,
   engineeringModules,
+  crmModules = [],
   appAccess,
   activePermTab,
   onActivePermTabChange,
@@ -331,6 +355,7 @@ export default function UserPermissionsPanel({
   rmstoreSpecialPermissionsSection = null,
   hrmsSpecialPermissionsSection = null,
   productionSpecialPermissionsSection = null,
+  crmSpecialPermissionsSection = null,
 }) {
   const isSuperAdmin = userRole === "super_admin";
   const activeMeta = APP_ACCESS[activePermTab];
@@ -347,8 +372,9 @@ export default function UserPermissionsPanel({
         purchaseModules,
         productionModules,
         engineeringModules,
+        crmModules,
       }),
-    [activePermTab, imsModules, coreModules, taskModules, rmStoreModules, hrmsModules, purchaseModules, productionModules, engineeringModules]
+    [activePermTab, imsModules, coreModules, taskModules, rmStoreModules, hrmsModules, purchaseModules, productionModules, engineeringModules, crmModules]
   );
 
   const handleTabKeyDown = useCallback(
@@ -472,6 +498,7 @@ export default function UserPermissionsPanel({
             onApplyGlobalDays={onApplyGlobalDays}
             authorizeLabel="Approve"
             readOnly={readOnly}
+            hideUnusedFlags
           />
         ) : null}
 
@@ -502,6 +529,12 @@ export default function UserPermissionsPanel({
         {(enabled || isSuperAdmin) && activePermTab === "production" && productionSpecialPermissionsSection ? (
           <div className="border-t border-slate-100 px-3 py-4 bg-slate-50/40">
             {productionSpecialPermissionsSection}
+          </div>
+        ) : null}
+
+        {(enabled || isSuperAdmin) && activePermTab === "crm" && crmSpecialPermissionsSection ? (
+          <div className="border-t border-slate-100 px-3 py-4 bg-slate-50/40">
+            {crmSpecialPermissionsSection}
           </div>
         ) : null}
       </div>

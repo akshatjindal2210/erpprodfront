@@ -6,7 +6,7 @@
  * `frontend/readme/module-flow/production/module-crud-meaning.md`.
  */
 
-import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS, PRODUCTION_SPECIAL_PERMS } from "./specialPermissions.ui";
+import { IMS_SPECIAL_PERMS, RMSTORE_SPECIAL_PERMS, HRMS_SPECIAL_PERMS, PRODUCTION_SPECIAL_PERMS, CRM_SPECIAL_PERMS } from "./specialPermissions.ui";
 import { APP_META, MODULES } from "@/config/portalModules.data";
 import { PORTAL_APP_GROUPS } from "@/config/portalNavRegistry";
 
@@ -36,6 +36,127 @@ export const DEFAULT_CRUD_FLAGS = {
 
 /** @type {ModulePermEntry[]} */
 export const MODULE_PERM_DICTIONARY = [
+  {
+    module: "product_master",
+    app: "ims",
+    label: "Product Master",
+    screen: "IMS → Masters → Product Master",
+    route: "/ims/dashboard/master/product-master",
+    connected: ["ERP item master"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Add / Edit / Delete / Approve are not built.",
+  },
+  {
+    module: "purchase_master",
+    app: "purchase",
+    label: "Product Master",
+    screen: "Purchase → Masters → Product Master",
+    route: "/purchase/dashboard/master",
+    connected: ["ERP item master"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Add / Edit / Delete / Approve are not built.",
+  },
+  {
+    module: "purchase_rm_shortage",
+    app: "purchase",
+    label: "RM Shortage",
+    screen: "Purchase → RM Shortage",
+    route: "/purchase/dashboard/rm-shortage",
+    connected: ["pur_rm_shortage", "Maintain Job Card Accept"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "Delete after Accept or Reject", authorize: "Accept / Reject" },
+    note: "Rows come from Production Accept. Add and Edit are not used. Delete removes the row from the table after Accept or Reject.",
+  },
+  {
+    module: "production_master",
+    app: "production",
+    label: "Product Master",
+    screen: "Production → Masters → Product Master",
+    route: "/production/dashboard/master",
+    connected: ["ERP item master"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Add / Edit / Delete / Approve are not built.",
+  },
+  {
+    module: "customer_master",
+    app: "ims",
+    label: "Customer Master",
+    screen: "IMS → Masters → Customer Master",
+    route: "/ims/dashboard/master/customer-master",
+    connected: ["CRM Customer Master", "ERP cust"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Same data as CRM Customer Master.",
+  },
+  {
+    module: "customer_item_code",
+    app: "ims",
+    label: "Customer Item Code",
+    screen: "IMS → Masters → Customer Item Code",
+    route: "/ims/dashboard/master/customer-item-code",
+    connected: ["CRM Customer Item Code", "ERP custcode"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Same data as CRM Customer Item Code.",
+  },
+  {
+    module: "schedule_planning",
+    app: "ims",
+    label: "Schedule Planning",
+    screen: "IMS → Schedule Planning",
+    route: "/ims/dashboard/schedule-planning",
+    connected: ["CRM Schedule Planning", "ims_schedule_plan"],
+    flags: { view: "View", add: "Plan / Reject / Complete", edit: "— not used", delete: "Delete", authorize: "Hold / Ready / Shortage" },
+    note: "Same schedule rows as CRM Schedule Planning. Edit is not used.",
+  },
+  {
+    module: "crm_customer_master",
+    app: "crm",
+    label: "Customer Master",
+    screen: "CRM → Masters → Customer Master",
+    route: "/crm/dashboard/master/customer-master",
+    connected: ["IMS Customer Master", "ERP cust"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Same data as IMS Customer Master.",
+  },
+  {
+    module: "crm_customer_item_code",
+    app: "crm",
+    label: "Customer Item Code",
+    screen: "CRM → Masters → Customer Item Code",
+    route: "/crm/dashboard/master/customer-item-code",
+    connected: ["IMS Customer Item Code", "ERP custcode"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only list. Same data as IMS Customer Item Code.",
+  },
+  {
+    module: "crm_contact_master",
+    app: "crm",
+    label: "Contact Master",
+    screen: "CRM → Masters → Contact Master",
+    route: "/crm/dashboard/master/contact-master",
+    connected: ["crm_contact_master", "crm_contact_master_history"],
+    flags: { view: "View", add: "Add", edit: "Edit", delete: "Hard delete", authorize: "— not used" },
+    note: "CRM contacts. Approval is not used. Delete removes the row. Company update is admin and super admin only. Special All Sales Contacts shows every salesperson; off shows only this user's CRM person.",
+    specialKeys: ["crm.all_sales_contacts"],
+  },
+  {
+    module: "crm_schedule_planning",
+    app: "crm",
+    label: "Schedule Planning",
+    screen: "CRM → Schedule Planning",
+    route: "/crm/dashboard/schedule-planning",
+    connected: ["IMS Schedule Planning", "ims_schedule_plan"],
+    flags: { view: "View", add: "Plan / Reject / Complete", edit: "— not used", delete: "Delete", authorize: "Hold / Ready / Shortage" },
+    note: "Same schedule rows as IMS Schedule Planning.",
+  },
+  {
+    module: "crm_activity_logs",
+    app: "crm",
+    label: "Activity Logs",
+    screen: "CRM → Logs → Activity Logs",
+    route: "/crm/dashboard/logs",
+    connected: ["mst_activity_logs"],
+    flags: { view: "View", add: "— not used", edit: "— not used", delete: "— not used", authorize: "— not used" },
+    note: "Read-only CRM activity. Same page as other apps.",
+  },
   {
     module: "production_sequence",
     app: "production",
@@ -89,6 +210,22 @@ export const MODULE_PERM_DICTIONARY = [
     note: "Add = running JC only. Special pe_completed_jc = running + last completed (green). Authorize may be granted, but PE has no separate Approve button.",
     specialKeys: ["production.pe_completed_jc"],
   },
+  {
+    module: "app_configuration",
+    app: "core",
+    label: "Application Configuration",
+    screen: "Admin Console → Application Configuration",
+    route: "/settings/app-configuration",
+    connected: ["ims_app_config", "Website Sync"],
+    flags: {
+      view: "Open and read settings",
+      add: "— not used",
+      edit: "Save settings, shortcuts, and Website Sync",
+      delete: "— not used",
+      authorize: "— not used",
+    },
+    note: "Super admin always has access. A user needs Admin Console access and Application Configuration View to open the page. Edit is required to save.",
+  },
 ];
 
 /** Where-used only for PD page — do not change specialPermissions.ui.js labels/desc. */
@@ -106,6 +243,7 @@ const SPECIAL_USE = {
   "production.jc_create_duplicate": "Production → Maintain Job Card",
   "production.calendar_mp_today": "Production → Manpower",
   "production.pe_completed_jc": "Production → Production Entry",
+  "crm.all_sales_contacts": "CRM → Contact Master",
   "task.verification_user_id": "Task → CL assign",
 };
 
@@ -149,6 +287,12 @@ export const SPECIAL_PERM_DICTIONARY = [
     items: mapSpecialItems("production", PRODUCTION_SPECIAL_PERMS),
   },
   {
+    app: "crm",
+    appLabel: "CRM",
+    where: "Users → Edit → CRM → Special Permissions",
+    items: mapSpecialItems("crm", CRM_SPECIAL_PERMS),
+  },
+  {
     app: "task",
     appLabel: "Task",
     where: "Users → Edit → Task → Special Permissions",
@@ -172,6 +316,7 @@ export const DICTIONARY_APP_TABS = [
   { id: "task", label: "Task" },
   { id: "purchase", label: "Purchase" },
   { id: "engineering", label: "Engineering" },
+  { id: "crm", label: "CRM" },
   { id: "core", label: "Admin" },
   { id: "special", label: "Special only" },
 ];

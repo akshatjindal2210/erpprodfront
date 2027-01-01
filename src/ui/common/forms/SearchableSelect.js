@@ -7,6 +7,39 @@ import { listPageFilterLabelClass, LIST_PAGE_FILTER_VALUE_CLASS, listPageFilterB
 import { sortSelectRowsAsc } from "@/platform/utils/form/sortSelectOptions";
 
 const PAGE_SIZE = 50;
+
+/** Keep the portal list on the field: same left edge, just under or just above the field. */
+function searchableSelectDropdownPlace({
+  triggerLeft = 0,
+  triggerTop = 0,
+  triggerBottom = 0,
+  triggerWidth = 0,
+  viewportWidth = 0,
+  viewportHeight = 0,
+  margin = 8,
+  gap = 4,
+  minBelow = 180,
+} = {}) {
+  const maxW = Math.max(0, Number(viewportWidth) - margin * 2);
+  let width = Math.min(Number(triggerWidth) || 0, maxW);
+  let left = Number(triggerLeft) || 0;
+  const maxLeft = Math.max(margin, Number(viewportWidth) - margin - width);
+  if (left > maxLeft) left = maxLeft;
+  if (left < margin) left = margin;
+
+  const spaceBelow = Number(viewportHeight) - Number(triggerBottom) - margin;
+  const spaceAbove = Number(triggerTop) - margin;
+  const openUp = spaceBelow < minBelow && spaceAbove > spaceBelow;
+  return {
+    width,
+    left,
+    openUp,
+    top: openUp ? null : Number(triggerBottom) + gap,
+    bottom: openUp ? Number(viewportHeight) - Number(triggerTop) + gap : null,
+    room: (openUp ? spaceAbove : spaceBelow) - gap,
+  };
+}
+
 /** Default chip next to an option label (e.g. "Already used"). */
 const OPTION_CHIP_CLASS =
   "px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide bg-slate-200 text-slate-600 border border-slate-300";
@@ -232,30 +265,23 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
   const calcPosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const margin = 8;
-    const minBelow = 180; // ~3 options — prefer opening below the input, list shrinks to fit
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    const nextOpenUp = spaceBelow < minBelow && spaceAbove > spaceBelow;
+    const place = searchableSelectDropdownPlace({
+      triggerLeft: rect.left,
+      triggerTop: rect.top,
+      triggerBottom: rect.bottom,
+      triggerWidth: rect.width,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
 
-    let width = Math.min(rect.width, window.innerWidth - margin * 2);
-    let left = rect.left;
-    if (left + width > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - margin - width);
-    }
-    if (left < margin) {
-      left = margin;
-      width = Math.min(width, window.innerWidth - margin * 2);
-    }
-
-    setOpenUp(nextOpenUp);
+    setOpenUp(place.openUp);
     // Open up → anchor the panel's bottom to the input's top, so it never covers the input or floats away
     setDropPos({
-      width,
-      left,
-      top: nextOpenUp ? null : rect.bottom + 4,
-      bottom: nextOpenUp ? window.innerHeight - rect.top + 4 : null,
-      room: (nextOpenUp ? spaceAbove : spaceBelow) - 4,
+      width: place.width,
+      left: place.left,
+      top: place.top,
+      bottom: place.bottom,
+      room: place.room,
     });
   }, []);
 
@@ -305,7 +331,18 @@ export default function SearchableSelect({ value, onChange, fetchService, getByI
     if (!open) return;
     if (usePortal) makeRoomBelow();
     calcPosition();
+    const id = requestAnimationFrame(() => {
+      calcPosition();
+      requestAnimationFrame(() => calcPosition());
+    });
+    return () => cancelAnimationFrame(id);
   }, [open, calcPosition, makeRoomBelow, usePortal]);
+
+  // Page 1 must start at the top. Load-more keeps the current scroll.
+  useLayoutEffect(() => {
+    if (!open || page !== 1 || loadingMore) return;
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [open, page, items, loadingMore]);
 
   useEffect(() => {
     if (!open) return;

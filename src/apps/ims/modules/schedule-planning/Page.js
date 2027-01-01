@@ -21,7 +21,7 @@ import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { useSelector } from "react-redux";
 import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
 import { applyClientSearch, sortRowsByKey, nextSortParams } from "@/ui/common/list/clientListSearch";
-import { schedulePlanningService } from "@/apps/ims/lib/services/schedulePlanning";
+import { useSchedulePlanningPage } from "./schedulePlanningPageContext";
 import { SCHEDULE_LIST_FILTER, canOpenPlanModal, SCHEDULE_REPORT_FILTER, getDefaultScheduleStatusFilter, getScheduleStatusFilterOptions, filterScheduleItemsForPermission, isSalesDepartmentUser, isScheduleCompleteRow, isScheduleSalesCrmScoped, filterScheduleRowsBySalesCrm } from "./schedulePlanStatus";
 import { SCHEDULE_PAGE_TABS, MONTH_FILTER_OPTIONS, SCHEDULE_REPORT_FILTER_OPTIONS, scheduleItemRowKey, scheduleSchnoKey, resolveScheduleItemdcode, canDeleteRow, scheduleItemWiseSearchParts,
   scheduleUniqueSearchParts, toUniqueScheduleRows, buildScheduleUniqueHeaders, buildScheduleItemWiseHeaders, buildScheduleItemWiseComparisonHeaders, buildScheduleUniqueComparisonHeaders, getScheduleListRowClassName, SCHEDULE_FOOTER_LEGEND_ITEMS, hasScheduleComparisonMismatch, attachScheduleDispatchFields, buildScheduleCrmFilterOptions, scheduleRowMatchesCrmFilter } from "./schedulePlanningColumns";
@@ -56,19 +56,20 @@ function buildScheduleListFilters(query, status = SCHEDULE_LIST_FILTER.ALL) {
 
 export default function SchedulePlanningPage() {
   const canAccess = useCanAccess();
+  const { permissionModule, service: schedulePlanningService } = useSchedulePlanningPage();
   const currentUser = useSelector(selectUser);
   const role = useSelector(selectRole);
   const isSuperAdmin =
     String(role || "").toLowerCase() === "super_admin" ||
     String(currentUser?.type || currentUser?.role || "").toLowerCase() === "super_admin";
-  const viewAccess = useMemo(() => canAccess("schedule_planning", "view"), [canAccess]);
+  const viewAccess = useMemo(() => canAccess(permissionModule, "view"), [canAccess, permissionModule]);
   const dateFilterDefaults = useViewDateFilterDefaults(viewAccess);
   const hasViewDaysCap = Number(viewAccess?.days) > 0;
   const [viewMode, handleViewMode] = useViewMode();
 
-  const canRemovePlan = useMemo(() => canAccess("schedule_planning", "delete").allowed, [canAccess]);
-  const canAddPlan = useMemo(() => canAccess("schedule_planning", "add").allowed, [canAccess]);
-  const canApprovePlan = useMemo(() => canAccess("schedule_planning", "authorize").allowed, [canAccess]);
+  const canRemovePlan = useMemo(() => canAccess(permissionModule, "delete").allowed, [canAccess, permissionModule]);
+  const canAddPlan = useMemo(() => canAccess(permissionModule, "add").allowed, [canAccess, permissionModule]);
+  const canApprovePlan = useMemo(() => canAccess(permissionModule, "authorize").allowed, [canAccess, permissionModule]);
   const isSalesDepartment = useMemo(() => isSalesDepartmentUser(currentUser), [currentUser]);
   const salesCrmScoped = isScheduleSalesCrmScoped({ isSalesDepartment, isSuperAdmin });
   const defaultStatusFilter = useMemo(
@@ -168,7 +169,7 @@ export default function SchedulePlanningPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedQuery, statusFilter]);
+  }, [appliedQuery, statusFilter, schedulePlanningService]);
 
   useEffect(() => {
     if (appliedQuery) void fetchData();
@@ -185,7 +186,7 @@ export default function SchedulePlanningPage() {
     } catch {
       return [];
     }
-  }, [currentUser, isSalesDepartment, isSuperAdmin]);
+  }, [currentUser, isSalesDepartment, isSuperAdmin, schedulePlanningService]);
 
   const refreshModalScheduleItems = useCallback(
     async (schno) => {
@@ -502,7 +503,7 @@ export default function SchedulePlanningPage() {
     } finally {
       setRemovePlanLoading(false);
     }
-  }, [canRemovePlan, deleteSchno, deleteItemdcode, canDeleteSelection, fetchData, isScheduleTab]);
+  }, [canRemovePlan, deleteSchno, deleteItemdcode, canDeleteSelection, fetchData, isScheduleTab, schedulePlanningService]);
 
   const openDeleteConfirm = useCallback(() => {
     if (!selected || !deleteSchno) return;
@@ -518,7 +519,7 @@ export default function SchedulePlanningPage() {
   }, [selected, deleteSchno, canDeleteSelection, isScheduleTab, deleteItemdcode]);
 
   const { openNewModal, openDeleteModal, tableHotkeyProps } = useListDrawerHotkeys({
-    module: "schedule_planning",
+    module: permissionModule,
     addActions: ["add", "authorize"],
     modalOpen: planModalOpen || removePlanOpen || Boolean(historyItem),
     selectedId: selected,
@@ -662,7 +663,7 @@ export default function SchedulePlanningPage() {
             actions={
               <>
                 <ActionButton
-                  module="schedule_planning"
+                  module={permissionModule}
                   action={canAddPlan ? "add" : "authorize"}
                   label={actionButtonLabel}
                   icon={CalendarClock}
@@ -676,7 +677,7 @@ export default function SchedulePlanningPage() {
                   className="rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none"
                 />
                 <ActionButton
-                  module="schedule_planning"
+                  module={permissionModule}
                   action="delete"
                   variant="danger"
                   label="Delete"

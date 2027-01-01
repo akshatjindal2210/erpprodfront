@@ -1,0 +1,43 @@
+# Loan
+
+Page /hrms/dashboard/loan · Permission `hrms_loan`
+
+## Sample
+
+| Field | Value |
+|---|---|
+| Employee | `E9001` |
+| Amount | `10000` |
+
+## Page features
+
+Table: Employee · Amount · Status. Filters: Status. Search: Employee. Table + Card. Page size 100. Select a row to Edit / View / Delete.
+
+## Check
+
+| # | Do this | Pass if | Pass |
+|---|---|---|---|
+| 1 | Open the page | Table shows Employee · Amount · Status. Search is visible | |
+| 2 | New → leave required empty → Save | Error. No new row | |
+| 3 | New → fill Sample (E9001, 10000) → Save | New row shows Sample values | |
+| 4 | Open the new row | Saved values show | |
+| 5 | Edit one Sample field → Save | Table shows the new value | |
+| 6 | Filter Status | Only matching rows | |
+| 7 | Search `E9001` | Matching row shows | |
+| 8 | Search `zzzz-no-match` | Empty list | |
+| 9 | Card view | Same records as table | |
+| 10 | Amount `0` → Save | Limit error. No row | |
+| 11 | Delete the test row | Row gone | |
+| 12 | View-only user | No New / Edit / Delete | |
+
+## API
+
+List `POST /api/hrms/loan/list`
+
+```json
+{ "filters": { "from_date": "2026-12-30", "to_date": "2026-12-30" } }
+```
+
+```json
+{ "success": true, "total": 1, "data": [{ "employee": "E9001", "amount": "10000" } ] }
+```

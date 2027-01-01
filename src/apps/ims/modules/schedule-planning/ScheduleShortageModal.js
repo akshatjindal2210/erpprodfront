@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
-import { schedulePlanningService } from "@/apps/ims/lib/services/schedulePlanning";
+import { useSchedulePlanningPage } from "./schedulePlanningPageContext";
 import { formatSchHeaderDate, scheduleItemRowKey } from "./schedulePlanningColumns";
 import { IMS_MODAL_LABEL, IMS_TABLE_CELL_NUMBER, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CANCEL, IMS_DRAWER_BTN_AMBER } from "../../lib/helpers/masterListUi";
@@ -42,6 +42,7 @@ export default function ScheduleShortageModal({
   onSaved,
   stackLevel = 1,
 }) {
+  const { service: schedulePlanningService } = useSchedulePlanningPage();
   const bulkItems = useMemo(() => {
     if (Array.isArray(items) && items.length) return items;
     if (item) return [item];

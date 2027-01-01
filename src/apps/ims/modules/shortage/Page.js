@@ -137,7 +137,8 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
   const user = useSelector(selectUser);
   const canAccess = useCanAccess();
   const viewAccess = useMemo(() => canAccess(permissionModule, "view"), [canAccess, permissionModule]);
-  const dateLimits = useViewDateFilterDefaults(viewAccess);
+  // From the 1st of the current month to today.
+  const dateLimits = useViewDateFilterDefaults(viewAccess, new Date().getDate());
   const [viewMode, handleViewMode] = useViewMode();
 
   const [pageTab, setPageTab] = useState("pending");
@@ -260,7 +261,7 @@ export default function ShortagePage({ groupName = null, permissionModule = "sho
   };
 
   /* ── Tabs and filters ── */
-  // Register From / To default = the usual list span (e.g. last 7 days; a user limited to 3 days gets 3)
+  // Register From / To default = 1st of this month to today (a user limited to 3 days gets 3)
   const registerDates = { fromDate: dateLimits.from || "", toDate: dateLimits.to || "" };
 
   const switchTab = (id) => {

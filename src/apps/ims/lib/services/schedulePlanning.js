@@ -11,100 +11,109 @@ function finYearBody(extra = {}) {
   return { fin_year_id, ...extra };
 }
 
-export const schedulePlanningService = {
-  list: (filters = {}) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.LIST, {
-      method: "POST",
-      body: finYearBody(filters),
-    }),
+/** Same schedule calls for IMS and CRM. Pass that app's SCHEDULE_PLANNING endpoints. */
+export function createSchedulePlanningService(ep) {
+  const service = {
+    list: (filters = {}) =>
+      api(ep.LIST, {
+        method: "POST",
+        body: finYearBody(filters),
+      }),
 
-  actionDates: async () => {
-    const res = await api(ENDPOINTS.SCHEDULE_PLANNING.ACTION_DATES, {
-      method: "POST",
-      body: finYearBody(),
-    });
-    const nested = res?.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : null;
-    const reasons = Array.isArray(res?.reasons)
-      ? res.reasons
-      : Array.isArray(nested?.reject_reasons)
-        ? nested.reject_reasons
-        : [];
-    return { ...res, reasons };
-  },
+    actionDates: async () => {
+      const res = await api(ep.ACTION_DATES, {
+        method: "POST",
+        body: finYearBody(),
+      });
+      const nested = res?.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : null;
+      const reasons = Array.isArray(res?.reasons)
+        ? res.reasons
+        : Array.isArray(nested?.reject_reasons)
+          ? nested.reject_reasons
+          : [];
+      return { ...res, reasons };
+    },
 
-  save: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.SAVE, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    save: (body) =>
+      api(ep.SAVE, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  reject: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.REJECT, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    reject: (body) =>
+      api(ep.REJECT, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  hold: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.HOLD, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    hold: (body) =>
+      api(ep.HOLD, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  readyToDispatch: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.READY_TO_DISPATCH, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    readyToDispatch: (body) =>
+      api(ep.READY_TO_DISPATCH, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  transactions: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.TRANSACTIONS, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    transactions: (body) =>
+      api(ep.TRANSACTIONS, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  shortage: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.SHORTAGE, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    shortage: (body) =>
+      api(ep.SHORTAGE, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  complete: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.COMPLETE, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    complete: (body) =>
+      api(ep.COMPLETE, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  remove: (body) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.DELETE, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    remove: (body) =>
+      api(ep.DELETE, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
 
-  /** Today Dispatch Plan — pass fin_year_id for Complete tab month scope. */
-  dispatchHelper: (body = {}) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.DISPATCH_HELPER, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+    /** Today Dispatch Plan — pass fin_year_id for Complete tab month scope. */
+    dispatchHelper: (body = {}) =>
+      api(ep.DISPATCH_HELPER, {
+        method: "POST",
+        body: finYearBody(body),
+      }),
+  };
 
-  /** Current-month Plan/Hold lines for one customer (FN item picker). Passes fin_year for IMS merge. */
-  customerMonthSchedules: (body = {}) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.CUSTOMER_MONTH_SCHEDULES, {
-      method: "POST",
-      body: finYearBody(body),
-    }),
+  if (ep.CUSTOMER_MONTH_SCHEDULES) {
+    /** Current-month Plan/Hold lines for one customer (FN item picker). Passes fin_year for IMS merge. */
+    service.customerMonthSchedules = (body = {}) =>
+      api(ep.CUSTOMER_MONTH_SCHEDULES, {
+        method: "POST",
+        body: finYearBody(body),
+      });
 
-  /** Mark a dispatch plan item as complete. fin_year_id must be included in body (taken from row data). */
-  dispatchComplete: (body = {}) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.COMPLETE, {
-      method: "POST",
-      body,
-    }),
+    /** Mark a dispatch plan item as complete. fin_year_id must be included in body (taken from row data). */
+    service.dispatchComplete = (body = {}) =>
+      api(ep.COMPLETE, {
+        method: "POST",
+        body,
+      });
 
-  /** Reschedule a dispatch plan item to a new target date. fin_year_id must be included in body (taken from row data). */
-  dispatchReschedule: (body = {}) =>
-    api(ENDPOINTS.SCHEDULE_PLANNING.SAVE, {
-      method: "POST",
-      body,
-    }),
-};
+    /** Reschedule a dispatch plan item to a new target date. fin_year_id must be included in body (taken from row data). */
+    service.dispatchReschedule = (body = {}) =>
+      api(ep.SAVE, {
+        method: "POST",
+        body,
+      });
+  }
+
+  return service;
+}
+
+export const schedulePlanningService = createSchedulePlanningService(ENDPOINTS.SCHEDULE_PLANNING);

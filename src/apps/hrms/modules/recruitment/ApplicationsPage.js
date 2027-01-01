@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Loader2, Check } from "lucide-react";
+import { ClipboardList, Loader2, Check, RefreshCw } from "lucide-react";
 import { toast } from "react-toastify";
 
 import ServerListPage from "@/ui/common/list/ServerListPage";
-import { ListPageAddButton, ListPageDeleteButton, ListPageEditButton, ListPageViewButton } from "@/ui/common/list/listPageCrud";
+import ActionButton from "@/ui/primitives/ActionButton";
+import { ListPageAddButton, ListPageDeleteButton, ListPageEditButton, ListPageViewButton, LIST_PAGE_OUTLINE_ACTION } from "@/ui/common/list/listPageCrud";
 import DeleteModal from "@/ui/common/modals/DeleteModal";
 import { useListDrawerHotkeys } from "@/platform/hooks/list/useListDrawerHotkeys";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
@@ -30,6 +31,7 @@ export default function ApplicationsPage() {
   const [entry, setEntry] = useState({ open: false, mode: "add", docno: null });
   const [deleting, setDeleting] = useState(null);
   const [openDocno, setOpenDocno] = useState(null);
+  const [syncing, setSyncing] = useState(false);
   const reloadRef = useRef(null);
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export default function ApplicationsPage() {
   const extraFilters = useMemo(() => [{ label: "Status", key: "stagegroup", variant: "quick", options: STAGE_GROUP_OPTIONS, preserveOrder: true }], []);
   const moreFilters = useMemo(
     () => [
-      { label: "Job", key: "jobdocno", variant: "quick", options: [{ value: "", label: "All" }, ...(jobs || []).map((j) => ({ value: String(j.docno), label: `#${j.docno} ${j.title}` }))], preserveOrder: true },
+      { label: "Job", key: "jobdocno", variant: "quick", options: [{ value: "", label: "All" }, ...(jobs || []).map((j) => ({ value: String(j.docno), label: `${j.slug || `#${j.docno}`} ${j.title}` }))], preserveOrder: true },
       { label: "Source", key: "source", variant: "quick", options: SOURCE_OPTIONS, preserveOrder: true },
     ],
     [jobs]
@@ -85,10 +87,10 @@ export default function ApplicationsPage() {
       moduleName="Job Applications"
       getRowId={(row) => row.docno}
       defaultToday={false}
-      cardConfig={{ titleKey: "name", badgeIndices: [REGISTER_STATUS_COLUMN], detailKeys: ["jobtitle", "mobile", "qualification"], footerKey: "stage" }}
+      cardConfig={{ titleKey: "name", badgeIndices: [REGISTER_STATUS_COLUMN], detailKeys: ["appno", "slug", "jobtitle", "mobile", "qualification"], footerKey: "stage" }}
       extraFilters={extraFilters}
       moreFilters={moreFilters}
-      searchPlaceholder="Name, mobile, job…"
+      searchPlaceholder="Name, mobile, job, JA, JO…"
       clientQuickSearch
       applyExtrasOnChange
       showSearchButton={false}
@@ -101,6 +103,28 @@ export default function ApplicationsPage() {
         return (
           <>
             <ListPageAddButton module={MODULE} label="New Application" onClick={openNewModal} />
+            <ActionButton
+              module={MODULE}
+              action="edit"
+              variant="outline"
+              label={syncing ? "Syncing…" : "Sync Website"}
+              icon={syncing ? Loader2 : RefreshCw}
+              disabled={syncing}
+              className={LIST_PAGE_OUTLINE_ACTION}
+              onClick={async () => {
+                setSyncing(true);
+                try {
+                  const res = await recruitmentService.syncWebsite();
+                  if (res.data?.skipped?.length || res.data?.hostinger === false) toast.warn(res.message || "Website synced.");
+                  else toast.success(res.message || "Website synced.");
+                  reload();
+                } catch (err) {
+                  toast.error(err.message || "Website sync failed.");
+                } finally {
+                  setSyncing(false);
+                }
+              }}
+            />
             <ListPageEditButton module={MODULE} disabled={!row?.rights?.edit} record={row} onClick={openEditModal} />
             <ListPageViewButton module={MODULE} disabled={!row} record={row} onClick={() => setOpenDocno(row.docno)} />
             <ListPageDeleteButton module={MODULE} disabled={!row?.rights?.delete} onClick={openDeleteModal} />
@@ -164,7 +188,7 @@ function CandidateEntryDrawer({ open, mode, editDocno, jobs, allJobs, limits, on
       listPicker(
         jobs.map((j) => ({
           value: String(j.docno),
-          label: `#${j.docno} ${j.title}`,
+          label: `${j.slug || `#${j.docno}`} ${j.title}`,
           detail: [j.department, j.experiencedisplay, `${j.positions - j.filled} open`].filter(Boolean).join(" · "),
         }))
       ),
@@ -258,7 +282,7 @@ function CandidateEntryDrawer({ open, mode, editDocno, jobs, allJobs, limits, on
                 {isEdit ? (
                   <Field label="Job">
                     <div className="h-9 px-3 flex items-center border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700 truncate">
-                      #{job?.docno} {job?.title ?? current.jobtitle}
+                      {job?.slug || current.slug || `#${job?.docno}`} {job?.title ?? current.jobtitle}
                     </div>
                   </Field>
                 ) : (
@@ -281,9 +305,9 @@ function CandidateEntryDrawer({ open, mode, editDocno, jobs, allJobs, limits, on
                   />
                 )}
               </div>
-              {current?.source === "public" ? (
+              {current?.source === "public" || current?.source === "website" ? (
                 <Field label="Source">
-                  <div className="h-9 px-3 flex items-center border border-slate-200 bg-slate-50 text-sm text-slate-600">{SOURCE.public}</div>
+                  <div className="h-9 px-3 flex items-center border border-slate-200 bg-slate-50 text-sm text-slate-600">{SOURCE[current.source]}</div>
                 </Field>
               ) : (
                 <SearchableSelect

@@ -17,6 +17,8 @@ import { useServerList } from "@/ui/common/list/useServerList";
 import { useViewDateFilterDefaults } from "@/ui/common/list/dateFilterDefaults";
 import { applyClientSearch, buildTableSearchParts, defaultSearchParts, nextSortParams, sortRowsByKey } from "@/ui/common/list/clientListSearch";
 
+const EMPTY_IGNORE_KEYS = [];
+
 function isBlankFilterValue(value) {
   if (value == null) return true;
   const s = String(value).trim();
@@ -88,6 +90,14 @@ export default function ServerListPage({
   extraFilters = [],
   extraFilterKeys,
   moreFilters = [],
+  /** IMS-style Register / Pending tabs, rendered in the toolbar. */
+  tabs = null,
+  /** false = hide From/To. Pending lists usually load every open row. */
+  showDate = true,
+  /** Extra client filter after search and quick filters. */
+  filterRows = null,
+  /** Quick-filter keys kept in params but not matched against a row field. */
+  ignoreClientFilterKeys = EMPTY_IGNORE_KEYS,
   detailModal,
   children,
   /** Spread onto DataTable (e.g. `{ hotkeysDisabled }` from useListDrawerHotkeys). */
@@ -106,6 +116,10 @@ export default function ServerListPage({
   getSearchParts,
   /** Initial / reset values for extra filters (e.g. `{ ot_status: "pending" }`). */
   defaultExtraFilters = null,
+  /** Loaded rows before search / View filters. Used to pick Action Pending vs Report. */
+  onListChange,
+  onExtraFilterChange,
+  onFiltersReset,
 }) {
   const allFilterKeys = useMemo(() => {
     const resolvedExtraKeys =
@@ -175,15 +189,19 @@ export default function ServerListPage({
       next = applyClientSearch(next, tempSearch, { getParts, skipSort: true });
     }
     clientFilterKeys.forEach((key) => {
+      if (ignoreClientFilterKeys.includes(key)) return;
       const value = params[key];
       if (isBlankFilterValue(value)) return;
       next = next.filter((row) => rowMatchesClientFilter(row, key, value));
     });
+    if (typeof filterRows === "function") {
+      next = next.filter((row) => filterRows(row, params));
+    }
     if (sort.sortKey) {
       next = sortRowsByKey(next, sort.sortKey, sort.sortDir);
     }
     return next;
-  }, [rows, tempSearch, clientQuickSearch, clientFilterKeys, params, sort.sortKey, sort.sortDir, getSearchParts, searchHeaders]);
+  }, [rows, tempSearch, clientQuickSearch, clientFilterKeys, params, sort.sortKey, sort.sortDir, getSearchParts, searchHeaders, filterRows, ignoreClientFilterKeys]);
 
   const visibleRows = useMemo(() => displayRows.slice(0, displayLimit), [displayRows, displayLimit]);
 
@@ -223,12 +241,18 @@ export default function ServerListPage({
     selected,
     selectedRecord,
     setSelected,
+    setParams,
     reload: load,
     loading,
     rows: displayRows,
+    loadedRows: rows,
     total,
     params,
   };
+
+  useEffect(() => {
+    onListChange?.({ rows, loading, params, setParams });
+  }, [rows, loading, params, setParams, onListChange]);
   const extraActions = typeof toolbarActions === "function"
     ? toolbarActions(listApi)
     : toolbarActions;
@@ -274,6 +298,7 @@ export default function ServerListPage({
   return (
     <ListPageShell>
       <ListPageToolbarBlock
+        tabs={tabs}
         actions={extraActions}
         loading={loading}
         onRefresh={load}
@@ -292,6 +317,7 @@ export default function ServerListPage({
 
       <ListPageFilterStrip>
         <DateRangeFilter
+          showDate={showDate}
           fromDate={params.fromDate}
           toDate={params.toDate}
           extraFilters={bindFilterValues(resolvedFilterDefs)}
@@ -299,7 +325,11 @@ export default function ServerListPage({
           applyExtrasOnChange={applyExtrasOnChange}
           showSearchButton={showSearchButton}
           onApply={handleApply}
-          onReset={resetFilters}
+          onReset={() => {
+            onFiltersReset?.();
+            resetFilters();
+          }}
+          onExtraFilterChange={onExtraFilterChange}
           searchValue={tempSearch}
           onSearchChange={setTempSearch}
           searchPlaceholder={searchPlaceholder}

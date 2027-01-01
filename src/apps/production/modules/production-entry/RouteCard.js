@@ -10,16 +10,17 @@ import { entryService } from "@/apps/production/lib/services/entry";
 const MODULE = "production_entry";
 const BTN = "rounded-none h-9 text-[11px] font-bold uppercase px-4 shadow-none shrink-0 bg-white border-slate-300";
 
-/** Print the selected JC root card. Qty = PE OK qty (selected entry when docno set). */
+/** Print the Root Card of the selected Production Entry. Same print as Material Handling. */
 export default function RouteCard({ jc, docno = null }) {
   const [printing, setPrinting] = useState(false);
   const jcNo = String(jc || "").trim();
+  const entryDocno = Number(docno) > 0 ? Number(docno) : null;
 
   const print = async () => {
-    if (!jcNo || printing) return;
+    if (!entryDocno || printing) return;
     setPrinting(true);
     try {
-      const res = await entryService.getRouteCard(jcNo, { docno });
+      const res = await entryService.getRouteCard(jcNo, { docno: entryDocno });
       const opened = res?.html ? printFromBackendHtml(res.html, { title: res.print_title || "ROOT CARD" }) : false;
       if (!opened) toast.error("Could not print root card.");
     } catch (err) {
@@ -36,9 +37,9 @@ export default function RouteCard({ jc, docno = null }) {
       variant="outline"
       label="Print Root Card"
       icon={Printer}
-      disabled={!jcNo || printing}
+      disabled={!entryDocno || printing}
       onClick={print}
-      title={jcNo ? `Print root card for ${jcNo}` : "Select a job card"}
+      title={entryDocno ? "Print Root Card of the selected entry" : "Select an entry"}
       className={BTN}
     />
   );

@@ -5,12 +5,13 @@ import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPag
 import { ListPageRefreshButton } from "@/ui/common/list/listPageUi";
 
 /** Toolbar row: custom actions + refresh + optional export toggle. */
-export function ListPageToolbarBlock({ actions, loading, onRefresh, viewToggle }) {
+export function ListPageToolbarBlock({ tabs, actions, loading, onRefresh, viewToggle }) {
   const hasActions = actions != null && actions !== false;
 
   return (
     <ListPageToolbar>
       <ListPageToolbarLayout
+        tabs={tabs}
         actions={
           <>
             {hasActions ? actions : null}

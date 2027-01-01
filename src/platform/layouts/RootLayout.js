@@ -118,6 +118,7 @@ export default function RootLayout({ children, shell = APP_SHELL.IMS }) {
     pathname === "/purchase/dashboard" ||
     pathname === "/production/dashboard" ||
     pathname === "/engineering/dashboard" ||
+    pathname === "/crm/dashboard" ||
     pathname === "/settings/dashboard" ||
     pathname === "/settings/dashboard-builder";
 

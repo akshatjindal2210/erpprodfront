@@ -17,18 +17,17 @@ import { prepareQrScanSession, unlockScanAudio } from "@/platform/utils/global/s
 import { printFromBackendHtml } from "@/apps/ims/lib/utils/printHtmlDocument";
 import { entryService } from "@/apps/production/lib/services/entry";
 import { binManageService } from "@/apps/production/lib/services/binManage";
-import RootCardCoilPanel, { appendCoil, savedCoils } from "./RootCardCoilPanel";
 import RootCardReference from "./RootCardReference";
 
 const READER_ID = "root-card-scan-qr";
-const NO_RM = { coils: [], mrn: "" };
-const EMPTY = { machine: "", jc: "", bin_id: "", ...NO_RM };
+const EMPTY = { machine: "", jc: "", coil_uid: "", bin_id: "" };
 const str = (v) => (v == null ? "" : String(v));
-
+const ONE_NO_BIN_MSG = "This job card already has a Root Card without a bin. Select a bin.";
 
 /**
  * Generate Root Card — shared by In-Process Request and Bin Management.
- * Phone: scan first. Desktop: all fields. Both follow Production Entry input settings.
+ * Start with an RM coil or previous Root Card. Machine and job card stay hidden until a scan fills them.
+ * Phone: scan only. Desktop follows Production Entry input settings after that first scan.
  */
 export default function RootCardScanModal({ open, onClose, onBack, editId = null, onUpdated }) {
   const editing = editId != null;
@@ -43,6 +42,10 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
   const [saved, setSaved] = useState(null);
   const [isPhone, setIsPhone] = useState(false);
   const [context, setContext] = useState(null);
+  // Previous Root Card used to create the Root Card of the next process.
+  const [source, setSource] = useState(null);
+  const [roots, setRoots] = useState([]);
+  const [startCoils, setStartCoils] = useState([]);
   const busyRef = useRef(false);
   const inputSettings = useInputSettings({ enabled: open });
   const canPick = inputSettings.enableDropdown || inputSettings.enableType;
@@ -58,6 +61,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
     setEditCard(null);
     setSaved(null);
     setContext(null);
+    setSource(null);
     setShowErrors(false);
     Promise.all([
       entryService.getRootCardOptions(),
@@ -68,6 +72,8 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
         const card = existing?.data || null;
         const machineList = res?.machines || [];
         const binList = res?.bins || [];
+        setRoots(res?.roots || []);
+        setStartCoils(res?.coils || []);
         setMachines(card?.maccode && !machineList.some((m) => String(m.maccode) === String(card.maccode))
           ? [...machineList, { maccode: card.maccode, macname: card.macname, macno: card.macno }]
           : machineList);
@@ -76,14 +82,11 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
           : binList);
         if (card) {
           setEditCard(card);
-          const coils = savedCoils(card.coils || []);
           setForm({
             machine: str(card.maccode),
             jc: card.pjobcardno || "",
+            coil_uid: card.mrnuid ? "saved" : "",
             bin_id: str(card.binid),
-            coils,
-            // A Root Card may hold an MRN without coil lines, for example after a transfer.
-            mrn: coils.length ? "" : card.mrnuid || "",
           });
         }
       })
@@ -123,7 +126,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
           setForm((prev) => {
             if (prev.jc && list.some((r) => r.pjobcardno === prev.jc)) return prev;
             const jc = list.length === 1 ? list[0].pjobcardno : "";
-            return { ...prev, jc, ...NO_RM };
+            return { ...prev, jc, coil_uid: "" };
           });
         }
       })
@@ -131,7 +134,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
     return () => { cancelled = true; };
   }, [open, form.machine, editCard]);
 
-  // Loads the process, RM rule and existing Root Cards for the selected machine and job card.
+  // Loads the process, RM coils and existing Root Cards for the selected machine and job card.
   const contextKey = open && (form.machine || form.jc) ? `${form.machine}|${form.jc}|${saved?.docno || ""}` : "";
   useEffect(() => {
     if (!contextKey) return;
@@ -147,16 +150,22 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
   }, [contextKey, form.machine, form.jc, editId]);
   const ctx = contextKey && context?.key === contextKey ? context : null;
 
-  // An edited card keeps showing the RM it was saved with.
+  // RM is shown only for processes that use RM in Process Master.
   const sameCard = Boolean(editCard) && editCard.pjobcardno === form.jc && str(editCard.maccode) === form.machine;
-  const savedRm = Boolean(editCard?.coils?.length || editCard?.mrnuid);
-  const needsRm = Boolean(ctx?.rm);
-  const showRm = needsRm || (sameCard && savedRm) || Boolean(ctx?.failed && form.machine && form.jc);
-  const rmRequired = needsRm && !(sameCard && !savedRm);
-  const missingRm = rmRequired && !form.coils.length && !form.mrn;
+  const showRm = Boolean(ctx?.rm) && !source?.mrnuid;
+  // A Root Card that already has no current bin can stay that way. A new card cannot add another No bin when the setting is on.
+  const cardStaysNoBin = editing && editCard && !editCard.binid && editCard.pjobcardno === form.jc;
+  const binRequiredForNoBinLimit = Boolean(!saved && !cardStaysNoBin && ctx?.one_no_bin && ctx?.no_bin_card);
+  const rmRequired = showRm && !(sameCard && !editCard.mrnuid);
+  // Desktop starts from an RM coil or a previous Root Card. Machine and job card stay off the first screen.
+  const startOpen = !editing && !source && !form.machine && !form.jc;
+  const showRmStart = !isPhone && !editing && !source?.mrnuid && !showRm && (
+    (canPick && startOpen) || (Boolean(form.coil_uid) && form.coil_uid !== "saved" && !ctx)
+  );
+  const showPrevRoot = !isPhone && !editing && !source && canPick && startOpen;
 
   // A coil scanned for a process without RM is not used.
-  const ignoredRm = Boolean(ctx && !ctx.failed && form.machine && form.jc && !showRm && form.coils.length);
+  const ignoredRm = Boolean(ctx && !ctx.failed && form.machine && form.jc && !showRm && !source?.mrnuid && form.coil_uid && form.coil_uid !== "saved");
 
   const close = () => {
     if (busyRef.current) return;
@@ -172,6 +181,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
   const changeField = (key, val) => {
     const next = str(val);
     if (form[key] === next) return;
+    if (source && (source.error || key === "jc" || (key === "machine" && !source.machines.map(str).includes(next)))) setSource(null);
     // Either field can be selected first; fill the other when there is only one match.
     if (key === "jc") {
       let machine = form.machine;
@@ -180,36 +190,41 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
         if (available.length === 1) machine = available[0];
         else toast.info(available.length ? "Multiple machines found. Select one." : "No active machine on this job card.");
       }
-      setForm((prev) => ({ ...prev, jc: next, machine, ...NO_RM }));
+      setForm((prev) => ({ ...prev, jc: next, machine, coil_uid: "" }));
       return;
     }
     // Keep the job card and RM when switching to another machine of the same job card.
     const dropJc = key === "machine" && (form.machine || !next) && !(next && machinesOf(form.jc).includes(next));
-    setForm((prev) => ({ ...prev, [key]: next, ...(dropJc ? { jc: "", ...NO_RM } : {}) }));
+    setForm((prev) => ({ ...prev, [key]: next, ...(dropJc ? { jc: "", coil_uid: "" } : {}) }));
   };
 
   /** Apply a scanned machine, job card, RM coil or bin to the form. */
   const fillFromScan = (f) => {
-    // Coils of an already saved Root Card are not reused.
-    const prev = saved ? { ...form, ...NO_RM } : form;
+    const prev = saved ? { ...form, coil_uid: "" } : form;
     setSaved(null);
     if (f.bin_id) return setForm({ ...prev, bin_id: str(f.bin_id) });
+
+    if (source) {
+      // Keep the previous Root Card while the next-process machine or the same job card's coil is scanned.
+      if (!f.jc && source.machines.map(str).includes(str(f.machine))) return setForm({ ...prev, machine: str(f.machine) });
+      if (!source.error && f.coil_uid && f.jc === source.jc) return setForm({ ...prev, coil_uid: str(f.coil_uid) });
+      setSource(null);
+      return setForm({ ...EMPTY, bin_id: prev.bin_id, machine: str(f.machine), jc: f.jc || "", coil_uid: str(f.coil_uid) });
+    }
 
     const machine = str(f.machine) || ((f.machines || []).map(str).includes(prev.machine) ? prev.machine : "");
     if (!f.jc) {
       if (prev.jc && (!prev.machine || machinesOf(prev.jc).includes(machine))) return setForm({ ...prev, machine });
       // Rescanning the same machine does not reload its job cards.
       const jc = machine && machine === prev.machine && jcs.length === 1 ? jcs[0].pjobcardno : "";
-      return setForm({ ...prev, machine, jc, ...NO_RM });
+      return setForm({ ...prev, machine, jc, coil_uid: "" });
     }
     const sameJob = f.jc === prev.jc;
-    const base = sameJob ? prev : { ...prev, ...NO_RM };
-    const coils = f.coil ? appendCoil(base.coils, f.coil, f.next_lot) : null;
     setForm({
-      ...base,
+      ...prev,
       jc: f.jc,
-      machine: f.coil && sameJob ? prev.machine || machine : machine,
-      ...(coils ? { coils, mrn: "" } : {}),
+      machine: f.coil_uid && sameJob ? prev.machine || machine : machine,
+      coil_uid: str(f.coil_uid) || (sameJob ? prev.coil_uid : ""),
     });
   };
 
@@ -227,11 +242,27 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
     }
   };
 
+  const reprint = (code) => run(async () => printCard(await entryService.scanRouteCard({ code })), "Could not print the Root Card.");
+
+  /** A scanned Root Card fills in its job card and the machine of its next process. */
+  const fillFromSource = (s) => {
+    setSaved(null);
+    setShowErrors(false);
+    setSource(s);
+    setForm(s.error ? EMPTY : {
+      ...EMPTY,
+      bin_id: saved ? "" : form.bin_id,
+      jc: s.jc,
+      machine: s.machines.length === 1 ? str(s.machines[0]) : "",
+    });
+  };
+
   const onScan = (code) => {
     if (!str(code).trim()) return;
     return run(async () => {
-      const res = await entryService.scanRouteCard({ code, exclude_root: editId });
-      if (res?.fill) fillFromScan(res.fill);
+      const res = await entryService.scanRouteCard({ code, exclude_root: editId, next_stage: !editing });
+      if (res?.source) fillFromSource(res.source);
+      else if (res?.fill) fillFromScan(res.fill);
       else if (editing) toast.info("This is a saved Root Card. Scan a machine, job card, RM coil or bin to edit.");
       else printCard(res);
     }, "Could not open the Root Card.");
@@ -242,31 +273,30 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
     setShowErrors(true);
     if (!form.machine || !form.jc) return toast.error("Select a machine and a job card.");
     if (!ctx) return toast.info("Process details are still loading. Please try again.");
-    if (missingRm) return toast.error(`RM coil is required for ${ctx.process}.`);
-    const coils = showRm ? form.coils : [];
-    const noLot = coils.find((c) => !(Number(c.lot) > 0));
-    if (noLot) return toast.error(`Enter a lot number for coil ${noLot.coil_no_uid}.`);
+    if (ctx.failed) return toast.error("Could not load the process details. Select the machine or job card again.");
+    if (rmRequired && !form.coil_uid) return toast.error(`RM coil is required for ${ctx.process}.`);
+    if (!form.bin_id && binRequiredForNoBinLimit) return toast.error(ONE_NO_BIN_MSG);
 
     return run(async () => {
+      const coil = showRm ? form.coil_uid : "";
       const body = {
         machine: Number(form.machine),
         jc: form.jc,
-        coils: coils.map(({ coil_no_uid, qty, lot, consume }) => ({ coil_no_uid, qty, lot: Number(lot), consume })),
+        coil_uid: coil === "saved" ? coil : Number(coil) || null,
         bin_id: Number(form.bin_id) || null,
       };
-      let res;
       if (editing) {
-        res = (await binManageService.updateRootCard({ ...body, docno: editId, keep_mrn: showRm && Boolean(form.mrn) }))?.data;
+        const res = (await binManageService.updateRootCard({ ...body, docno: editId }))?.data;
         toast.success(res?.doccode !== editCard.doccode ? `Root Card updated to ${res.doccode}. Print it again.` : "Root Card updated.");
         onUpdated?.();
       } else {
-        res = await entryService.createRootCard(body);
+        const res = await entryService.createRootCard({ ...body, from_root: source?.docno || null });
+        setSource(null);
         setSaved(res);
         toast.success(`Root Card ${res.root_card_uid || `#${res.docno}`} created.`);
         onUpdated?.();
         printCard(res);
       }
-      if (res?.warning) toast.error(res.warning, { autoClose: 8000 });
     }, editing ? "Could not update the Root Card." : "Could not create the Root Card.");
   };
 
@@ -298,12 +328,30 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
     setCameraOpen(true);
   };
 
+  const coilOption = (c) => ({
+    id: str(c.coil_uid),
+    label: `${c.coil_no_uid || c.coil_uid} · MRN ${c.mrn_uid} · ${c.qty} kg${c.status === "consumed" ? " · consumed" : ""}`,
+    aliases: [c.coil_no_uid],
+  });
+  const coils = (showRm ? (ctx?.coils || []) : startCoils).map(coilOption);
+  if (editCard?.mrnuid && editCard.pjobcardno === form.jc) {
+    coils.unshift({ id: "saved", label: `MRN ${editCard.mrnuid}` });
+  }
+  const pickCoil = (id) => {
+    const coil = coils.find((c) => c.id === str(id));
+    // A start coil fills the job card and machine through the same scan used for a typed coil.
+    if ((!form.jc || !form.machine) && (coil?.aliases?.[0] || id)) return void onScan(coil?.aliases?.[0] || id);
+    changeField("coil_uid", id);
+  };
+
   const fields = [
+    // Machine and Job Card stay hidden until an RM coil, previous Root Card, or machine scan fills them.
     {
       key: "machine", label: "Machine", required: true, placeholder: "Select machine…",
       options: machines
         // A selected job card limits the list to the machines running that job card.
-        .filter((m) => !form.jc || machinesOf(form.jc).includes(str(m.maccode)))
+        .filter((m) => (source && !source.error ? source.machines.map(str).includes(str(m.maccode))
+          : !form.jc || machinesOf(form.jc).includes(str(m.maccode))))
         .map((m) => ({
           id: String(m.maccode),
           label: String(m.macname || m.macno || m.maccode),
@@ -320,22 +368,42 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
         aliases: [jc.pjobcardno, String(jc.pjobcardno).replace(/^JC[\s-]*/i, "")],
       })),
     },
+    ...((showRm || showRmStart) ? [{
+      key: "coil_uid", label: "RM Coil", required: rmRequired,
+      placeholder: coils.length ? "Select or scan RM coil…" : "No RM coil found",
+      options: coils,
+    }] : []),
     {
-      key: "bin_id", label: "Bin (optional)", placeholder: "Select or scan bin…",
+      key: "bin_id",
+      label: binRequiredForNoBinLimit ? "Bin" : "Bin (optional)",
+      required: binRequiredForNoBinLimit,
+      placeholder: "Select or scan bin…",
       options: bins.map((b) => ({ id: String(b.id), label: String(b.code) })),
     },
   ];
 
-  const visible = fields.filter((f) => !isPhone || form[f.key]
-    || (canPick && ((f.key === "jc" && form.machine) || (f.key === "machine" && form.jc))));
+  // Phone shows only scanned values. Desktop shows Machine after a job card, Job Card after a machine,
+  // and Bin only after a machine.
+  const visible = fields.filter((f) => {
+    if (editing) return true;
+    if (isPhone) return Boolean(form[f.key]);
+    if (f.key === "machine") return Boolean(form.machine || form.jc);
+    if (f.key === "jc") return Boolean(form.jc || form.machine);
+    if (f.key === "bin_id") return Boolean(form.machine || form.bin_id);
+    return true;
+  });
   const item = jcs.find((r) => r.pjobcardno === form.jc);
+  const showFieldGrid = visible.length > 0 || showPrevRoot;
+  const needsBinForNoBinLimit = Boolean(binRequiredForNoBinLimit && !form.bin_id);
 
   const renderField = (f) => {
     const selected = f.options.find((o) => o.id === form[f.key]);
-    // Phone shows scanned values; desktop follows the Production Entry dropdown setting.
-    const showPicker = !isPhone || !form[f.key];
+    // Phone shows scanned values only. Desktop follows the Production Entry dropdown setting.
+    const showPicker = !isPhone;
     const showSelected = Boolean(form[f.key]) && (!showPicker || !inputSettings.enableDropdown);
-    const error = showErrors && f.required && !form[f.key] ? `${f.label} is required.` : "";
+    const error = showErrors && f.required && !form[f.key]
+      ? (f.key === "bin_id" && binRequiredForNoBinLimit ? ONE_NO_BIN_MSG : `${f.label} is required.`)
+      : "";
     return (
       <div key={f.key} className="space-y-1 min-w-0">
         {showSelected ? (
@@ -381,15 +449,17 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
                 return { data, total: data.length };
               }}
               getByIdService={async (id) => f.options.find((o) => o.id === String(id)) || { id: String(id), label: String(id) }}
-              onSelect={(id) => changeField(f.key, id)}
+              onSelect={(id) => (f.key === "coil_uid" ? pickCoil(id) : changeField(f.key, id))}
               onEnterCode={(code) => {
                 const q = String(code).trim().toLowerCase();
                 const matches = f.options.filter((o) =>
                   [o.label, ...(o.aliases || [])].some((v) => v != null && String(v).trim().toLowerCase() === q)
                 );
                 // QR codes and saved Root Card UIDs use the general scan handler.
-                if (matches.length === 1) changeField(f.key, matches[0].id);
-                else void onScan(code);
+                if (matches.length === 1) {
+                  if (f.key === "coil_uid") pickCoil(matches[0].id);
+                  else changeField(f.key, matches[0].id);
+                } else void onScan(code);
               }}
             />
           ) : !showSelected ? (
@@ -413,7 +483,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
         description={
           editing ? (editCard?.doccode || "Loading...") : (
           <span className="inline-flex flex-wrap items-center gap-x-1.5 normal-case tracking-normal font-semibold">
-            <span className="uppercase tracking-tight font-bold">{isPhone ? "Scan machine, job card, RM or bin" : "Create a Root Card for a running job"}</span>
+            <span className="uppercase tracking-tight font-bold">{isPhone ? "Scan Root Card, RM coil, machine or bin" : startOpen ? "Start with an RM coil or previous Root Card" : "Create a Root Card for a running job"}</span>
             {onBack ? (
               <>
                 <span className="text-slate-300 font-normal" aria-hidden>·</span>
@@ -434,6 +504,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
           )
         }
         maxWidth={isPhone ? "max-w-lg" : "max-w-3xl"}
+        bodyScrollable={false}
         footer={
           <div className={IMS_DRAWER_FOOTER_WRAP}>
             <button type="button" onClick={close} disabled={busy} className={IMS_DRAWER_BTN_CANCEL}>
@@ -464,7 +535,8 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
           </div>
         }
       >
-        <div className="space-y-4 pb-4">
+        <div className="flex h-full min-h-0 flex-1 flex-col gap-4">
+          <div className={`space-y-4 ${contextKey ? (isPhone ? "max-h-[55%] min-h-0 shrink-0 overflow-y-auto" : "shrink-0") : "min-h-0 flex-1 overflow-y-auto"}`}>
           {/* One laser capture recognizes any Root Card, machine, job card, RM coil or bin. */}
           {inputSettings.enableLaser ? (
             <LaserScanField active={open && !busy} onScanned={onScan} requireArmButton={false} />
@@ -473,7 +545,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
           {isPhone ? (
             inputSettings.enableType || inputSettings.enableQr ? (
               <SmartSelectInput
-                label="Scan: Root card · Machine · Bin · RM coil"
+                label="Scan: Root Card · RM coil · Machine · Bin"
                 disabled={busy}
                 scanning={busy}
                 placeholder="Scan or type code…"
@@ -487,7 +559,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
               />
             ) : (
               <p className="text-xs text-slate-500">
-                {inputSettings.enableLaser ? "Scan a Root Card, machine, job card, RM coil or bin." : "No input method is enabled. Turn on Scan/Type in device settings."}
+                {inputSettings.enableLaser ? "Scan a Root Card, RM coil, machine or bin." : "No input method is enabled. Turn on Scan in device settings."}
               </p>
             )
           ) : null}
@@ -500,7 +572,7 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
                 <p className="text-xs font-mono text-slate-700 break-all">{saved.root_card_uid}</p>
               </div>
               {saved.html ? (
-                <button type="button" disabled={busy} onClick={() => void onScan(saved.root_card_uid)}
+                <button type="button" disabled={busy} onClick={() => void reprint(saved.root_card_uid)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100">
                   <Printer size={14} /> Print again
                 </button>
@@ -508,8 +580,54 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
             </div>
           ) : (
             <>
-              {visible.length ? (
+              {source ? (
+                <div className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 ${source.error ? "border-amber-200 bg-amber-50" : "border-indigo-200 bg-indigo-50"}`}>
+                  <div className="min-w-0 flex-1 space-y-0.5 text-xs text-slate-700">
+                    <p className="font-mono font-bold text-slate-800 break-all">{source.rootcode}</p>
+                    {source.process ? (
+                      <p className="text-[11px] font-semibold uppercase text-indigo-600">{source.process} → {source.next_process || "End"}</p>
+                    ) : null}
+                    {source.error ? <p className="text-amber-800">{source.error}</p> : source.mrnuid || source.lot != null ? (
+                      <p>{[source.mrnuid && `MRN ${source.mrnuid}`, source.lot != null && `Lot ${source.lot}`].filter(Boolean).join(" · ")} will be carried to the new Root Card.</p>
+                    ) : null}
+                  </div>
+                  <button type="button" disabled={busy} onClick={() => void reprint(source.rootcode)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
+                    <Printer size={14} /> Print
+                  </button>
+                  <button type="button" disabled={busy} aria-label="Clear previous Root Card"
+                    onClick={() => { setSource(null); setForm(EMPTY); }}
+                    className="text-rose-500">
+                    <X size={16} />
+                  </button>
+                </div>
+              ) : null}
+
+              {showFieldGrid ? (
                 <div className={isPhone ? "space-y-3" : "grid grid-cols-1 sm:grid-cols-2 gap-4 items-start"}>
+                  {showPrevRoot ? (
+                    <SmartSelectInput
+                      label="Previous Root Card"
+                      disabled={busy}
+                      placeholder="Select or scan for the next process…"
+                      value={null}
+                      dataKey="id"
+                      labelKey="label"
+                      labelOnlyDisplay
+                      preserveApiOrder
+                      enableDropdown={inputSettings.enableDropdown}
+                      enableType={inputSettings.enableType}
+                      enableLaser={inputSettings.enableLaser}
+                      fetchService={async ({ search = "" } = {}) => {
+                        const q = String(search || "").trim().toLowerCase();
+                        const data = roots.filter((code) => code.toLowerCase().includes(q)).map((code) => ({ id: code, label: code }));
+                        return { data, total: data.length };
+                      }}
+                      getByIdService={async (id) => ({ id, label: id })}
+                      onSelect={(id) => id && void onScan(id)}
+                      onEnterCode={(code) => void onScan(code)}
+                    />
+                  ) : null}
                   {visible.map(renderField)}
                   {item?.item_code || item?.item_desc || ctx?.process ? (
                     <div className="min-w-0 self-end space-y-0.5 py-1 text-xs text-slate-600">
@@ -529,38 +647,20 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
                 <p className="text-xs text-amber-700">{ctx.process || "This process"} does not use RM, so the scanned coil will not be saved.</p>
               ) : null}
 
-              {showRm ? (
-                <div>
-                  <RootCardCoilPanel
-                    key={form.jc}
-                    saving={busy}
-                    jc={form.jc}
-                    rootId={editId}
-                    required={rmRequired}
-                    coils={form.coils}
-                    onChange={(coils) => setForm((prev) => (prev.jc === form.jc ? { ...prev, coils, mrn: "" } : prev))}
-                    input={inputSettings}
-                    cameraOn={cameraOpen}
-                    onToggleCamera={toggleCamera}
-                  />
-                  {form.mrn ? (
-                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                      <p className="text-xs font-mono font-semibold text-slate-700 truncate">MRN {form.mrn}</p>
-                      <button type="button" disabled={busy} onClick={() => setForm((prev) => ({ ...prev, mrn: "" }))}
-                        className="shrink-0 text-slate-400 hover:text-rose-600" aria-label="Remove"><X size={14} /></button>
-                    </div>
-                  ) : null}
-                  {showErrors && missingRm ? <p className={`mt-1.5 ${FORM_ERROR_CLASS}`}>RM coil is required.</p> : null}
-                </div>
+              {needsBinForNoBinLimit ? (
+                <p className="text-xs text-amber-700">{ONE_NO_BIN_MSG}</p>
               ) : null}
 
-              {isPhone && showErrors && (!form.machine || !form.jc) ? (
+              {isPhone && showErrors && (!form.machine || !form.jc || (rmRequired && !form.coil_uid && !canPick) || (binRequiredForNoBinLimit && !form.bin_id)) ? (
                 <p className={FORM_ERROR_CLASS}>
-                  {[!form.machine && "Machine", !form.jc && "Job Card"].filter(Boolean).join(", ")} required.
+                  {binRequiredForNoBinLimit && !form.bin_id
+                    ? ONE_NO_BIN_MSG
+                    : `${[!form.machine && "Machine", !form.jc && "Job Card", rmRequired && !form.coil_uid && "RM Coil"].filter(Boolean).join(", ")} required.`}
                 </p>
               ) : null}
             </>
           )}
+          </div>
 
           {contextKey ? (
             <RootCardReference
@@ -568,9 +668,8 @@ export default function RootCardScanModal({ open, onClose, onBack, editId = null
               cards={ctx?.cards || []}
               total={ctx?.total || 0}
               scope={form.jc || machines.find((m) => str(m.maccode) === form.machine)?.macname || "this machine"}
-              highlight={saved?.docno}
               disabled={busy}
-              onPrint={editing ? null : (code) => void onScan(code)}
+              onPrint={editing ? null : (code) => void reprint(code)}
             />
           ) : null}
         </div>

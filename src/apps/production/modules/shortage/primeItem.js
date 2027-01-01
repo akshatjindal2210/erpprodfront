@@ -59,6 +59,20 @@ export function jobCardPlanToolingKey({ tooling_approved, tooling } = {}) {
 
 /* ───────────── columns ───────────── */
 
+/** One source for Pending Job Card Doc No: accept number, then JC numbers when a running JC exists. */
+function pendingJobCardDocLines(row) {
+  const docs = (Array.isArray(row?.acc_docnos) ? row.acc_docnos : []).map((v) => String(v ?? "").trim()).filter(Boolean);
+  const jc = (Array.isArray(row?.jc_exists_nos) ? row.jc_exists_nos : [])
+    .map((no) => String(no ?? "").trim())
+    .filter((no) => no && !/^2C-/i.test(no));
+  return { doc: docs.length ? docs.join(", ") : "—", jc: jc.join(", ") };
+}
+
+function pendingJobCardDocText(row) {
+  const { doc, jc } = pendingJobCardDocLines(row);
+  return jc ? `${doc}\n${jc}` : doc;
+}
+
 /** kg with 2 decimals; "*" = partial total (some item has no weight in item master). */
 function weightText(kg, missing = false) {
   const n = Number(kg);
@@ -266,7 +280,7 @@ export const toolingAsYesNo = (v) => (v === "yes" ? true : v === "no" ? false : 
 
 /**
  * One row per prime item. `pendingTip` set → pending rows show "Pending" with that tooltip.
- * `jobCard` → New Shortage: Shortage ID · Prime Item · Total Qty … · Pending Job Work: Doc No · Prime Item · Total Qty · [RM wire] · [Tooling] ·
+ * `jobCard` → New Shortage: Shortage ID · Prime Item · Total Qty … · Pending Job Work: Doc No · Prime Item · Total Qty · [RM wire] · [Tooling] · RM columns · [Stage 1 Machine] ·
  * RM Required · RM Available · Description · Items (Qty) · Status last.
  * New Shortage: showRm/showTooling false → no RM wire / Tooling cols.
  */
@@ -282,11 +296,16 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     <span className="font-mono text-indigo-600 font-bold text-[11px] whitespace-normal break-words block">{idsText(row) || "—"}</span>
   ), { width: "220px", wrap: true, sortable: false, copyValue: idsText }];
 
-  // Saved in prod_jc (accept rows without a job card yet): Doc No (one per month's accept) and Qty.
-  const docNo = ["Doc No", "acc_docnos", (v) => {
-    const list = Array.isArray(v) ? v : [];
-    return <span className={list.length ? "font-mono text-slate-700 font-bold text-[11px]" : "text-slate-400 text-[10px]"}>{list.length ? list.join(", ") : "—"}</span>;
-  }, { width: "100px", sortable: false, copyValue: (row) => (Array.isArray(row.acc_docnos) && row.acc_docnos.length ? row.acc_docnos.join(", ") : "—") }];
+  // Saved in prod_jc (accept rows without a job card yet): Doc No, then JC numbers under it when a running JC exists.
+  const docNo = ["Doc No", "acc_docnos", (_v, row) => {
+    const { doc, jc } = pendingJobCardDocLines(row);
+    return (
+      <span className="block font-mono font-bold text-[11px] whitespace-normal break-words">
+        <span className={doc === "—" ? "text-slate-400 text-[10px] font-normal" : "text-slate-700"}>{doc}</span>
+        {jc ? <span className="block text-indigo-700">{jc}</span> : null}
+      </span>
+    );
+  }, { width: "160px", wrap: true, sortable: false, copyValue: pendingJobCardDocText }];
   
   const [expand, prime, desc, items, qty, weight, status] = [
     ["", null, (_, row) => (
@@ -325,6 +344,9 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     if (v == null) return <span className="text-slate-400 text-[10px]" title="No prime process saved for this item">—</span>;
     return yesNo(v);
   }, { width: "90px", align: "center", sortable: false, copyValue: (row) => yesNoText(row.rm) }];
+  const stage1Machine = ["Stage 1 Machine", "stage1_machine", (v) => (
+    <span className="text-[10px] text-slate-600 truncate block" title={v || ""}>{v || "—"}</span>
+  ), { width: "240px", copyValue: (row) => row.stage1_machine || "—" }];
   const toolingJobCard = ["Tooling", "tooling", (v, row) => {
     if (row.status !== "accepted") {
       return <span className="text-slate-400 text-[10px]" title="Approve shortage first">—</span>;
@@ -378,7 +400,9 @@ function buildHeaders({ expandedId, onToggleExpand, showRemark, showTooling = tr
     headers = showRm ? [docNo, prime, qty] : [prime, qty];
     if (showRm) headers.push(rmJobCard);
     if (showTooling) headers.push(toolingJobCard);
-    headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, RM_CODE_COL, RM_DESC_COL, status, items, desc, RM_ALL_CODE_COL, RM_ALL_DESC_COL);
+    headers.push(RM_REQUIRED_COL, RM_AVAILABLE_COL, RM_CODE_COL, RM_DESC_COL);
+    if (showRm) headers.push(stage1Machine);
+    headers.push(status, items, desc, RM_ALL_CODE_COL, RM_ALL_DESC_COL);
     if (!showRm) headers.push(shortageIds); // Shortage ID comes before Days
     headers.push(...REPORT_TRACK_COLS);
   } else {
@@ -419,6 +443,8 @@ const searchParts = (row) => [
   row.prime_item_desc,
   row.accepted_remark,
   row.tooling_remark,
+  row.stage1_machine,
+  ...(row.jc_exists_nos || []),
   row.total_qty,
   ...(row.items || []).map((it) => it.qty),
   ...(row.item_codes || []),

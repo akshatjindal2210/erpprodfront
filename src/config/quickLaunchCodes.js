@@ -3,7 +3,7 @@
  *
  * App letter prefix (first character of every code):
  *   I = IMS · R = RM Store · H = HRMS · T = Task
- *   P = Purchase / Production · E = Engineering · A/U/D/M = Admin / portal as needed
+ *   P = Purchase / Production · E = Engineering · C = CRM · A/U/D/M = Admin / portal as needed
  *
  * Extend this list to add new shortcuts. Every entry:
  *   - code   : 2–4 character uppercase (must be unique; respect app prefix)
@@ -12,7 +12,7 @@
  *   - module : permission module_name (matches MODULES in portalModules.data.js).
  *              `null` = only gated by app access (used for app dashboards).
  *   - app    : app key from PORTAL_APP_KEYS (ims / rmstore / task / hrms /
- *              purchase / production / engineering / core). Used with userHasAppAccess so
+ *              purchase / production / engineering / crm / core). Used with userHasAppAccess so
  *              a user without app access can't jump into it.
  *   - roles  : optional — if set, only those roles see/navigate the code (e.g. super_admin).
  *
@@ -95,6 +95,7 @@ export const QUICK_LAUNCH_CODES = [
   { code: "PPM", label: "Purchase Product Master",    route: ROUTES.PURCHASE_MASTER,         module: "purchase_master",           app: "purchase" },
   { code: "PSH", label: "Purchase Shortage",          route: ROUTES.PURCHASE_SHORTAGE,       module: "purchase_shortage",         app: "purchase" },
   { code: "PBS", label: "Purchase BOP Shortage",      route: ROUTES.PURCHASE_BOP_SHORTAGE,   module: "purchase_bop_shortage",         app: "purchase" },
+  { code: "PRS", label: "Purchase RM Shortage",       route: ROUTES.PURCHASE_RM_SHORTAGE,    module: "purchase_rm_shortage",          app: "purchase" },
   { code: "PUL", label: "Purchase Activity Logs",     route: ROUTES.PURCHASE_ACTIVITY_LOGS,  module: "purchase_activity_logs",    app: "purchase" },
 
   // ── Production ──────────────────────────────────────────────────
@@ -118,6 +119,14 @@ export const QUICK_LAUNCH_CODES = [
   { code: "EMM", label: "Machine Master",             route: ROUTES.ENGINEERING_MACHINE_MASTER,      module: "eng_machine_master",           app: "engineering" },
   { code: "EPP", label: "Prime Process Master",       route: ROUTES.ENGINEERING_PRIME_ITEM_MASTER,   module: "eng_prime_item_master",        app: "engineering" },
   { code: "EFP", label: "Finish Process Master",      route: ROUTES.ENGINEERING_FINISH_PROCESS_MASTER, module: "eng_finish_process_master",  app: "engineering" },
+
+  // ── CRM (C…) ────────────────────────────────────────────────────
+  { code: "CRM",  label: "CRM Dashboard",              route: ROUTES.CRM_DASHBOARD,                   module: null,                           app: "crm" },
+  { code: "CCM", label: "Customer Master",            route: ROUTES.CRM_CUSTOMER_MASTER,             module: "crm_customer_master",          app: "crm" },
+  { code: "CCI", label: "Customer Item Code",         route: ROUTES.CRM_CUSTOMER_ITEM_CODE,          module: "crm_customer_item_code",       app: "crm" },
+  { code: "CCT", label: "Contact Master",             route: ROUTES.CRM_CONTACT_MASTER,              module: "crm_contact_master",           app: "crm" },
+  { code: "CSP", label: "Schedule Planning",          route: ROUTES.CRM_SCHEDULE_PLANNING,           module: "crm_schedule_planning",        app: "crm" },
+  { code: "CAL", label: "CRM Activity Logs",          route: ROUTES.CRM_ACTIVITY_LOGS,               module: "crm_activity_logs",            app: "crm" },
 
   // ── Task (T…) ───────────────────────────────────────────────────
   { code: "TSK", label: "Task Dashboard",             route: ROUTES.TASK_DASHBOARD,          module: null,                        app: "task" },
@@ -144,7 +153,7 @@ export const QUICK_LAUNCH_CODES = [
   { code: "MD",  label: "System Module",              route: ROUTES.SETTINGS_MODULES,        module: "modules",                   app: "core" },
   { code: "TV",  label: "Training & SOPs",            route: ROUTES.SETTINGS_TRAINING,       module: "training_videos",           app: "core" },
   { code: "NT",  label: "Notifications",              route: ROUTES.SETTINGS_NOTIFICATIONS,  module: null,                        app: "core" },
-  { code: "SC",  label: "Application Configuration",  route: ROUTES.SETTINGS_APP_CONFIG,     module: null,                        app: "core" },
+  { code: "SC",  label: "Application Configuration",  route: ROUTES.SETTINGS_APP_CONFIG,     module: "app_configuration",         app: "core" },
   { code: "DB",  label: "Dashboard Builder",          route: ROUTES.SETTINGS_DASHBOARD_BUILDER, module: null,                      app: "core" },
 ];
 

@@ -1,4 +1,4 @@
-import { Boxes, Home, ListTodo, Settings, Warehouse, Users, ShoppingCart, Factory, PencilRuler } from "lucide-react";
+import { Boxes, Home, ListTodo, Settings, Warehouse, Users, ShoppingCart, Factory, PencilRuler, User } from "lucide-react";
 import { ROUTES } from "@/config/routes";
 import { userHasAppAccess } from "@/config/moduleAppRegistry";
 import { getTaskHomePath } from "@/apps/task/lib/config/appConfig";
@@ -14,6 +14,7 @@ export const APP_SHELL = {
   PURCHASE: "purchase",
   PRODUCTION: "production",
   ENGINEERING: "engineering",
+  CRM: "crm",
 };
 
 /** Top navbar 9-dot launcher — fixed order: Home → IMS → RM Store → Task → Settings. */
@@ -95,6 +96,16 @@ export const APPS = [
     shell: APP_SHELL.ENGINEERING,
     icon: PencilRuler,
     accent: "from-indigo-500 to-indigo-700",
+    inLauncher: true,
+  },
+  {
+    id: "crm",
+    name: "CRM",
+    subtitle: "Customers",
+    href: ROUTES.CRM_DASHBOARD,
+    shell: APP_SHELL.CRM,
+    icon: User,
+    accent: "from-sky-500 to-sky-700",
     inLauncher: true,
   },
   {
@@ -215,6 +226,18 @@ export function isEngineeringShell(shell, pathname) {
   return shell === APP_SHELL.ENGINEERING || isEngineeringShellPath(pathname);
 }
 
+export function isCrmShellPath(pathname) {
+  return (
+    pathname === ROUTES.CRM_DASHBOARD ||
+    pathname?.startsWith(`${ROUTES.CRM_DASHBOARD}/`) ||
+    pathname?.startsWith("/crm/")
+  );
+}
+
+export function isCrmShell(shell, pathname) {
+  return shell === APP_SHELL.CRM || isCrmShellPath(pathname);
+}
+
 /** Resolve launcher app label + home href for navbar breadcrumbs. */
 export function getShellAppFromPathname(pathname) {
   if (isPortalShellPath(pathname)) {
@@ -240,6 +263,9 @@ export function getShellAppFromPathname(pathname) {
   }
   if (isEngineeringShellPath(pathname)) {
     return { id: "engineering", name: "Engineering", href: ROUTES.ENGINEERING_DASHBOARD };
+  }
+  if (isCrmShellPath(pathname)) {
+    return { id: "crm", name: "CRM", href: ROUTES.CRM_DASHBOARD };
   }
   if (pathname?.startsWith("/ims")) {
     return { id: "ims", name: "IMS", href: ROUTES.IMS_DASHBOARD };

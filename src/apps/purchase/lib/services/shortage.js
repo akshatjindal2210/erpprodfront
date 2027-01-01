@@ -25,3 +25,10 @@ export const scheduleService = {
   // DeleteModal calls service.delete(id)
   delete: (docno) => post(ENDPOINTS.SCHEDULE.DELETE, { docno }),
 };
+
+export const rmShortageService = {
+  list: (body = {}) => post(ENDPOINTS.RM_SHORTAGE.LIST, body),
+  accept: (body) => post(ENDPOINTS.RM_SHORTAGE.ACCEPT, body),
+  reject: (body) => post(ENDPOINTS.RM_SHORTAGE.REJECT, body),
+  delete: (docno) => post(ENDPOINTS.RM_SHORTAGE.DELETE, { docno }),
+};

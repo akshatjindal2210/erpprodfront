@@ -5,6 +5,7 @@ import { X, Trash2, AlertTriangle } from "lucide-react";
 import ModuleSopAcknowledgment from "@/ui/common/system/ModuleSopAcknowledgment";
 import { useEscapeKey } from "@/platform/hooks/system/useEscapeKey";
 import OverlayModal from "@/ui/primitives/OverlayModal";
+import { useSchedulePlanningPage } from "./schedulePlanningPageContext";
 
 export default function SchedulePlanRemoveConfirmModal({
   open,
@@ -14,6 +15,7 @@ export default function SchedulePlanRemoveConfirmModal({
   onConfirm,
   loading = false,
 }) {
+  const { permissionModule } = useSchedulePlanningPage();
   const sopAckRef = useRef(null);
   const [sopGateReady, setSopGateReady] = useState(false);
 
@@ -59,7 +61,7 @@ export default function SchedulePlanRemoveConfirmModal({
           <ModuleSopAcknowledgment
             ref={sopAckRef}
             key={title || "schedule-plan-remove"}
-            moduleSlug="schedule_planning"
+            moduleSlug={permissionModule}
             permissionType="delete"
             isOpen={open}
             requireAckWhenPresent

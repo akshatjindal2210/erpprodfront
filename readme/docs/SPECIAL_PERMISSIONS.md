@@ -307,10 +307,36 @@ Assign employee → set their usual supervisor / CL verifier in User Management.
 
 ---
 
-## 5. Quick comparison matrix
+## 5. CRM special permissions
+
+### 5.1 `crm.all_sales_contacts` — All Sales Contacts
+
+| | |
+|--|--|
+| **UI label** | All Sales Contacts |
+| **JSON key** | `special_permissions.crm.all_sales_contacts` |
+| **Who gets it** | Sales users who may see Contact Master and CRM Customer Master rows of every salesperson. |
+| **Super admin / admin** | Always allowed |
+| **Other departments** | Always see all Contact Master rows |
+
+#### Why it exists
+
+A sales user can show every salesperson or only the login user's CRM person. This is a separate flag from module View.
+
+#### What it allows
+
+- On: Contact Master list, history, company dropdown, and CRM Customer Master show every salesperson. CRM select lists All plus salesperson names.
+- Off, sales user: Contact Master and CRM Customer Master show only rows whose ERP salesperson matches the login name, username, or display name. A contact with no company shows for the user who created it. CRM select stays hidden.
+- Off, other department: Contact Master and CRM Customer Master still show every customer and vendor row.
+- IMS Customer Master is unchanged. It still uses the sales department rule, not this flag.
+
+---
+
+## 6. Quick comparison matrix
 
 | Key | App | Type | Super admin | Main purpose |
 |-----|-----|------|-------------|--------------|
+| `crm.all_sales_contacts` | CRM | bool | Yes | See every salesperson on Contact Master and CRM Customer Master |
 | `ims.inventory_out` | IMS | bool | Yes | Create inventory-out store outs |
 | `ims.inventory_approve` | IMS | bool | Yes | Approve inventory outs |
 | `ims.direct_forwarding_note` | IMS | bool | Yes | Create FN without schedule |

@@ -12,11 +12,11 @@
  * | 10 Feb 2026        | 2025-2026     | 2025 (before 1 Apr) |
  *
  * @example Sticker `box_no_uid` prefix (`getBoxNoUidPrefixFromFinancialYear`)
- * Prefix = last 2 digits of FY start year (auto changes on 1 Apr each year).
- * | FY        | Prefix | Full UID example (packing 30637, 50 boxes, #3) |
- * |-----------|--------|--------------------------------------------------|
- * | 2026-2027 | "26"   | 26_30637_50_3                                    |
- * | 2027-2028 | "27"   | 27_30637_50_3                                    |
+ * Prefix = last 2 digits of the calendar year (auto changes on 1 Jan each year).
+ * | Date        | Prefix | Full UID example (packing 30637, 50 boxes, #3) |
+ * |-------------|--------|--------------------------------------------------|
+ * | 15 May 2026 | "26"   | 26_30637_50_3                                    |
+ * | 1 Jan 2027  | "27"   | 27_30637_50_3                                    |
  *
  * @example FY bounds for filters (`parseIndianFinancialYearBounds`)
  * "2026-2027" → from 1 Apr 2026, to 31 Mar 2027 (inclusive, local midnight).
@@ -55,14 +55,15 @@ export function getCurrentIndianFinancialYearLabel(date = new Date()) {
 }
 
 /**
- * Sticker `box_no_uid` prefix from current FY (used in preview before save).
+ * Sticker `box_no_uid` prefix from calendar year (used in preview before save).
  *
+ * @example new Date(2006, 0, 1)  → "06"
  * @example new Date(2026, 4, 15) → "26"  → UID 26_30637_50_3
- * @example new Date(2027, 3, 1)  → "27"  → UID 27_30637_50_3
+ * @example new Date(2027, 0, 1)  → "27"  → UID 27_30637_50_3
  */
 export function getBoxNoUidPrefixFromFinancialYear(date = new Date()) {
-  const y = getCurrentIndianFinancialYearStartYear(date);
-  return String(y % 100).padStart(2, "0");
+  const d = toDate(date);
+  return String(d.getFullYear() % 100).padStart(2, "0");
 }
 
 /**

@@ -34,6 +34,33 @@ const INITIAL_FORM = {
   approved: false,
 };
 
+function QcHoldBoxCard({ box, onRemove }) {
+  return (
+    <div className="bg-white p-2 rounded-lg border border-emerald-100 flex items-center justify-between shadow-sm">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-[10px] font-black shrink-0">
+          B
+        </div>
+        <div className="flex flex-col leading-tight min-w-0">
+          <span className="text-[11px] font-mono font-black text-slate-700 truncate">{box.box_no_uid}</span>
+          <span className="text-[8px] font-bold text-slate-400 uppercase truncate">
+            #{box.packing_number || "—"} · Qty: {Number(box.qty ?? 0).toLocaleString()}
+          </span>
+        </div>
+      </div>
+      {onRemove ? (
+        <button
+          type="button"
+          onClick={() => onRemove(box.box_no_uid)}
+          className="p-2 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-lg shrink-0"
+        >
+          <X size={16} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function parseStoredBoxUids(editData) {
   if (!editData) return [];
   if (Array.isArray(editData.scanned_box_uids_list)) return editData.scanned_box_uids_list;
@@ -398,6 +425,7 @@ function CollapsiblePackingContext({
   scannedTotalQty = 0,
   badgeText = null,
   headerQty = null,
+  packingsLabel = null,
 }) {
   const [packingOpen, setPackingOpen] = useState(false);
   const [dispatchOpen, setDispatchOpen] = useState(false);
@@ -441,7 +469,7 @@ function CollapsiblePackingContext({
         >
           <span className="text-[11px] flex-1 truncate min-w-0 flex flex-wrap items-center gap-x-1 gap-y-0.5">
             <span className="text-[9px] font-semibold text-emerald-600 uppercase tracking-wide">In-hand stock</span>
-            <span className="font-bold text-slate-800">#{meta.packing_number}</span>
+            <span className="font-bold text-slate-800">{packingsLabel || `#${meta.packing_number}`}</span>
             <span className="text-slate-300 hidden sm:inline">·</span>
             <span className="font-bold text-slate-800">{item}</span>
             <span className="text-slate-300 hidden sm:inline">·</span>
@@ -691,6 +719,8 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
   const [pendingScanCount, setPendingScanCount] = useState(0);
   const [manualBoxId, setManualBoxId] = useState("");
   const [manualPackingNo, setManualPackingNo] = useState("");
+  const [jobCardNo, setJobCardNo] = useState("");
+  const [packingGroups, setPackingGroups] = useState([]);
   const [loadingFullHold, setLoadingFullHold] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [parentHold, setParentHold] = useState(null);
@@ -782,6 +812,8 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
       setPendingScanCount(0);
       setManualBoxId("");
       setManualPackingNo("");
+      setJobCardNo("");
+      setPackingGroups([]);
       setLoadingFullHold(false);
       setIsScannerOpen(false);
       scannedIdsRef.current = new Set();
@@ -834,6 +866,14 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
           setScannedBoxes(boxes);
           scannedIdsRef.current = buildScannedIdSet(boxes);
           lockedPackingRef.current = String(data.packing_number || "").trim();
+          setPackingGroups([
+            {
+              packing_number: String(data.packing_number || "").trim() || "—",
+              boxes,
+              box_count: boxes.length,
+              qty: boxes.reduce((sum, b) => sum + (Number(b.qty) || 0), 0),
+            },
+          ]);
           setPendingScanMode(data.hold_scan_mode || defaultQcHoldScanMode());
 
           if (data.packing_number) {
@@ -929,6 +969,8 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
     scannedIdsRef.current = new Set();
     lockedPackingRef.current = "";
     setManualPackingNo("");
+    setJobCardNo("");
+    setPackingGroups([]);
     setLoadingFullHold(false);
     setForm(INITIAL_FORM);
     setErrors({});
@@ -941,6 +983,8 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
     lockedPackingRef.current = "";
     setPackingMeta(null);
     setManualPackingNo("");
+    setJobCardNo("");
+    setPackingGroups([]);
     setManualBoxId("");
     setLoadingFullHold(false);
     setErrors((prev) => ({ ...prev, scan: "" }));
@@ -1012,8 +1056,13 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
         }
 
         const resolvedPacking = String(expandRes?.data?.packing_number ?? "").trim() || typed;
+        const groups = Array.isArray(expandRes?.data?.packing_groups) ? expandRes.data.packing_groups : [];
+        if (!groups.length) {
+          throw new Error("Packing groups not returned by server");
+        }
         lockedPackingRef.current = resolvedPacking;
-        setManualPackingNo(resolvedPacking);
+        setJobCardNo(String(expandRes?.data?.job_card_no ?? "").trim());
+        setPackingGroups(groups);
         if (expandRes.data.packing_meta) setPackingMeta(expandRes.data.packing_meta);
         else {
           const meta = (await qcHoldMaterialService.getPackingMeta(resolvedPacking))?.data;
@@ -1022,11 +1071,15 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
         syncBoxes(expanded);
         showScanSuccess(
           `qc-hold-full-${resolvedPacking}`,
-          `Full hold: ${expanded.length} in-hand stock boxes (${expanded.reduce((s, b) => s + (Number(b.qty) || 0), 0).toLocaleString()} qty)`
+          groups.length > 1
+            ? `Full hold: ${groups.length} packings, ${expanded.length} boxes`
+            : `Full hold: ${expanded.length} in-hand stock boxes`
         );
       } catch (err) {
         syncBoxes([]);
         lockedPackingRef.current = "";
+        setJobCardNo("");
+        setPackingGroups([]);
         setPackingMeta(null);
         const msg = err?.message || "Could not load boxes for full hold";
         setErrors((prev) => ({ ...prev, scan: msg }));
@@ -1458,6 +1511,12 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
     () => scannedBoxes.reduce((sum, box) => sum + (Number(box.qty) || 0), 0),
     [scannedBoxes]
   );
+  const packingsHeaderLabel =
+    isFullPendingScan && packingGroups.length > 1
+      ? jobCardNo
+        ? `${jobCardNo} · ${packingGroups.length} packings`
+        : `${packingGroups.length} packings`
+      : null;
 
   const submitHoldSnap = useMemo(() => holdBalanceSnapshot(parentHold), [parentHold]);
   const submitPackingMeta = useMemo(
@@ -1867,6 +1926,7 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
                 meta={packingMeta}
                 scannedCount={scannedCount}
                 scannedTotalQty={scannedTotalQty}
+                packingsLabel={packingsHeaderLabel}
               />
 
               <TypeableSuggestField
@@ -1949,7 +2009,9 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
 
               {showFullHoldPackingUi && !isEdit && scannedBoxes.length > 0 ? (
                 <p className={`text-[8px] font-bold uppercase px-1.5 py-1 rounded border leading-tight ${accent.banner}`}>
-                  Full hold · Packing/Job Card #{lockedPackingRef.current || manualPackingNo} · {scannedCount} in-hand stock boxes
+                  {jobCardNo
+                    ? `Full hold · Job Card ${jobCardNo} · ${packingGroups.length} packings · ${scannedCount} boxes`
+                    : `Full hold · Packing #${packingMeta?.packing_number || manualPackingNo} · ${scannedCount} boxes`}
                 </p>
               ) : null}
 
@@ -2069,37 +2131,35 @@ export default function QcHoldMaterialModal({ open, onClose, onSuccess, onApprov
                     </div>
                     <div className="max-h-[min(40dvh,280px)] overflow-y-auto overscroll-y-contain p-2 custom-scrollbar">
                       {scannedBoxes.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {scannedBoxes.map((box) => (
-                            <div
-                              key={box.box_no_uid}
-                              className="bg-white p-2 rounded-lg border border-emerald-100 flex items-center justify-between shadow-sm"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-[10px] font-black shrink-0">
-                                  B
+                        isFullPendingScan ? (
+                          <div className="space-y-2">
+                            {packingGroups.map((group) => (
+                              <div key={group.packing_number} className="rounded-lg border border-amber-100 bg-white overflow-hidden">
+                                <div className="px-2 py-1 bg-amber-50/80 border-b border-amber-100 flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-bold text-slate-800">#{group.packing_number}</span>
+                                  <span className="text-[9px] font-bold text-amber-800/70 uppercase tabular-nums">
+                                    {group.boxes.length} boxes · {group.qty.toLocaleString()} qty
+                                  </span>
                                 </div>
-                                <div className="flex flex-col leading-tight min-w-0">
-                                  <span className="text-[11px] font-mono font-black text-slate-700 truncate">
-                                    {box.box_no_uid}
-                                  </span>
-                                  <span className="text-[8px] font-bold text-slate-400 uppercase truncate">
-                                    #{box.packing_number || "—"} · Qty: {Number(box.qty ?? 0).toLocaleString()}
-                                  </span>
+                                <div className="p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {group.boxes.map((box) => (
+                                    <QcHoldBoxCard key={box.box_no_uid} box={box} />
+                                  ))}
                                 </div>
                               </div>
-                              {!readOnly && !isFullPendingScan ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveBox(box.box_no_uid)}
-                                  className="p-2 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded-lg shrink-0"
-                                >
-                                  <X size={16} />
-                                </button>
-                              ) : null}
-                            </div>
-                          ))}
-                        </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {scannedBoxes.map((box) => (
+                              <QcHoldBoxCard
+                                key={box.box_no_uid}
+                                box={box}
+                                onRemove={!readOnly ? handleRemoveBox : undefined}
+                              />
+                            ))}
+                          </div>
+                        )
                       ) : (
                         <div className="h-full flex flex-col items-center justify-center text-slate-300 py-10">
                           <ScanLine size={32} className="opacity-20 mb-3" />

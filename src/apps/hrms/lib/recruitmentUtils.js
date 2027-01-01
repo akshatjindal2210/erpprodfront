@@ -63,9 +63,10 @@ export function listPicker(rows) {
 /** File types the server accepts (checked by file bytes) for job attachments and "File upload" answers. */
 export const FILE_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
 
-export function careersUrl(slug) {
-  if (typeof window === "undefined" || !slug) return "";
-  return `${window.location.origin}/careers/${slug}`;
+export function careersUrl(slug, base) {
+  const root = String(base || "").trim().replace(/\/+$/, "");
+  if (typeof window === "undefined" || !slug || !root) return "";
+  return `${root}/careers/${slug}`;
 }
 
 export function userPicker(users) {
@@ -107,7 +108,7 @@ export function jobPayload(job) {
 
 /** Applications pages still use these labels (jobs use backend `*display` fields). */
 export const GENDER = { male: "Male", female: "Female", other: "Other" };
-export const SOURCE = { public: "Careers page", hr: "HR", reference: "Reference" };
+export const SOURCE = { public: "Careers page", website: "Website", hr: "HR", reference: "Reference" };
 
 export const rupeesLabel = (n) => (n == null || n === "" ? "" : `₹${Number(n).toLocaleString("en-IN")}`);
 

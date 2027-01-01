@@ -34,8 +34,9 @@ import { appConfigService } from "@/apps/settings/lib/services/appConfigService"
 import { PROCESS_STAGE, stageMeta } from "@/apps/engineering/modules/process-master/processStages";
 import { binModeForStage, binModeLabel, binScanFieldLabel, resolveMachineFromScan } from "./phoneEntryHelpers";
 import { applySplitQtyToBins, assertBinFreeForJc, assertEntryBinQtys, assertStartBinHasQty, assertTrayEligibleForPe, binPairsFieldToRows, binQtyDisplayRows,
-  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, isBinId, isRootCardScan, parseIdQtyPairs, sameBin, sumBinOkQty } from "./entryBinLedger";
+  buildProdEntryBinFlow, entryBinQtyMismatch, formatEntryBinFields, groupBinQtyDisplayRows, isBinId, isRootCardScan, parseIdQtyPairs, rootCardMaxQty, rootCardTolerancePct, sameBin, sumBinOkQty } from "./entryBinLedger";
 import EntryBinPickPanel from "./EntryBinPickPanel";
+import EntryCoilPickPanel from "./EntryCoilPickPanel";
 
 const PHONE_SCANNER_ID = "prod-entry-phone-scanner";
 const INITIAL_SNACK = { open: false, variant: "info", title: "", message: "", duration: 4000 };
@@ -255,7 +256,7 @@ const deptCode = (v) => {
 const SHOW_DEPT_FIELD = false;
 const SHOW_PROD_NO_FIELD = false;
 const DEFAULT_DEPT = 0; // Production
-const FIELD_ORDER = ["dept", "docdt", "shift", "start_dt", "end_dt", "jc", "itemdcode", "machine", "operator", "prd_qty", "rej_qty"];
+const FIELD_ORDER = ["dept", "docdt", "shift", "start_dt", "end_dt", "jc", "itemdcode", "machine", "operator", "prd_qty", "rej_qty", "coil"];
 const INP =
   "min-h-9 h-9 sm:h-[38px] w-full text-sm sm:text-[11px] rounded-lg border-slate-200 text-slate-900 placeholder:text-slate-500 font-medium";
 const DIS_INP = `${OK_INPUT} ${INP} !bg-slate-100 !text-slate-600 border-slate-200 shadow-none focus:!ring-0 cursor-not-allowed disabled:opacity-100`;
@@ -516,15 +517,22 @@ function qtyField(v) {
   return v != null && v !== "" ? v : "";
 }
 
-/** RM coils saved on older entries (now picked on Generate Root Card). */
-function oldEntryCoils(row) {
-  const text = String(row?.coildocnos || "").trim();
-  if (!text.startsWith("[")) return text;
-  try {
-    return JSON.parse(text).map((c) => c?.coil_no_uid).filter(Boolean).join(", ");
-  } catch {
-    return "";
-  }
+/** Loads the RM coils saved on an entry. */
+function coilsFromEntry(row) {
+  return (row?.coils || []).map((c) => {
+    const consumed = c.consume === true;
+    return {
+      coil_no_uid: c.coil_no_uid,
+      qty: c.qty ?? null,
+      available_qty: c.qty ?? null,
+      // Keeps the consume flag for saving; the UI shows a locked coil as unchecked.
+      consume: consumed,
+      consumeLocked: consumed,
+      status: consumed ? "consumed" : "pending",
+      heat_no: c.heat_no || null,
+      label: c.coil_no_uid,
+    };
+  });
 }
 
 function toForm(row) {
@@ -579,15 +587,6 @@ function toForm(row) {
 const toTsSql = (day, hm) => {
   const time = toTimeSql(hm);
   return day && time ? `${String(day).slice(0, 10)} ${time}` : null;
-};
-
-const shiftOptionLabel = (s) => {
-  const code = s?.code || `S${s?.id || "?"}`;
-  const a = toHm(s?.start_time);
-  const b = toHm(s?.end_time);
-  if (!a || !b) return code;
-  const tag = s?.overnight ? " +1" : s?.kind === "night" ? " night" : "";
-  return `${code} · ${a}–${b}${tag}`;
 };
 
 /** Date + start/end clocks from Shift Master for a given plan date (day_start drives kind on API). */
@@ -654,8 +653,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [shifts, setShifts] = useState([]);
-  /** Company day start from shifts API (Admin Console). */
-  const [dayStart, setDayStart] = useState("");
   const [jcMachines, setJcMachines] = useState([]);
   const [jcItems, setJcItems] = useState([]);
   /** Machine-scoped JC options: [{ pjobcardno, is_last_completed }]. */
@@ -677,6 +674,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [loadingI4Qty, setLoadingI4Qty] = useState(false);
   const [i4FromApi, setI4FromApi] = useState(false);
   const [lockI4Qty, setLockI4Qty] = useState(false);
+  const [rootTolPct, setRootTolPct] = useState(1);
   const [machineLabel, setMachineLabel] = useState("");
   const [procStage, setProcStage] = useState(PROCESS_STAGE.MID);
   /** Selected Input and Output Root Cards. */
@@ -686,6 +684,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const [linkedStarts, setLinkedStarts] = useState([]);
   const [linkedEnds, setLinkedEnds] = useState([]);
   const [linkedPairs, setLinkedPairs] = useState([]);
+  const [selectedCoils, setSelectedCoils] = useState([]);
   /** Root Cards saved on the viewed entry. */
   const [viewBinLines, setViewBinLines] = useState([]);
   /** Phone scan target: machine | start_bin | end_bin */
@@ -700,6 +699,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   latestFormRef.current = form;
   const lastProdNoRef = useRef("");
   const machineScanRef = useRef(async () => {});
+  const coilScanRef = useRef(null);
+  const qrDecodeTargetRef = useRef("bin");
   const toastRef = useRef({});
   const scanBusyRef = useRef(false);
   const inputBinsRef = useRef([]);
@@ -717,6 +718,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   const showJcField = isExisting || !isPhone || hasMachine;
   const showAfterJc = hasJc;
   const binMode = binModeForStage(procStage);
+  const showCoilPick = procStage === PROCESS_STAGE.START && hasJc;
   const binsReady =
     !needsBinFlow ||
     (binMode === "assign" && outputBins.length > 0) ||
@@ -737,6 +739,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     (binMode === "transfer" || binMode === "relieve") && inputBins.length
       ? inputBins.reduce((s, b) => s + (Number(b.qty) || 0), 0)
       : null;
+  const inputStockMax = inputStockQty != null ? rootCardMaxQty(inputStockQty, rootTolPct) : null;
   // For MID, show the side that does not match the OK quantity.
   const binOkSum = (() => {
     if (binMode === "assign") return sumBinOkQty(outputBins);
@@ -887,6 +890,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setProcStage(PROCESS_STAGE.MID);
     setInputBins([]);
     setOutputBins([]);
+    setSelectedCoils(isExisting ? coilsFromEntry(editData) : []);
     setLinkedStarts([]);
     setLinkedEnds([]);
     setLinkedPairs([]);
@@ -901,24 +905,27 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     setNextProcLabel("");
     setRunProcLabel("");
     let alive = true;
-    if (!isExisting) {
-      appConfigService
-        .list("production")
-        .then((res) => {
-          if (!alive) return;
-          const rows = Array.isArray(res?.data) ? res.data : [];
+    appConfigService
+      .list("production")
+      .then((res) => {
+        if (!alive) return;
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        setRootTolPct(rootCardTolerancePct(rows));
+        if (!isExisting) {
           const hit = rows.find((r) => String(r?.config_key ?? "") === PRODUCTION_APP_CONFIG_KEYS.PE_LOCK_I4_QTY);
           setLockI4Qty(String(hit?.config_value ?? "").toLowerCase() === "true");
-        })
-        .catch(() => alive && setLockI4Qty(false));
-    }
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setRootTolPct(1);
+        if (!isExisting) setLockI4Qty(false);
+      });
     entryService
       .getShifts()
       .then((res) => {
         if (!alive) return;
         const list = Array.isArray(res?.data) ? res.data : [];
-        const ds = String(res?.day_start || "").slice(0, 5);
-        setDayStart(ds);
         setShifts(list);
         if (!isExisting) {
           // Current clock window → Date + Start/End from Shift Master (kind uses day_start on API).
@@ -950,7 +957,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       .catch(() => {
         if (!alive) return;
         setShifts([]);
-        setDayStart("");
       });
     return () => {
       alive = false;
@@ -960,12 +966,12 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
   // Recomputes the target and limits quantities to the Input Root Card stock on MID and END.
   useEffect(() => {
     if (!open || isView) return;
-    const maxIn = inputStockQty != null && inputStockQty > 0 ? inputStockQty : null;
+    const maxIn = inputStockMax != null && inputStockMax > 0 ? inputStockMax : null;
     setForm((f) => {
       const n = applyQty(f, isEdit ? 0 : shiftHours, maxIn);
       return ["target_qty", "prd_qty", "lose_qty", "rej_qty", "ok_qty"].every((k) => String(f[k]) === String(n[k])) ? f : n;
     });
-  }, [open, isView, isEdit, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours, inputStockQty]);
+  }, [open, isView, isEdit, form.cavity, form.cycle, form.prd_qty, form.rej_qty, shiftHours, inputStockQty, inputStockMax]);
 
   // MID and END: Total Production defaults to the stock on the selected Input Root Cards.
   useEffect(() => {
@@ -1006,7 +1012,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           setForm((f) => {
             const maxIn =
               (binMode === "transfer" || binMode === "relieve") && (inputBinsRef.current || []).length
-                ? (inputBinsRef.current || []).reduce((s, b) => s + (Number(b.qty) || 0), 0)
+                ? rootCardMaxQty((inputBinsRef.current || []).reduce((s, b) => s + (Number(b.qty) || 0), 0), rootTolPct)
                 : null;
             return applyQty({ ...f, i4qty: n, prd_qty: n }, shiftHours, maxIn > 0 ? maxIn : null);
           });
@@ -1093,7 +1099,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         const hydrate = async (pair, { credit = false } = {}) => {
           const { id, ok_qty } = pair;
           const b = await entryService.scanBin({ root_id: id }).then((r) => r?.data || {}, () => ({}));
-          const live = Math.max(0, Number(b.qty) || 0);
+          const live = Number(b.qty) || 0;
           return {
             id,
             code: b.code || `#${id}`,
@@ -1102,7 +1108,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             ok_qty,
             live,
             // An Input card can reuse the quantity this entry already took.
-            qty: credit ? live + ok_qty : live,
+            qty: credit ? Math.max(0, live + ok_qty) : Math.max(0, live),
             pjobcardno: b.pjobcardno || jc || null,
           };
         };
@@ -1115,7 +1121,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
         // A single Root Card on either side takes the full OK quantity.
         if (formOk > 0 && ins.length === 1) {
-          ins[0] = { ...ins[0], ok_qty: formOk, qty: (ins[0].live || 0) + formOk };
+          ins[0] = { ...ins[0], ok_qty: formOk, qty: Math.max(0, (Number(ins[0].live) || 0) + formOk) };
         }
         if (formOk > 0 && outs.length === 1) {
           outs[0] = { ...outs[0], ok_qty: formOk };
@@ -1262,7 +1268,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const set = (key, val) => {
     if (isView) return;
-    const maxIn = inputStockQty != null && inputStockQty > 0 ? inputStockQty : null;
+    const maxIn = inputStockMax != null && inputStockMax > 0 ? inputStockMax : null;
     setForm((f) => {
       const next = { ...f, [key]: val };
       return ["prd_qty", "rej_qty", "cavity", "cycle", "target_qty"].includes(key)
@@ -1363,6 +1369,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
   const onJc = async (val, row, { keepMachine = false } = {}) => {
     const jc = String(val || row?.pjobcardno || "").trim();
+    // RM coils belong to one job card.
+    if (jc !== String(latestFormRef.current.jc || "").trim()) setSelectedCoils([]);
     if (!jc) {
       setJcItems([]);
       setJcMachines([]);
@@ -1785,6 +1793,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       setMachineLabel("");
       setInputBins([]);
       setOutputBins([]);
+      setSelectedCoils([]);
       setProcStage(PROCESS_STAGE.MID);
       setPhoneScanTarget("machine");
       setForm((f) => ({
@@ -2038,6 +2047,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     elementId: PHONE_SCANNER_ID,
     onDecoded: (raw) => {
       setCameraOn(false);
+      if (qrDecodeTargetRef.current === "coil" && typeof coilScanRef.current === "function") {
+        void coilScanRef.current(raw);
+        return;
+      }
       void machineScanRef.current(raw);
     },
     fps: 15,
@@ -2179,7 +2192,10 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     saving,
     scanning: scanningMachine,
     cameraOn,
-    setCameraOn: setBinCameraOn,
+    setCameraOn: (on) => {
+      if (on) qrDecodeTargetRef.current = "bin";
+      setBinCameraOn(on);
+    },
     binMode,
     processLabel,
     binNeedLabel: binModeLabel(binMode),
@@ -2428,9 +2444,9 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
       (binMode === "transfer" || binMode === "relieve") &&
       inputStockQty != null &&
       inputStockQty > 0 &&
-      prd > inputStockQty
+      prd > (inputStockMax ?? inputStockQty)
     ) {
-      e.prd_qty = `Cannot exceed the Input Root Card quantity (${inputStockQty}).`;
+      e.prd_qty = `Cannot exceed the Input Root Card quantity (${inputStockMax ?? inputStockQty}).`;
     }
     if (rej == null || rej < 0) e.rej_qty = "Enter reject qty (0 or more).";
     else if (rej > (prd ?? 0)) e.rej_qty = "Reject cannot exceed produce.";
@@ -2442,8 +2458,8 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
     if (needsBinFlow && binsReady && !e.prd_qty && !e.bin && (binMode === "transfer" || binMode === "relieve")) {
       try {
         for (const b of inputBins) assertStartBinHasQty(b);
-        if (okQty > 0 && inputStockQty != null && inputStockQty < okQty) {
-          e.bin = `Input Root Cards have only ${inputStockQty} available; ${okQty} is required.`;
+        if (okQty > 0 && inputStockMax != null && inputStockMax < okQty) {
+          e.bin = `Input Root Cards have only ${inputStockMax} available; ${okQty} is required.`;
         }
       } catch (binErr) {
         e.bin = binErr?.message || "The Input Root Card has no quantity.";
@@ -2454,6 +2470,17 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         assertEntryBinQtys(binMode, inputBins, outputBins, okQty);
       } catch (binErr) {
         e.bin = binErr?.message || "Root Card quantity must equal the OK quantity.";
+      }
+    }
+    if (showCoilPick && selectedCoils.length) {
+      for (const c of selectedCoils) {
+        const uid = String(c.coil_no_uid || "").trim();
+        const consumed =
+          String(c.status || "").toLowerCase() === "consumed" || c.consumeLocked === true;
+        if (!consumed && !(Number(c.available_qty ?? c.qty) > 0)) {
+          e.coil = `${uid || "Coil"} has no available quantity.`;
+          break;
+        }
       }
     }
     return e;
@@ -2511,6 +2538,17 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
         inroot: binFields.inroot,
         outroot: binFields.outroot,
         remark: form.remark || null,
+        ...(showCoilPick
+          ? {
+              coils: selectedCoils
+                .map((c) => ({
+                  coil_no_uid: String(c.coil_no_uid || "").trim(),
+                  qty: Number(c.available_qty ?? c.qty) || 0,
+                  consume: Boolean(c.consume),
+                }))
+                .filter((c) => c.coil_no_uid),
+            }
+          : isEdit && editData?.coils?.length && form.jc !== (editData.pjobcardno || editData.jc) ? { coils: [] } : {}),
       };
 
       // bin_flow keeps Root Card quantities in sync on create and edit.
@@ -2524,21 +2562,18 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
             jc: form.jc,
             machine: form.machine,
             stage: procStage,
+            tolerancePct: rootTolPct,
           });
         } catch (binErr) {
           throw new Error(binErr?.message || "Root Card validation failed.");
         }
       }
 
-      if (isEdit) {
-        const updated = await entryService.update(editData.docno, body);
-        if (updated?.success === false) throw new Error(updated?.message || "Entry update failed.");
-      } else {
-        const created = await entryService.create(body);
-        if (created?.success === false) throw new Error(created?.message || "Entry create failed.");
-      }
+      const res = isEdit ? await entryService.update(editData.docno, body) : await entryService.create(body);
+      if (res?.success === false) throw new Error(res?.message || `Entry ${isEdit ? "update" : "create"} failed.`);
 
-      toast.success(isEdit ? "Entry updated." : "Entry created.");
+      if (res?.warning) toast.warning(res.warning, { autoClose: 8000 });
+      else toast.success(isEdit ? "Entry updated." : "Entry created.");
       onSuccess?.();
       onClose?.();
     } catch (err) {
@@ -2642,28 +2677,34 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                 const s = shifts.find((x) => Number(x.id) === Number(form.shift));
                 const t = timesFromShift(s, docdt);
                 setOvernight(t.overnight);
-                setForm((f) => ({
-                  ...f,
+                const dates = (f) => ({
                   docdt,
                   start_dt: t.start_dt,
                   end_dt: t.end_dt,
-                  ...(s
-                    ? { start_time: t.start_time || f.start_time, end_time: t.end_time || f.end_time }
-                    : {}),
-                }));
-                clearErr("docdt");
-                if (Number(form.machine) > 0 && docdt) {
-                  const mp = await loadManpowerOps(form.machine, docdt, form.shift, { tryAllShifts: false });
-                  setForm((f) => applyManpowerShiftPatch({ ...f, docdt, start_dt: docdt }, mp));
+                  start_time: (s && t.start_time) || f.start_time,
+                  end_time: (s && t.end_time) || f.end_time,
+                });
+                // Edit keeps the saved entry and its Root Cards.
+                if (isEdit) {
+                  setForm((f) => ({ ...f, ...dates(f) }));
+                  clearErr("docdt");
+                  if (Number(form.machine) > 0 && docdt) {
+                    const mp = await loadManpowerOps(form.machine, docdt, form.shift, { tryAllShifts: false });
+                    setForm((f) => applyManpowerShiftPatch({ ...f, docdt, start_dt: docdt }, mp));
+                  }
+                  return;
                 }
+                // A new date clears everything below it.
+                void onMachine(null);
+                void onJc(null);
+                resetPhoneBins();
+                setPhoneScanTarget("machine");
+                setQcEmpCode(null);
+                setErrors({});
+                setForm((f) => ({ ...EMPTY, dept: f.dept, shift: f.shift, ...dates(f) }));
               }}
               className={`${cls(errors.docdt)} appearance-auto`}
             />
-            {dayStart ? (
-              <p className="text-[9px] font-medium text-slate-400">
-                Day starts at {toHm(dayStart)} — before that is still night
-              </p>
-            ) : null}
             <FieldErr msg={errors.docdt} />
           </div>
           <div className="space-y-1 min-w-0" data-field="shift">
@@ -2685,7 +2726,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
               <option value="">{shifts.length ? "Select shift..." : "No shift in master"}</option>
               {shifts.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {shiftOptionLabel(s)}
+                  {s.code || `S${s.id}`}
                 </option>
               ))}
             </select>
@@ -2779,7 +2820,13 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                   laserActive={open && inputSettings.enableLaser}
                   labelOnlyDisplay
                   qrOn={cameraOn}
-                  onToggleQr={() => setBinCameraOn(!cameraOn)}
+                  onToggleQr={() => {
+                    if (cameraOn) setCameraOn(false);
+                    else {
+                      qrDecodeTargetRef.current = "machine";
+                      setBinCameraOn(true);
+                    }
+                  }}
                   fetchService={fetchMachineOptions}
                   getByIdService={async (id) => {
                     const m = (await machineMasterService.getViewById(id, helper))?.data || { maccode: id };
@@ -2803,7 +2850,7 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
                 </div>
                 <div className={`space-y-1 min-w-0 ${isPhone ? "col-span-2" : ""}`} data-field="i4qty">
                   <div className="flex items-baseline gap-1.5">
-                    <FormLabel>Industry 4.0</FormLabel>
+                    <FormLabel>4.0</FormLabel>
                     {form.maci40 ? (
                       <span
                         className="text-[11px] font-bold tabular-nums text-orange-700"
@@ -3227,6 +3274,43 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
 
         {showQtyRow ? (
         <>
+        {showCoilPick && !isView ? (
+          <EntryCoilPickPanel
+            open={open}
+            saving={saving}
+            jc={form.jc}
+            docno={editData?.docno}
+            coils={selectedCoils}
+            cameraOn={cameraOn}
+            onToggleCamera={() => {
+              if (cameraOn) setCameraOn(false);
+              else {
+                qrDecodeTargetRef.current = "coil";
+                setBinCameraOn(true);
+              }
+            }}
+            onRegisterScanHandler={(fn) => {
+              coilScanRef.current = fn;
+            }}
+            onCoilsChange={(list) => {
+              setSelectedCoils(list);
+              clearErr("coil");
+            }}
+            onScanSuccess={(uid, label) => {
+              showScanSuccess(`coil-${uid}`, label || uid, 2000);
+              void playScanSuccessBeep();
+            }}
+            onScanError={(msg) => showScanToast("error", "coil-scan", msg, 4500)}
+          />
+        ) : null}
+        {showCoilPick && !isView && errors.coil ? <FieldErr msg={errors.coil} /> : null}
+        {isView && editData?.coils?.length ? (
+          <div className="space-y-1">
+            <FormLabel>RM Coil</FormLabel>
+            <input readOnly disabled className={DIS_INP} value={editData.coils.map((c) => c.coil_no_uid).join(", ")} />
+          </div>
+        ) : null}
+
         <FormTextarea
           label="Remarks"
           labelIcon={<MessageSquareQuote size={12} className="text-indigo-500" />}
@@ -3235,13 +3319,6 @@ export default function EntryModal({ open, mode = "add", editData, phoneMode = f
           onChange={(e) => set("remark", e.target.value)}
           placeholder="Optional notes"
         />
-
-        {isExisting && oldEntryCoils(editData) ? (
-          <div className="space-y-1">
-            <FormLabel>RM Coil</FormLabel>
-            <input readOnly disabled className={DIS_INP} value={oldEntryCoils(editData)} />
-          </div>
-        ) : null}
 
         {/* Breakdown = reverse target: (loose/cavity)×cycle — hover shows formula + example */}
         <div className="relative inline-flex items-center gap-1.5 group/bd">

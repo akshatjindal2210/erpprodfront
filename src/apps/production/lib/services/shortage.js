@@ -21,6 +21,7 @@ shortageService.bulkCreate = (records, month, type = "PPC") =>
  * Prime Item list.
  * Optional body: `statuses` (e.g. ["pending","rejected"] for Maintain JC New Shortage),
  * `wire_list: false` — skip RM name map (Yes/No + Required/Available only).
+ * `pending_job_card: true` — Maintain Job Card cancelled rows also get Stage 1 Machine.
  */
 shortageService.getPrimeItems = (body = {}) =>
   api(ENDPOINTS.SHORTAGE.PRIME_ITEMS, { method: "POST", body });

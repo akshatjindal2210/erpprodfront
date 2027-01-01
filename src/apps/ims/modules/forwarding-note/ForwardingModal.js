@@ -934,49 +934,6 @@ export default function ForwardingModal({
     [inHandItemCatalog, scheduleCatalogActive]
   );
 
-  const buildInHandItemFetchService = useCallback((catalog, currentIdx) => {
-    return async ({ search = "", page = 1, limit = 50 } = {}) => {
-      if (!Array.isArray(catalog)) return { data: [] };
-
-      // Exact lines already on other rows → hide (previous flow).
-      // Same item_dcode on another Sch No → keep visible (colored + disabled below).
-      const selectedExactKeys = new Set();
-      (formItemsRef.current || []).forEach((row, rowIdx) => {
-        if (rowIdx === currentIdx) return;
-        if (!row?.item_dcode) return;
-        if (scheduleCatalogActive) {
-          selectedExactKeys.add(scheduleCatalogSelectionKey(row));
-        } else {
-          selectedExactKeys.add(String(row.item_dcode).trim());
-        }
-      });
-
-      let list = catalog.filter((item) => {
-        const id = scheduleCatalogActive
-          ? String(item.id ?? "")
-          : String(item.itemdcode ?? item.item_dcode ?? item.id ?? "").trim();
-        if (!id) return false;
-        const code = String(item.item_code ?? "").trim();
-        if (!code) return false;
-        return !selectedExactKeys.has(id);
-      });
-
-      const q = String(search || "").trim();
-      if (q) {
-        list = applyClientSearch(list, q, {
-          getParts: (item) =>
-            [item.item_code, item.itemdesc, item.item_desc, item.schno, item.schedule_hint].filter(Boolean),
-          skipSort: true,
-        });
-      } else {
-        list = sortSelectRowsAsc(list, "item_code", ["itemdesc", "schno"]);
-      }
-
-      const start = (Math.max(1, Number(page) || 1) - 1) * (Number(limit) || 50);
-      return { data: list.slice(start, start + (Number(limit) || 50)), total: list.length };
-    };
-  }, [scheduleCatalogActive]);
-
   const itemDcodeUsedOnOtherRows = useCallback((dcode, currentIdx) => {
     const code = String(dcode ?? "").trim();
     if (!code) return false;
@@ -1022,6 +979,51 @@ export default function ForwardingModal({
     },
     [scheduleCatalogActive, itemDcodeUsedOnOtherRows]
   );
+
+  const buildInHandItemFetchService = useCallback((catalog, currentIdx) => {
+    return async ({ search = "", page = 1, limit = 50 } = {}) => {
+      if (!Array.isArray(catalog)) return { data: [] };
+
+      // Exact lines already on other rows → hide (previous flow).
+      // Same item_dcode on another Sch No → keep visible (colored + disabled below).
+      const selectedExactKeys = new Set();
+      (formItemsRef.current || []).forEach((row, rowIdx) => {
+        if (rowIdx === currentIdx) return;
+        if (!row?.item_dcode) return;
+        if (scheduleCatalogActive) {
+          selectedExactKeys.add(scheduleCatalogSelectionKey(row));
+        } else {
+          selectedExactKeys.add(String(row.item_dcode).trim());
+        }
+      });
+
+      let list = catalog.filter((item) => {
+        const id = scheduleCatalogActive
+          ? String(item.id ?? "")
+          : String(item.itemdcode ?? item.item_dcode ?? item.id ?? "").trim();
+        if (!id) return false;
+        const code = String(item.item_code ?? "").trim();
+        if (!code) return false;
+        return !selectedExactKeys.has(id);
+      });
+
+      const q = String(search || "").trim();
+      if (q) {
+        list = applyClientSearch(list, q, {
+          getParts: (item) =>
+            [item.item_code, item.itemdesc, item.item_desc, item.schno, item.schedule_hint].filter(Boolean),
+          skipSort: true,
+        });
+      }
+
+      list = sortSelectRowsAsc(list, "item_code", ["itemdesc", "schno"]);
+      const isDisabled = scheduleOptionDisabledForRow(currentIdx);
+      list = [...list.filter((item) => !isDisabled(item)), ...list.filter((item) => isDisabled(item))];
+
+      const start = (Math.max(1, Number(page) || 1) - 1) * (Number(limit) || 50);
+      return { data: list.slice(start, start + (Number(limit) || 50)), total: list.length };
+    };
+  }, [scheduleCatalogActive, scheduleOptionDisabledForRow]);
 
   const itemRowFetchServices = useMemo(() => {
     if (!Array.isArray(inHandItemCatalog)) {
@@ -2673,6 +2675,7 @@ export default function ForwardingModal({
                       subLabelKey={scheduleCatalogActive ? "schedule_hint" : "itemdesc"}
                       getOptionClassName={itemRowOptionClassNames[idx]}
                       isOptionDisabled={itemRowOptionDisabled[idx]}
+                      preserveApiOrder
                       disabled={scheduleItemLocked || !form.acc_code || categoryLoading || !form.packing_category_id}
                       emptyMessage={
                         !form.acc_code

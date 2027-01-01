@@ -5,7 +5,7 @@ import { Loader2, History, PackageMinus, Calendar, Check } from "lucide-react";
 import { toast } from "react-toastify";
 import Drawer from "@/ui/primitives/Drawer";
 import { filterDateToDisplay, formatDateTypingInput, parseFilterDateInput, editFilterDateInput, joinFilterDateSegments, splitFilterDateSegments } from "@/platform/utils/core/utilHelper";
-import { schedulePlanningService } from "@/apps/ims/lib/services/schedulePlanning";
+import { useSchedulePlanningPage } from "./schedulePlanningPageContext";
 import { getSelectedFinancialYear } from "@/platform/utils/global/financialYear";
 import { SCHEDULE_PLAN_STATUS, isDbRow, isAddWorkableStatus, isScheduleCompleteStatus, normalizeScheduleStatus } from "./schedulePlanStatus";
 import SchedulePlanHistoryModal from "./SchedulePlanHistoryModal";
@@ -468,6 +468,7 @@ export default function SchedulePlanModal({
   canApprove = false,
   isSuperAdmin = false,
 }) {
+  const { service: schedulePlanningService } = useSchedulePlanningPage();
   const [scheduleSnap, setScheduleSnap] = useState(null);
   const [itemPlans, setItemPlans] = useState([]);
   const [globalTargetDate, setGlobalTargetDate] = useState("");
@@ -551,7 +552,7 @@ export default function SchedulePlanModal({
         setReasonOptions((prev) => [...new Set([...fromApi, ...prev])]);
       })
       .catch(() => setReasonOptions((prev) => prev));
-  }, [open]);
+  }, [open, schedulePlanningService]);
 
   useEffect(() => {
     if (!open) {

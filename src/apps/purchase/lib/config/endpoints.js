@@ -26,4 +26,10 @@ export const ENDPOINTS = {
     COMPLETE: "/purchase/schedule/complete",
     DELETE: "/purchase/schedule/delete",
   },
+  RM_SHORTAGE: {
+    LIST: "/purchase/rm-shortage/list",
+    ACCEPT: "/purchase/rm-shortage/accept",
+    REJECT: "/purchase/rm-shortage/reject",
+    DELETE: "/purchase/rm-shortage/delete",
+  },
 };

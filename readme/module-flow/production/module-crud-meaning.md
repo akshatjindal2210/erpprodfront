@@ -26,6 +26,18 @@ Module flags are always View · Add · Edit · Delete · Approve, but some scree
 | Table | — | Edit plan line | — | Delete plan line |
 | Maintain Job Card | New JC / Accept shortage | Numbered JC | Approve JC | Delete / → Pending |
 | Production Entry | New PE | Edit (+ approve on screen) | — | Delete PE |
+| IMS / Purchase / Production Product Master | — | — | — | — |
+| IMS Customer Master | — | — | — | — |
+| IMS Customer Item Code | — | — | — | — |
+| IMS Schedule Planning | Plan / Reject / Complete | — | Hold / Ready / Shortage | Delete |
+| CRM Customer Master | — | — | — | — |
+| CRM Customer Item Code | — | — | — | — |
+| CRM Contact Master | Add | Edit | — | Hard delete |
+| CRM Schedule Planning | Plan / Reject / Complete | — | Hold / Ready / Shortage | Delete |
+| CRM Activity Logs | — | — | — | — |
+| Purchase RM Shortage | — | — | Accept / Reject | Delete after Accept or Reject |
+
+If a screen does not have Add / Edit / Delete / Approve, that flag is **Off** on the dictionary and hidden on the user form. Product Master and Customer Master / Item Code use **View** only.
 
 Full screen path + connected tables: open the dictionary page.
 
@@ -40,6 +52,7 @@ Configured under Users → Edit → app tab → **Special Permissions** (IMS / R
 ## When you change a mapping
 
 1. Update board / API checks in code.
-2. Update `MODULE_PERM_DICTIONARY` in `moduleCrudMeaning.js`.
-3. Special flag → `specialPermissions.ui.js` + helpers + this dictionary picks it up.
-4. One line in version notes if user-facing.
+2. Update `MODULE_PERM_FLAGS` in `frontend/src/config/moduleAppRegistry.js`. Short names are in the comment there.
+3. Update `MODULE_PERM_DICTIONARY` in `moduleCrudMeaning.js`.
+4. Special flag → `specialPermissions.ui.js` + helpers + this dictionary picks it up.
+5. One line in version notes if user-facing.

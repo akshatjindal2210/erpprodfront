@@ -1,18 +1,39 @@
 "use client";
 
+import { useState } from "react";
 import { ListTodo } from "lucide-react";
+import { toast } from "react-toastify";
 
 import { AppConfigFormFooter, AppConfigFormLoading, ConfigFieldRows } from "@/apps/settings/configuration/components/AppConfigFormFields";
 import { useAppConfigForm } from "@/apps/settings/configuration/hooks/useAppConfigForm";
+import { appConfigService } from "@/apps/settings/lib/services/appConfigService";
+import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 
 /** Shared Settings form — layout comes from each app's app.config.js */
 export default function AppConfigScopedForm({ config }) {
   const appId = config?.appId;
   const sections = config?.sections || [];
   const emptyMessage = config?.emptyMessage;
+  const [syncing, setSyncing] = useState(false);
+  const canAccess = useCanAccess();
+  const canEdit = canAccess("app_configuration", "edit").allowed;
 
   const { loading, saving, draft, setDraft, dirtyRows, rowsBySection, handleReset, handleSubmit } =
     useAppConfigForm(appId);
+
+  const handleWebsiteSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await appConfigService.syncWebsite();
+      if (!res?.success) throw new Error(res?.message || "Website sync failed.");
+      if (res.data?.hostinger === false) toast.warn(res.message || "Website settings synced locally.");
+      else toast.success(res.message || "Website settings synced.");
+    } catch (err) {
+      toast.error(err?.message || "Website sync failed.");
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   if (!sections.length && emptyMessage) {
     return (
@@ -48,7 +69,7 @@ export default function AppConfigScopedForm({ config }) {
                   rowsByKey={rowsBySection(section.id)}
                   draft={draft}
                   setDraft={setDraft}
-                  disabled={saving}
+                  disabled={saving || syncing || !canEdit}
                 />
               </section>
             ))}
@@ -56,8 +77,14 @@ export default function AppConfigScopedForm({ config }) {
         )}
       </div>
 
-      {!loading && sections.length > 0 && (
-        <AppConfigFormFooter saving={saving} dirtyCount={dirtyRows.length} onReset={handleReset} />
+      {!loading && sections.length > 0 && canEdit && (
+        <AppConfigFormFooter
+          saving={saving}
+          dirtyCount={dirtyRows.length}
+          onReset={handleReset}
+          onSync={appId === "website" ? handleWebsiteSync : undefined}
+          syncing={syncing}
+        />
       )}
     </form>
   );

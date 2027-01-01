@@ -28,11 +28,13 @@ const Drawer = ({
   noPadding = false,
   bodyScrollable = true,
   headerVariant = "default",
+  uppercaseHeader = true,
   stackLevel = 0,
 }) => {
   const drawerRootRef = useRef(null);
   const zBase = 1050 + stackLevel * 50;
   const isFormHeader = headerVariant === "form";
+  const headerUpper = !isFormHeader && uppercaseHeader !== false;
   const printHotkeyRef = useRef({ onPrintHotkey, canPrintHotkey });
   const onCloseRef = useRef(onClose);
   const onSubmitRef = useRef(onSubmit);
@@ -230,17 +232,17 @@ const Drawer = ({
               </>
             ) : (
               <>
-                <h3 className="text-[11px] sm:text-[12px] font-black text-slate-800 uppercase tracking-wider flex items-start gap-2 min-w-0">
+                <h3 className={`text-[11px] sm:text-[12px] font-black text-slate-800 ${headerUpper ? "uppercase tracking-wider" : "tracking-tight"} flex items-start gap-2 min-w-0`}>
                   <span className="w-1 h-4 bg-indigo-600 inline-block shrink-0 mt-0.5" />
                   <span className="min-w-0 break-words leading-snug">{title}</span>
                 </h3>
                 {description != null && description !== "" ? (
                   typeof description === "string" ? (
-                    <p className="text-[9px] sm:text-[10px] text-slate-500 font-bold uppercase tracking-tight ml-3 sm:ml-4 leading-snug break-words">
+                    <p className={`text-[9px] sm:text-[10px] text-slate-500 font-bold ${headerUpper ? "uppercase " : ""}tracking-tight ml-3 sm:ml-4 leading-snug break-words`}>
                       {description}
                     </p>
                   ) : (
-                    <div className="text-[9px] sm:text-[10px] text-slate-500 font-bold uppercase tracking-tight ml-3 sm:ml-4 leading-snug break-words">
+                    <div className={`text-[9px] sm:text-[10px] text-slate-500 font-bold ${headerUpper ? "uppercase " : ""}tracking-tight ml-3 sm:ml-4 leading-snug break-words`}>
                       {description}
                     </div>
                   )

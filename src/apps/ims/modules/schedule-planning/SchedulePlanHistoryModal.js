@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { Loader2 } from "lucide-react";
 import Drawer from "@/ui/primitives/Drawer";
 import { formatDateTime, formatDocDate } from "@/platform/utils/core/utilHelper";
-import { schedulePlanningService } from "@/apps/ims/lib/services/schedulePlanning";
+import { useSchedulePlanningPage } from "./schedulePlanningPageContext";
 import { formatTxnTargetDates, formatSchHeaderDate } from "./schedulePlanningColumns";
 import { IMS_MODAL_LABEL, IMS_TABLE_CELL_DATE, IMS_TABLE_CELL_TEXT } from "@/ui/common/list/listPageShellClasses";
 import { IMS_DRAWER_FOOTER_WRAP, IMS_DRAWER_BTN_CLOSE } from "../../lib/helpers/masterListUi";
@@ -27,6 +27,7 @@ function MetaField({ label, value }) {
 }
 
 export default function SchedulePlanHistoryModal({ open, onClose, item, stackLevel = 0 }) {
+  const { service: schedulePlanningService } = useSchedulePlanningPage();
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState([]);
 
@@ -41,7 +42,7 @@ export default function SchedulePlanHistoryModal({ open, onClose, item, stackLev
       .then((res) => setRows(Array.isArray(res?.data) ? res.data : []))
       .catch(() => setRows([]))
       .finally(() => setLoading(false));
-  }, [open, item?.schno, item?.itemdcode]);
+  }, [open, item?.schno, item?.itemdcode, schedulePlanningService]);
 
   if (!open || !item) return null;
 

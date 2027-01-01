@@ -17,6 +17,7 @@ import { HRMS_NAV_REGISTRY } from "@/apps/hrms/lib/config/navRegistry";
 import { PURCHASE_NAV_REGISTRY } from "@/apps/purchase/lib/config/navRegistry";
 import { PRODUCTION_NAV_REGISTRY } from "@/apps/production/lib/config/navRegistry";
 import { ENGINEERING_NAV_REGISTRY } from "@/apps/engineering/lib/config/navRegistry";
+import { CRM_NAV_REGISTRY } from "@/apps/crm/lib/config/navRegistry";
 import { canShowTaskReportMenu } from "@/apps/task/lib/config/appConfig";
 import { useSelector } from "react-redux";
 import { selectRole, selectUser } from "@/platform/store/slices/authSlice";
@@ -190,6 +191,20 @@ export default function Navbar({ setSidebarOpen, whoAmi, hideQuickLinks = false,
           }
         }
         pageName = productionName || "Production";
+      } else if (pathname?.startsWith("/crm/")) {
+        let crmName = null;
+        for (const item of CRM_NAV_REGISTRY) {
+          if (item.href === pathname) {
+            crmName = item.name;
+            break;
+          }
+          const sub = item.subItems?.find((s) => s.href === pathname);
+          if (sub) {
+            crmName = item.name && item.subItems?.length ? `${item.name} > ${sub.name}` : sub.name;
+            break;
+          }
+        }
+        pageName = crmName || "CRM";
       } else {
         pageName = "Dashboard";
       }
@@ -207,6 +222,7 @@ export default function Navbar({ setSidebarOpen, whoAmi, hideQuickLinks = false,
     const isPurchasePath = pathname?.startsWith("/purchase/");
     const isProductionPath = pathname?.startsWith("/production/");
     const isEngineeringPath = pathname?.startsWith("/engineering/");
+    const isCrmPath = pathname?.startsWith("/crm/");
 
     if (isRmStorePath) {
       RM_STORE_NAV_REGISTRY.forEach((item) => {
@@ -248,6 +264,15 @@ export default function Navbar({ setSidebarOpen, whoAmi, hideQuickLinks = false,
       ENGINEERING_NAV_REGISTRY.forEach((item) => {
         if (item.href && !item.subItems?.length) {
           items.push({ name: item.name, path: item.href, type: "Engineering", icon: item.icon });
+        }
+        (item.subItems || []).forEach((sub) => {
+          if (sub.href) items.push({ name: sub.name, path: sub.href, type: item.name, icon: sub.icon });
+        });
+      });
+    } else if (isCrmPath) {
+      CRM_NAV_REGISTRY.forEach((item) => {
+        if (item.href && !item.subItems?.length) {
+          items.push({ name: item.name, path: item.href, type: "CRM", icon: item.icon });
         }
         (item.subItems || []).forEach((sub) => {
           if (sub.href) items.push({ name: sub.name, path: sub.href, type: item.name, icon: sub.icon });

@@ -42,3 +42,55 @@ export function isValidShift(n, shiftsPerDay) {
   if (shiftsPerDay == null || shiftsPerDay === "") return true;
   return v <= Math.max(1, Number(shiftsPerDay) || 1);
 }
+
+/** Next stage number after the current plan rows. */
+export function nextStageNo(stages = []) {
+  const nos = (Array.isArray(stages) ? stages : []).map((s) => Number(s?.stage_no) || 0);
+  return Math.max(0, ...nos) + 1;
+}
+
+/** Saved plan stages that are not on the item prime route. */
+export function extraStageNosFromPlan(primeStages = [], plan = []) {
+  const prime = new Set((Array.isArray(primeStages) ? primeStages : []).map((s) => Number(s?.stage_no)));
+  const extras = [];
+  for (const step of Array.isArray(plan) ? plan : []) {
+    const stageNo = Number(step?.stage_no);
+    if (!stageNo || prime.has(stageNo) || extras.includes(stageNo)) continue;
+    extras.push(stageNo);
+  }
+  return extras.sort((a, b) => a - b);
+}
+
+/** Prime stages plus extra Super Admin stages. Extra rows start with an empty mapped process list. */
+export function planStagesWithExtras(stages = [], extraNos = []) {
+  const base = Array.isArray(stages) ? stages : [];
+  const have = new Set(base.map((s) => Number(s?.stage_no)));
+  const extras = (Array.isArray(extraNos) ? extraNos : [])
+    .map(Number)
+    .filter((n) => n > 0 && !have.has(n))
+    .map((stage_no) => ({ stage_no, processes: [], extra: true }));
+  return [...base, ...extras].sort((a, b) => (Number(a.stage_no) || 0) - (Number(b.stage_no) || 0));
+}
+
+/** Keep a saved extra stage selectable when the editor is not Super Admin. */
+export function fillExtraStagesFromPlan(stages = [], plan = []) {
+  return (Array.isArray(stages) ? stages : []).map((stage) => {
+    if (!stage?.extra) return stage;
+    const step = (Array.isArray(plan) ? plan : []).find((s) => Number(s?.stage_no) === Number(stage.stage_no));
+    if (!step?.process_id) return stage;
+    const machines = Array.isArray(step.machines) ? step.machines : [];
+    const rmItems = Array.isArray(step.rm_items) ? step.rm_items : [];
+    return {
+      ...stage,
+      processes: [{
+        process_id: step.process_id,
+        process_name: step.process_name,
+        machines,
+        rm_items: rmItems,
+        rm_wire: step.rm_wire === true || rmItems.length > 0,
+        tooling: step.tooling === true,
+        inhouse: machines.length > 0,
+      }],
+    };
+  });
+}

@@ -244,18 +244,25 @@ export function collectProcessOptions(cards = [], masterOptions = [], machines =
 
 /** Approved (+ active) processes for Planning filters — not limited to open JCs. */
 export async function loadProcessFilterOptions(moduleName = PLANNING_MODULE) {
-  const res = await processMasterService.getViews({
-    ...viewPerms(moduleName),
-    page: 1,
-    limit: 1000,
-    filters: { approved: true },
-  });
-  return (res?.data || [])
+  const [res, linkedRes] = await Promise.all([
+    processMasterService.getViews({
+      ...viewPerms(moduleName),
+      page: 1,
+      limit: 1000,
+      filters: { approved: true },
+    }),
+    processMasterService.getViews({ ...viewPerms(moduleName), machine_linked: true }).catch(() => null),
+  ]);
+  /** Processes connected to an active machine (pending ones included). */
+  const linked = (linkedRes?.data || []).filter((p) => p.machine_linked === true);
+  const linkedIds = new Set(linked.map((p) => String(p.proccode)));
+  const unlinked = (res?.data || []).filter((p) => !linkedIds.has(String(p.proccode ?? p.id)));
+  return [...unlinked, ...linked]
     .map((p) => {
       const id = p.proccode ?? p.id;
       const label = String(p.procname || p.label || p.path_label || "").trim();
       if (id == null || !label) return null;
-      return { label, value: String(id) };
+      return { label, value: String(id), machineLinked: linkedIds.has(String(id)) };
     })
     .filter(Boolean);
 }
@@ -282,11 +289,14 @@ export function cardMatchesMachineFilter(card, machineIds = []) {
   return ids.has(String(card.machine_id));
 }
 
-/** Machines linked to selected processes (from cards' process_plan). */
-export function machineIdsForProcesses(cards = [], processIds = []) {
+/** Machines linked to selected processes: every machine of the process (idle too) + cards' process_plan. */
+export function machineIdsForProcesses(cards = [], processIds = [], machines = []) {
   if (!processIds.length || (processIds.length === 1 && processIds[0] === "__none__")) return null;
   const want = new Set(processIds.map(String));
   const out = new Set();
+  for (const m of machines) {
+    if (m?.processId != null && want.has(String(m.processId))) out.add(String(m.id));
+  }
   for (const card of cards) {
     const plan = Array.isArray(card?.process_plan) ? card.process_plan : [];
     for (const stage of plan) {
@@ -1600,11 +1610,6 @@ async function loadMachines(moduleName = PLANNING_MODULE) {
     .filter((m) => m.id);
 }
 
-/**
- * Machines allowed for board DnD = Maintain JC picks for this process only.
- * Do NOT union all Machine Master machines of the process — that lets a card
- * move e.g. H-3 → H-1 and hours/shifts recalculate with the wrong rates.
- */
 /** Plan stage of this card: same process, and the card's own stage when it has one (a process may repeat in another stage). */
 function isCardStage(card, stage) {
   if (Number(stage?.process_id) !== Number(card?.processId)) return false;
@@ -1612,11 +1617,25 @@ function isCardStage(card, stage) {
   return !(stageNo > 0) || Number(stage?.stage_no) === stageNo;
 }
 
+/**
+ * Machines allowed for board DnD = Product Master machines of this item's stage + process.
+ * Do NOT union all Machine Master machines of the process — that lets a card
+ * move e.g. H-3 → H-1 and hours/shifts recalculate with the wrong rates.
+ */
 export function allowedMachineIdsForCard(card, machines = []) {
   const processId = Number(card?.processId);
   if (!Number.isFinite(processId) || processId <= 0) return new Set();
   const ids = new Set();
   const plan = Array.isArray(card?.process_plan) ? card.process_plan : [];
+  const own = plan.find((s) => isCardStage(card, s));
+  if (own?.move_machines?.length) {
+    const current = card.machine_id == null ? null : String(card.machine_id);
+    /** A split card of this JC already holds these machines (backend rejects duplicates). */
+    const taken = new Set((own.machines || []).map((m) => String(m.machine_id)));
+    if (current) ids.add(current);
+    for (const id of own.move_machines.map(String)) if (!taken.has(id)) ids.add(id);
+    return ids;
+  }
   for (const stage of plan) {
     if (!isCardStage(card, stage)) continue;
     for (const m of stage?.machines || []) {

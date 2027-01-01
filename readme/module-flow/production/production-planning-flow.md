@@ -41,7 +41,7 @@ Users with type/role `super_admin` receive full module access through `useCanAcc
 |------------|-------|---------------------|------------|--------------------------------------|
 | **view** | Open page; see cards and columns | See calendar grid | See table | See pending list / Register |
 | **add** | Start, Hold request, Extend request (first open card only) | Occupy manpower; waste “+ next JC” | — | Create request; **Edit** pending (with edit/authorize) |
-| **edit** | Drag reorder; move machine (same process) | Open occupied cell; update operators (today / future) | Edit line where allowed | **Edit** pending hours / remark |
+| **edit** | Drag reorder; move machine (Product Master machines) | Open occupied cell; update operators (today / future) | Edit line where allowed | **Edit** pending hours / remark |
 | **delete** | — | Clear cell (×) today / future | — | **Delete** pending request (Register) |
 | **authorize** | — | — | — | **Accept / Reject** Hold and Extend (Pending + Register) |
 | **super_admin** | **Complete** (+ all of the above) | Past MP mutate | — | Same as authorize + full |
@@ -101,7 +101,7 @@ Order of checks:
 |----------------------------------|-----------|
 | **view** | See Board / Calendar / Table for those machines |
 | **add** | Start, Hold request, Extend request, occupy manpower (first open card, stage gates) |
-| **edit** | Drag reorder, move machine (same process), update operators (today / future) |
+| **edit** | Drag reorder, move machine (Product Master machines), update operators (today / future) |
 | **delete** | Clear calendar cell × (today / future; past only if super_admin) |
 | **authorize** | **Accept / Reject** Hold and Extend (Pending + Register) |
 | **super_admin** | **Complete** + full actions |

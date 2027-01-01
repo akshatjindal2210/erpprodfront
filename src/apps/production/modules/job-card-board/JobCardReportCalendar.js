@@ -244,7 +244,7 @@ export function buildProcessMachineRows(
   /** Scoped master list from board/calendar load — do not re-add machines only seen in process_plan. */
   const allowedMacIds = new Set((machines || []).map((m) => String(m.id)).filter((id) => id && id !== "undefined" && id !== "null"));
   const allowScopedMachine = (mid) => {
-    if (mid == null || mid === "" || mid === UNASSIGNED) return true;
+    if (mid == null || mid === "" || mid === UNASSIGNED) return false;
     return allowedMacIds.has(String(mid));
   };
   /** Name map: Process Master / Machine Master (BE process_name). Empty JC names do not overwrite. */
@@ -259,7 +259,7 @@ export function buildProcessMachineRows(
     if (!machineIds.length || isFilterNone(machineIds)) return [];
     return machineIds.map((raw) => {
       const mid = String(raw);
-      if (mid === UNASSIGNED) return { id: null, name: "Unassigned", code: "" };
+      if (mid === UNASSIGNED) return null;
       if (!allowScopedMachine(mid)) return null;
       const m = machines.find((x) => String(x.id) === mid);
       return {
@@ -330,19 +330,18 @@ export function buildProcessMachineRows(
 
       // Chip + count only on the home process (scheduled machine's stage).
       if (String(p.processId || 0) !== String(homePid)) continue;
+      if (card.machine_id == null || card.machine_id === "") continue;
       group.cardCount += 1;
-      const mid = card.machine_id == null ? UNASSIGNED : String(card.machine_id);
+      const mid = String(card.machine_id);
       if (!allowScopedMachine(mid)) continue;
       if (!allowMachineKey(mid, machineIds)) continue;
       addMachineToGroup(
         group,
-        card.machine_id == null
-          ? { id: null, name: "Unassigned", code: "" }
-          : {
-              id: card.machine_id,
-              name: card.machine || macName.get(mid),
-              code: macCode.get(mid),
-            },
+        {
+          id: card.machine_id,
+          name: card.machine || macName.get(mid),
+          code: macCode.get(mid),
+        },
         macName,
         macCode
       );

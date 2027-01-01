@@ -1,8 +1,12 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
+import { useSelector } from "react-redux";
 import { UserCheck } from "lucide-react";
 import { masterService } from "@/apps/ims/lib/services/master";
+import { selectUser, selectRole } from "@/platform/store/slices/authSlice";
+import { isSalesDepartmentUser, scheduleCrmMatchesUser } from "@/apps/ims/modules/schedule-planning/schedulePlanStatus";
+import { canViewAllSalesContacts } from "@/apps/crm/lib/utils/crmSpecialPermissions";
 import { useViewMode } from "@/platform/hooks/list/useViewMode";
 import DataTable from "@/ui/primitives/DataTable";
 import ListPageExportToggle from "@/ui/common/list/ListPageExportToggle";
@@ -11,6 +15,7 @@ import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPag
 import GlobalDetailModal from "@/ui/common/modals/GlobalDetailModal";
 import ListPageFilterStrip from "@/ui/common/list/ListPageFilterStrip";
 import ListPageSearchField from "@/ui/common/list/ListPageSearchField";
+import DateRangeFilter from "@/ui/common/date/DateRangeFilter";
 import { MasterDetailBody, MasterDetailHero, MasterDetailSection } from "./MasterDetailLayout";
 import { IMS_LIST_PAGE_SHELL } from "@/ui/common/list/listPageShellClasses";
 import { useMasterClientList } from "@/apps/ims/lib/helpers/useMasterClientList";
@@ -19,16 +24,84 @@ import { MasterRefreshButton } from "@/apps/ims/lib/helpers/masterListUi";
 import { imsSelectionLabel } from "@/apps/ims/lib/imsSelectionLabel";
 import { CUSTOMER_MASTER_HEADERS, CUSTOMER_CARD_CONFIG, customerRowKey, customerSearchParts } from "./masterColumns";
 
-export default function CustomerLedgerPage() {
+function isAdminRole(role) {
+  const value = String(role || "").toLowerCase().trim();
+  return value === "admin";
+}
+
+function isSuperAdminRole(role) {
+  const value = String(role || "").toLowerCase().trim();
+  return value === "super_admin" || value === "super admin";
+}
+
+function userSalesMatchKeys(user) {
+  return [user?.name, user?.username, user?.display_name]
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean);
+}
+
+const CRM_FILTER_WIDTH = "md:min-w-[11rem] md:max-w-[13rem]";
+
+function crmKey(name) {
+  return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function crmIncludesChecked(includes, id) {
+  if (!includes || typeof includes !== "object" || Object.keys(includes).length === 0) return true;
+  if (includes[id] !== undefined) return includes[id] !== false;
+  return false;
+}
+
+function filterRowsByCrmIncludes(rows, includes) {
+  const list = rows || [];
+  const keys = [...new Set(list.map((row) => crmKey(row?.spname)).filter(Boolean))];
+  if (!keys.length) return list;
+  const allowed = keys.filter((id) => crmIncludesChecked(includes, id));
+  if (allowed.length === keys.length) return list;
+  if (!allowed.length) return [];
+  const allowedSet = new Set(allowed);
+  return list.filter((row) => allowedSet.has(crmKey(row?.spname)));
+}
+
+export default function CustomerLedgerPage({
+  loadLedgers,
+  getHeaders,
+  getCardConfig,
+  getSearchParts,
+  searchAllFields = true,
+  searchPlaceholder = "Customer Name",
+  onRowDoubleClick,
+  showCrmFilter = false,
+  ownCrmOnly,
+} = {}) {
+  const currentUser = useSelector(selectUser);
+  const role = useSelector(selectRole);
   const [viewMode, handleViewMode] = useViewMode();
   const [isModalOpen, setIsModalOpen] = useState(false);
-
+  const [crmFilter, setCrmFilter] = useState({});
   const loadData = useCallback(async () => {
-    const body = await masterService.getLedgers();
+    const body = await (loadLedgers || masterService.getLedgers)();
     return body.data ?? [];
-  }, []);
+  }, [loadLedgers]);
+
+  const preFilter = useCallback((rows) => {
+    let data = rows || [];
+    const salesScoped = showCrmFilter
+      ? !canViewAllSalesContacts(currentUser, role, data.map((row) => row?.spname))
+      : typeof ownCrmOnly === "boolean"
+        ? ownCrmOnly
+        : isSalesDepartmentUser(currentUser) && !isSuperAdminRole(role) && !isAdminRole(role);
+    if (salesScoped) {
+      const keys = userSalesMatchKeys(currentUser);
+      if (!keys.length) return [];
+      data = data.filter((row) => keys.some((key) => scheduleCrmMatchesUser(row?.spname, key)));
+    }
+    if (showCrmFilter && !salesScoped) data = filterRowsByCrmIncludes(data, crmFilter);
+    return data;
+  }, [showCrmFilter, ownCrmOnly, currentUser, role, crmFilter]);
 
   const {
+    allData,
     loading,
     reload,
     tempSearch,
@@ -46,14 +119,37 @@ export default function CustomerLedgerPage() {
   } = useMasterClientList({
     loadData,
     errorMessage: "Failed to load customers",
-    getSearchParts: customerSearchParts,
+    getSearchParts: getSearchParts || customerSearchParts,
+    searchAllFields,
     getRowKey: customerRowKey,
+    preFilter,
   });
+
+  const tableHeaders = typeof getHeaders === "function" ? getHeaders(allData) : CUSTOMER_MASTER_HEADERS;
+  const cardConfig = typeof getCardConfig === "function" ? getCardConfig(allData) : CUSTOMER_CARD_CONFIG;
+  const crmOptions = useMemo(() => {
+    const byKey = new Map();
+    for (const row of allData || []) {
+      const name = String(row?.spname || "").trim();
+      const key = crmKey(name);
+      if (!key || byKey.has(key)) continue;
+      byKey.set(key, name);
+    }
+    return [...byKey.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([value, label]) => ({ label, value }));
+  }, [allData]);
+  const salesScoped = showCrmFilter
+    ? !canViewAllSalesContacts(currentUser, role, (allData || []).map((row) => row?.spname))
+    : typeof ownCrmOnly === "boolean"
+      ? ownCrmOnly
+      : isSalesDepartmentUser(currentUser) && !isSuperAdminRole(role) && !isAdminRole(role);
+  const crmFilterOn = showCrmFilter && !salesScoped && !loading;
 
   const { exporting, handleExport, exportDisabled } = useListPageExport({
     moduleName: "Customer Master",
     rows: filteredData,
-    headers: CUSTOMER_MASTER_HEADERS,
+    headers: tableHeaders,
   });
 
   return (
@@ -76,20 +172,54 @@ export default function CustomerLedgerPage() {
         </ListPageToolbar>
 
         <ListPageFilterStrip className="space-y-2">
-          <ListPageSearchField
-            label="Customer search"
-            placeholder="Customer Name"
-            value={tempSearch}
-            onChange={(v) => {
-              setTempSearch(v);
-              resetDisplayLimit();
-            }}
-          />
+          {crmFilterOn ? (
+            <DateRangeFilter
+              showDate={false}
+              extraFilters={[{
+                type: "checkboxGroup",
+                label: "CRM",
+                key: "crm",
+                value: crmFilter,
+                options: crmOptions,
+                variant: "quick",
+                allLabel: "All CRM",
+                searchable: false,
+                className: CRM_FILTER_WIDTH,
+              }]}
+              onApply={(data) => {
+                if (data.crm && typeof data.crm === "object") setCrmFilter(data.crm);
+                resetDisplayLimit();
+              }}
+              onReset={() => {
+                setTempSearch("");
+                setCrmFilter({});
+                resetDisplayLimit();
+              }}
+              searchValue={tempSearch}
+              onSearchChange={(v) => {
+                setTempSearch(v);
+                resetDisplayLimit();
+              }}
+              searchPlaceholder={searchPlaceholder}
+              searchLabel="Customer search"
+              showSearchButton={false}
+            />
+          ) : (
+            <ListPageSearchField
+              label="Customer search"
+              placeholder={searchPlaceholder}
+              value={tempSearch}
+              onChange={(v) => {
+                setTempSearch(v);
+                resetDisplayLimit();
+              }}
+            />
+          )}
         </ListPageFilterStrip>
 
         <div className="flex-1 min-h-0 h-0 relative bg-white flex flex-col overflow-hidden isolate z-0">
           <DataTable
-            headers={CUSTOMER_MASTER_HEADERS}
+            headers={tableHeaders}
             data={items}
             loading={loading}
             viewMode={viewMode}
@@ -105,7 +235,8 @@ export default function CustomerLedgerPage() {
             onLoadMore={handleLoadMore}
             hasMore={items.length < totalItems}
             totalItems={totalItems}
-            cardConfig={CUSTOMER_CARD_CONFIG}
+            cardConfig={cardConfig}
+            onRowDoubleClick={onRowDoubleClick}
           />
         </div>
 

@@ -23,11 +23,13 @@ export const entryService = {
   getInputSettings: () => api(ENDPOINTS.ENTRY.INPUT_SETTINGS, { method: "POST", body: {} }),
   getBinOptions: ({ jc, machine, role, run_proc, run_stage, search, limit } = {}) =>
     api(ENDPOINTS.ENTRY.BIN_OPTIONS, { method: "POST", body: { jc, machine, role, run_proc, run_stage, search, limit } }),
+  getCoilOptions: (body) => api(ENDPOINTS.ENTRY.COIL_OPTIONS, { method: "POST", body }),
+  scanCoil: (body) => api(ENDPOINTS.ENTRY.COIL_SCAN, { method: "POST", body }),
   getBins: (docno) => api(ENDPOINTS.ENTRY.BINS, { method: "POST", body: { docno } }),
   getI4Qty: ({ mac, name, start, end } = {}) => api(ENDPOINTS.ENTRY.I4QTY, { method: "POST", body: { mac: mac || name, start, end } }),
   approve: (docno) => api(ENDPOINTS.ENTRY.APPROVE, { method: "POST", body: { docno } }),
   getRouteCard: (jcId, { docno } = {}) => {
-    const id = encodeURIComponent(jcId);
+    const id = encodeURIComponent(jcId || "-");
     const q = Number(docno) > 0 ? `?docno=${Number(docno)}` : "";
     return api(`${ENDPOINTS.ENTRY.ROUTE_CARD}/${id}${q}`, { method: "GET" });
   },
@@ -35,6 +37,4 @@ export const entryService = {
   getRootCardOptions: (body = {}) => api(ENDPOINTS.ENTRY.ROUTE_CARD_OPTIONS, { method: "POST", body }),
   getRootCardContext: (body) => api(ENDPOINTS.ENTRY.ROUTE_CARD_CONTEXT, { method: "POST", body }),
   createRootCard: (body) => api(ENDPOINTS.ENTRY.ROUTE_CARD_CREATE, { method: "POST", body }),
-  getRootCardCoils: (body) => api(ENDPOINTS.ENTRY.ROUTE_CARD_COILS, { method: "POST", body }),
-  scanRootCardCoil: (body) => api(ENDPOINTS.ENTRY.ROUTE_CARD_COIL_SCAN, { method: "POST", body }),
 };

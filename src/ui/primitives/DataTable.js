@@ -255,7 +255,7 @@ export default function DataTable({
   enableCellSelection = true,
   /** When true, automatically focus/select the first row if none is selected. */
   autoFocusFirstRow = false,
-  /** Optional per-row class for status tint on table rows. */
+  /** Optional per-row class for status tint on table rows and cards. */
   getRowClassName,
   /** When set with renderExpandedRow, inserts a full-width detail row under the matching row (table view only). */
   expandedRowId = null,
@@ -1742,6 +1742,7 @@ export default function DataTable({
                   .map(resolveCardSlot)
                   .filter(Boolean);
                 const isLastElement = data.length === rowIndex + 1;
+                const cardToneClass = opaqueStickyBgFromRowTone(getRowClassName?.(item, rowIndex) ?? "") || "";
 
                 return (
                   <div
@@ -1751,13 +1752,21 @@ export default function DataTable({
                       if (isLastElement) lastElementRef(el);
                     }}
                     onClick={rowClickable ? (e) => handleRowClickEvent(e, item, currentId) : undefined}
-                    className={`relative bg-white rounded-xl border transition-all duration-200 overflow-hidden ${rowClickable ? "cursor-pointer" : ""} ${isSelected ? "border-indigo-600 shadow-lg shadow-indigo-100 ring-[0.5px] ring-indigo-600" : "border-slate-200 hover:border-slate-300 hover:shadow-md"}`}
+                    onDoubleClick={
+                      typeof onRowDoubleClick === "function"
+                        ? (e) => {
+                            e.stopPropagation();
+                            onRowDoubleClick(item, currentId);
+                          }
+                        : undefined
+                    }
+                    className={`relative ${cardToneClass || "bg-white"} rounded-xl border transition-all duration-200 overflow-hidden ${rowClickable ? "cursor-pointer" : ""} ${isSelected ? "border-indigo-600 shadow-lg shadow-indigo-100 ring-[0.5px] ring-indigo-600" : "border-slate-200 hover:border-slate-300 hover:shadow-md"}`}
                   >
                     {isSelected && <div className="absolute top-0 left-0 right-0 h-[3px] bg-indigo-600" />}
                     <div className="p-4">
                       <div className="flex justify-between items-start gap-2 mb-3 min-w-0">
                         <div
-                          className="min-w-0 flex-1 text-sm font-black text-slate-800 uppercase whitespace-normal break-words leading-snug [&_*]:whitespace-normal [&_*]:break-words"
+                          className={`min-w-0 flex-1 text-sm font-black text-slate-800 ${cardConfig.titleClassName ?? "uppercase"} whitespace-normal break-words leading-snug [&_*]:whitespace-normal [&_*]:break-words`}
                           role="heading"
                           aria-level={3}
                         >
@@ -1803,10 +1812,18 @@ export default function DataTable({
                         {detailSlots.map((slot, idx) => {
                           const headerConfig = slot.kind === "header" ? slot.h[3] || {} : {};
                           const detailFullWidth = Boolean(headerConfig.cardDetailFullWidth);
+                          const detailKey = slot.kind === "header" ? slot.h[1] : slot.key;
+                          const detailValue = item?.[detailKey];
+                          const detailEmpty =
+                            detailValue === undefined ||
+                            detailValue === null ||
+                            (typeof detailValue === "string" && detailValue.trim() === "");
+                          if (cardConfig.hideEmptyDetails && detailEmpty) return null;
                           const detailLabel =
-                            slot.kind === "header"
+                            cardConfig.detailLabels?.[detailKey] ||
+                            (slot.kind === "header"
                               ? headerConfig.cardLabel || slot.h[0]
-                              : fieldLabelFromKey(slot.key);
+                              : fieldLabelFromKey(slot.key));
 
                           return (
                           <div

@@ -10,6 +10,7 @@ export const PUSH_APP_BRAND = {
   purchase: { label: "Purchase", icon: APP_ICONS.purchase, badge: APP_ICONS.purchase, defaultUrl: "/purchase/dashboard" },
   production: { label: "Production", icon: APP_ICONS.production, badge: APP_ICONS.production, defaultUrl: "/production/dashboard" },
   engineering: { label: "Engineering", icon: APP_ICONS.engineering, badge: APP_ICONS.engineering, defaultUrl: "/engineering/dashboard" },
+  crm: { label: "CRM", icon: APP_ICONS.crm, badge: APP_ICONS.crm, defaultUrl: "/crm/dashboard" },
   core: { label: "Admin Console", icon: APP_ICONS.core, badge: APP_ICONS.core, defaultUrl: "/settings" },
   settings: { label: "Admin Console", icon: APP_ICONS.settings, badge: APP_ICONS.settings, defaultUrl: "/settings" },
   home: { label: "Home", icon: APP_ICONS.home, badge: APP_ICONS.home, defaultUrl: "/home" },

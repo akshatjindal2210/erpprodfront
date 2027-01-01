@@ -21,17 +21,17 @@ import { MasterRefreshButton } from "@/apps/ims/lib/helpers/masterListUi";
 import { imsSelectionLabel } from "@/apps/ims/lib/imsSelectionLabel";
 import { PARTY_RATE_HEADERS, PARTY_RATE_CARD_CONFIG, partyRateRowKey, partyRateSearchParts, sortPartyList, sortItemOptionList, buildUniqueParties, buildUniqueItemOptions, filterPartyRateRows, attachPartyRateRowIds } from "./masterColumns";
 
-export default function PartyRateMasterPage() {
+export default function PartyRateMasterPage({ loadPartyRates } = {}) {
   const [viewMode, handleViewMode] = useViewMode();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [filterAccCode, setFilterAccCode] = useState(null);
   const [filterItemdcode, setFilterItemdcode] = useState(null);
 
   const loadData = useCallback(async () => {
-    const body = await masterService.getPartyRates();
+    const body = await (loadPartyRates || masterService.getPartyRates)();
     const list = body.data ?? [];
     return attachPartyRateRowIds(Array.isArray(list) ? list : []);
-  }, []);
+  }, [loadPartyRates]);
 
   const preFilter = useCallback(
     (rows) => filterPartyRateRows(rows, { accCode: filterAccCode, itemDcode: filterItemdcode }),

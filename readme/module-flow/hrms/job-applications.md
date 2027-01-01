@@ -4,7 +4,7 @@ Candidates of a job: apply → shortlist → interview rounds + feedback → sel
 
 |            |                                                                 |
 |------------|-----------------------------------------------------------------|
-| UI         | `/hrms/dashboard/job-applications` · job page `?job=<docno>&app=<docno>` · public `/careers/<Job No>` |
+| UI         | `/hrms/dashboard/job-applications` · job page `?job=<docno>&app=<docno>` · ERP preview `/careers/<Job No>` |
 | API        | `POST /api/hrms/job-applications/…` · chat `job-openings/jobs/chat/…` |
 | Permission | `hrms_job_application` (chat also needs `hrms_job_opening` view) |
 | FE         | `recruitment/ApplicationsPage.js` (list) · `ApplicationDrawer.js` (candidate, interviews, feedback) · `JobDetailPage.js` (candidate panel + chat) |
@@ -33,6 +33,7 @@ Job closed → only Reject. All positions filled → the job closes.
 | Give feedback | The round's interviewer **or** edit |
 | Change saved feedback | edit (last round only) |
 | Delete (with reason) | delete |
+| Sync Website | edit | Pull waiting website applications into the ERP, then delete them from Hostinger. Flow: [careers-website.md](./careers-website.md) |
 | Candidate chat | Job Openings view + Job Applications view |
 
 ## Feedback

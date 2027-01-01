@@ -58,6 +58,14 @@ export const HRMS_SPECIAL_PERMS = [
   },
 ];
 
+export const CRM_SPECIAL_PERMS = [
+  {
+    key: "all_sales_contacts",
+    label: "All Sales Contacts",
+    desc: "Show contacts and customers of every salesperson. Off: sales users and CRM persons see only their own CRM person. Other users, super admin, and admin see all.",
+  },
+];
+
 export const PRODUCTION_SPECIAL_PERMS = [
   {
     key: "jc_create_duplicate",

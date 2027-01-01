@@ -12,6 +12,7 @@ export const APP_ICONS = {
   purchase: "/push-icons/purchase.svg",
   production: "/push-icons/production.svg",
   engineering: "/push-icons/engineering.svg",
+  crm: "/push-icons/crm.svg",
   settings: "/push-icons/settings.svg",
   core: "/push-icons/core.svg",
 };
@@ -26,6 +27,7 @@ export const PWA_SHORTCUTS = [
   { id: "purchase", name: "Purchase", shortName: "Purchase", url: "/purchase/dashboard" },
   { id: "production", name: "Production", shortName: "Production", url: "/production/dashboard" },
   { id: "engineering", name: "Engineering", shortName: "Engineering", url: "/engineering/dashboard" },
+  { id: "crm", name: "CRM", shortName: "CRM", url: "/crm/dashboard" },
   { id: "settings", name: "Admin Console", shortName: "Admin", url: "/settings" },
 ];
 

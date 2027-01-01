@@ -12,6 +12,7 @@ import { HRMS_NAV_REGISTRY } from "@/apps/hrms/lib/config/navRegistry";
 import { PURCHASE_NAV_REGISTRY } from "@/apps/purchase/lib/config/navRegistry";
 import { PRODUCTION_NAV_REGISTRY } from "@/apps/production/lib/config/navRegistry";
 import { ENGINEERING_NAV_REGISTRY } from "@/apps/engineering/lib/config/navRegistry";
+import { CRM_NAV_REGISTRY } from "@/apps/crm/lib/config/navRegistry";
 import { ROUTES } from "@/config/routes";
 import { useAppLogout } from "@/platform/hooks/auth/useLogout";
 import { THEME_CONFIG } from "@/config/theme";
@@ -74,6 +75,7 @@ export default function PermissionGuard({ children }) {
     collectFromRegistry(PURCHASE_NAV_REGISTRY);
     collectFromRegistry(PRODUCTION_NAV_REGISTRY);
     collectFromRegistry(ENGINEERING_NAV_REGISTRY);
+    collectFromRegistry(CRM_NAV_REGISTRY);
     return list;
   }, [hasPermissionOnly, canSeeNavItem]);
 
@@ -112,6 +114,35 @@ export default function PermissionGuard({ children }) {
     resolveModule(PURCHASE_NAV_REGISTRY);
     resolveModule(PRODUCTION_NAV_REGISTRY);
     resolveModule(ENGINEERING_NAV_REGISTRY);
+    resolveModule(CRM_NAV_REGISTRY);
+
+    if (!matchedRoute) {
+      let bestPrefixLen = -1;
+      const resolvePrefix = (registry) => {
+        registry.forEach((item) => {
+          const consider = (entry) => {
+            if (!entry?.href || !entry.module) return;
+            const href = normalizePath(entry.href);
+            if (currentPath.startsWith(`${href}/`) && href.length > bestPrefixLen) {
+              bestPrefixLen = href.length;
+              currentModule = entry.module;
+              requiredRoles = entry.roles;
+              matchedRoute = true;
+            }
+          };
+          consider(item);
+          item.subItems?.forEach(consider);
+        });
+      };
+      resolvePrefix(NAV_REGISTRY);
+      resolvePrefix(SETTINGS_NAV_REGISTRY);
+      resolvePrefix(RM_STORE_NAV_REGISTRY);
+      resolvePrefix(HRMS_NAV_REGISTRY);
+      resolvePrefix(PURCHASE_NAV_REGISTRY);
+      resolvePrefix(PRODUCTION_NAV_REGISTRY);
+      resolvePrefix(ENGINEERING_NAV_REGISTRY);
+      resolvePrefix(CRM_NAV_REGISTRY);
+    }
 
     if (currentPath === "/") {
       return { authorized: false, noAccessAtAll: false };
@@ -153,6 +184,7 @@ export default function PermissionGuard({ children }) {
       currentPath === "/purchase/dashboard" ||
       currentPath === "/production/dashboard" ||
       currentPath === "/engineering/dashboard" ||
+      currentPath === "/crm/dashboard" ||
       currentPath === "/task/dashboard" ||
       currentPath === "/settings" ||
       currentPath === normalizePath(ROUTES.SETTINGS_DASHBOARD) ||

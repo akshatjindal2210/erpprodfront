@@ -463,17 +463,18 @@ function CollapsibleInventoryItemBoxes({
 }
 
 function CollapsibleQcHoldBoxes({ hold, boxes = [], scannedCount = 0, packingAreaBoxCount = 0 }) {
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    setOpen(false);
-  }, [hold?.hold_id]);
+  const [open, setOpen] = useState(true);
+  const [view, setView] = useState("location");
 
   if (!hold) return null;
 
   const item = hold.item_code || hold.item_dcode || "—";
-  const { full, loose, total } = countQcHoldBoxKinds(boxes);
+  const scanBoxes = (boxes || []).filter((b) => b?.is_needs_scan !== false && !b?.is_released);
+  const { full, loose, total } = countQcHoldBoxKinds(scanBoxes);
   const scanTotal = total || Number(hold.store_box_count) || 0;
+  const scannedSet = new Set(
+    scanBoxes.filter((b) => b.is_scanned).map((b) => String(b.box_no_uid || ""))
+  );
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
@@ -512,15 +513,6 @@ function CollapsibleQcHoldBoxes({ hold, boxes = [], scannedCount = 0, packingAre
               </span>
             </>
           ) : null}
-          {packingAreaBoxCount > 0 ? (
-            <>
-              <span className="text-slate-300 hidden sm:inline">·</span>
-              <span className="text-[9px] font-semibold text-indigo-500 uppercase tracking-wide">QC area:</span>
-              <span className="font-bold text-indigo-700 tabular-nums" title="Already in packing / QC area — no scan needed">
-                {packingAreaBoxCount} auto
-              </span>
-            </>
-          ) : null}
         </span>
         <span
           className={`shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase border rounded ${
@@ -538,33 +530,31 @@ function CollapsibleQcHoldBoxes({ hold, boxes = [], scannedCount = 0, packingAre
       </button>
 
       {open ? (
-        <div className="px-2 pb-2 pt-1.5 max-h-[min(28dvh,220px)] overflow-y-auto custom-scrollbar">
-          {boxes.length ? (
-            <div className="flex flex-wrap gap-1">
-              {boxes.map((box) => (
-                <div
-                  key={box.box_no_uid}
-                  className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border flex items-center gap-1 max-w-full ${
-                    box.is_scanned
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : box.is_released
-                        ? "bg-slate-50 text-slate-500 border-slate-200"
-                        : "bg-white text-slate-700 border-slate-200"
-                  }`}
-                >
-                  <BoxKindBadge isLoose={box.is_loose} size="sm" />
-                  {box.is_scanned ? <CheckCircle2 size={10} className="shrink-0" aria-hidden /> : null}
-                  <span className="truncate">{box.box_no_uid}</span>
-                  {box.location_no ? (
-                    <span className="text-[7px] font-sans font-semibold text-indigo-600 uppercase shrink-0">
-                      @ {box.location_no}
-                    </span>
-                  ) : null}
+        <div className="bg-slate-50/40 max-h-[min(42dvh,340px)] overflow-y-auto custom-scrollbar">
+          {scanBoxes.length ? (
+            <div>
+              <div className="sticky top-0 z-[1] flex items-center gap-2 px-3 py-1.5 bg-slate-50/95 border-b border-slate-100 backdrop-blur-sm">
+                <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5" role="tablist" aria-label="QC hold box view">
+                  {INVENTORY_VIEWS.map((v) => (
+                    <button
+                      key={v.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={view === v.value}
+                      onClick={() => setView(v.value)}
+                      className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wide transition-colors ${
+                        view === v.value ? "bg-indigo-600 text-white" : "text-slate-500 hover:text-indigo-700"
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
                 </div>
-              ))}
+              </div>
+              <InventoryTabsView key={view} boxes={scanBoxes} scannedSet={scannedSet} by={view} />
             </div>
           ) : (
-            <p className="text-[10px] text-slate-400 italic px-0.5">
+            <p className="text-[10px] text-slate-400 italic px-3 py-3">
               {packingAreaBoxCount > 0
                 ? "All hold boxes are already in QC area — nothing to scan from store."
                 : "No in-store boxes on this hold."}
@@ -2368,6 +2358,7 @@ export default function OutEntryModal({ open, onClose, onSuccess, editData, mode
           <div className="space-y-3 animate-in fade-in duration-300">
             {isQcAreaMode && qcHoldDetails ? (
               <CollapsibleQcHoldBoxes
+                key={qcHoldDetails.hold_id}
                 hold={qcHoldDetails}
                 boxes={qcHoldBoxRows}
                 scannedCount={otherScannedCount}

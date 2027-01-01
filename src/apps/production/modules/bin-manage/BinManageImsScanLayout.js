@@ -35,6 +35,19 @@ const ACCENT = {
     cam: "bg-emerald-600 border-emerald-700 text-white",
     chip: "text-emerald-700",
   },
+  assign: {
+    hero: "border-sky-200 bg-sky-50/80",
+    icon: "bg-sky-600",
+    title: "text-sky-900",
+    sub: "text-sky-800/80",
+    slot: "border-sky-300 bg-white",
+    slotLabel: "text-sky-800",
+    slotTag: "text-sky-700",
+    scanIcon: "text-sky-400",
+    focus: "focus:ring-sky-500/20 focus:border-sky-500",
+    cam: "bg-sky-600 border-sky-700 text-white",
+    chip: "text-sky-700",
+  },
   transfer: {
     hero: "border-indigo-200 bg-indigo-50/80",
     icon: "bg-indigo-600",
@@ -100,6 +113,7 @@ function SlotCard({ label, Icon, state, value, meta, emptyText, onClear, saving,
  */
 export default function BinManageImsScanLayout({
   action,
+  transferTo = null,
   hero,
   scanning,
   saving,
@@ -112,7 +126,10 @@ export default function BinManageImsScanLayout({
   fromLive,
   setFromLive,
   setScanWhich,
-  transferMode,
+  splitMode,
+  setSplitMode,
+  binCount,
+  setBinCount,
   qty,
   setQty,
   addTransferLine,
@@ -138,7 +155,13 @@ export default function BinManageImsScanLayout({
   const accent = ACCENT[action] || (action === "complete" ? ACCENT.relieve : ACCENT.transfer);
   const HeroIcon = hero.Icon || Package;
   const busy = scanning || saving;
-  const queueTitle = action === "location" || action === "transfer" ? `Linked (${lines.length})` : `Queued (${lines.length})`;
+  const binNeed = Number(binCount) || 0;
+  const binsReady = action === "transfer" && transferTo !== "root" && Number(fromLive?.qty) > 0 && binNeed > 0 && lines.length === binNeed;
+  const queueTitle = action === "transfer" && transferTo !== "root" && binNeed > 0
+    ? `Bins (${lines.length} / ${binNeed})`
+    : action === "assign" || action === "location" || action === "transfer"
+      ? `Linked (${lines.length})`
+      : `Queued (${lines.length})`;
 
   const removeLast = () => setLines((p) => p.slice(0, -1));
 
@@ -174,6 +197,30 @@ export default function BinManageImsScanLayout({
         />
       </div>
     );
+  } else if (action === "assign") {
+    slots = (
+      <div className="shrink-0 grid grid-cols-2 gap-2.5">
+        <SlotCard
+          label="Root Card"
+          Icon={Package}
+          state={fromLive?.id ? "done" : "active"}
+          value={fromLive?.code}
+          meta={binMeta(fromLive)}
+          emptyText="Scan Root Card without a bin"
+          saving={saving}
+          accent={accent}
+          onClear={() => setFromLive(null)}
+        />
+        <SlotCard
+          label="Bin"
+          Icon={Package}
+          state={fromLive?.id ? "active" : "waiting"}
+          emptyText={fromLive?.id ? `Scan empty bin for ${fromLive.code}` : "Scan Root Card first"}
+          saving={saving}
+          accent={accent}
+        />
+      </div>
+    );
   } else if (action === "transfer") {
     const fromDone = Boolean(fromLive?.id);
     const toDone = Boolean(binLive?.id);
@@ -191,20 +238,22 @@ export default function BinManageImsScanLayout({
           onClear={() => {
             setFromLive(null);
             setBinLive(null);
+            setLines([]);
             setScanWhich("from");
           }}
         />
         <SlotCard
-          label="To Root Card / Bin"
+          label={transferTo === "root" ? "To Root Card" : "To Bin"}
           Icon={Package}
-          state={toDone ? "done" : fromDone ? "active" : "waiting"}
-          value={binLive?.code}
-          meta={binMeta(binLive)}
-          emptyText={fromDone ? `Move ${fromLive.code} → scan Root Card or bin` : "Scan Root Card first"}
+          state={toDone || binsReady ? "done" : fromDone ? "active" : "waiting"}
+          value={binsReady ? `${binNeed} bins selected` : binLive?.code}
+          meta={binsReady ? null : binMeta(binLive)}
+          emptyText={fromDone ? (transferTo === "root" ? `From ${fromLive.code} → scan Root Card` : `From ${fromLive.code} → bin ${lines.length + 1} of ${binNeed || "?"}`) : "Scan Root Card first"}
           saving={saving}
           accent={accent}
           onClear={() => {
             setBinLive(null);
+            if (transferTo !== "root") setLines([]);
             setScanWhich("to");
           }}
         />
@@ -212,17 +261,17 @@ export default function BinManageImsScanLayout({
     );
   }
 
+  const usedQty = lines.reduce((s, L) => s + (Number(L.qty) || 0), 0);
+  const leftQty = Math.max(0, (Number(fromLive?.qty) || 0) - usedQty);
   const modeChip =
-    action === "transfer" && (transferMode === "partial" || transferMode === "full") ? (
-      <span
-        className={`ml-auto shrink-0 rounded-lg border border-white/60 bg-white px-2 py-1 text-[10px] font-black uppercase tracking-wide ${accent.chip}`}
-      >
-        {transferMode}
+    action === "transfer" && fromLive?.id ? (
+      <span className={`ml-auto shrink-0 rounded-lg border border-white/60 bg-white px-2 py-1 text-[10px] font-black uppercase tracking-wide ${accent.chip}`}>
+        Left {leftQty}
       </span>
     ) : null;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-3">
+    <div className="flex flex-col flex-1 min-h-0 gap-2">
       {/* Hero — what to scan now */}
       <div className={`shrink-0 rounded-xl border px-4 py-4 flex items-center gap-3 ${accent.hero}`}>
         <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-white shrink-0 ${accent.icon}`}>
@@ -236,6 +285,80 @@ export default function BinManageImsScanLayout({
       </div>
 
       {slots}
+
+      {action === "transfer" && fromLive?.id && Number(fromLive.qty) > 0 ? (
+        <div className="shrink-0 space-y-2">
+          {transferTo !== "root" ? (
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 ml-0.5 block">How many bins?</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={binCount}
+                onChange={(e) => setBinCount(e.target.value)}
+                className={`w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:ring-2 ${accent.focus}`}
+                placeholder="How many bins"
+              />
+              {binNeed > 0 ? <span className="block text-[11px] font-semibold text-slate-500">Selected {lines.length} of {binNeed} bins</span> : null}
+            </label>
+          ) : null}
+          {binsReady ? (
+            <div className="grid grid-cols-2 gap-2">
+              {["equal", "random"].map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setSplitMode(mode)}
+                  className={`h-10 rounded-xl border text-xs font-bold ${
+                    splitMode === mode ? "border-indigo-300 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600"
+                  }`}
+                >
+                  {mode === "equal" ? "Same qty" : "Different qty"}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {transferTo === "root" || (binsReady && splitMode === "equal") ? (
+            <div className="flex items-end gap-2">
+              <label className="flex-1 space-y-1.5">
+                <span className="text-xs font-medium text-slate-600 ml-0.5 block">{transferTo === "root" ? "Qty to move" : "Qty on each bin"}</span>
+                <input
+                  type="number"
+                  min="0"
+                  max={transferTo === "root" ? Number(fromLive.qty) : Math.floor((Number(fromLive.qty) || 0) / Math.max(1, binNeed))}
+                  step="1"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  className={`w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:ring-2 ${accent.focus}`}
+                  placeholder={transferTo === "root" ? "Qty for this Root Card" : "Same qty on each bin"}
+                />
+              </label>
+              {transferTo === "root" && binLive?.id ? (
+                <button
+                  type="button"
+                  onClick={addTransferLine}
+                  disabled={saving}
+                  className="h-11 px-4 shrink-0 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-bold uppercase text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
+                >
+                  Add
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {binsReady && splitMode === "equal" ? (
+            <p className="text-[11px] font-semibold text-slate-500">
+              {Number(qty) > 0
+                ? `${binNeed} bins × ${qty} = ${binNeed * Number(qty)}${binNeed * Number(qty) > Number(fromLive.qty) ? ` · only ${fromLive.qty} on this Root Card` : ` · left ${Math.max(0, Number(fromLive.qty) - binNeed * Number(qty))}`}`
+                : `Each bin will get the same qty. Total cannot be more than ${fromLive.qty}.`}
+            </p>
+          ) : null}
+          {binsReady && splitMode === "random" ? (
+            <p className="text-[11px] font-semibold text-slate-500">Type qty next to each bin. Total cannot be more than {fromLive.qty}.</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Scan field */}
       {showScanRow ? (
@@ -276,63 +399,27 @@ export default function BinManageImsScanLayout({
         onToggleTorch={toggleTorch}
       />
 
-      {action === "transfer" && transferMode === "partial" ? (
-        <div className="shrink-0 flex items-end gap-2">
-          <label className="flex-1 space-y-1.5">
-            <span className="text-xs font-medium text-slate-600 ml-0.5 block">Qty to move</span>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              className={`w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:ring-2 ${accent.focus}`}
-              placeholder="Enter qty"
-            />
-          </label>
-          {fromLive?.id && binLive?.id ? (
-            <button
-              type="button"
-              onClick={addTransferLine}
-              disabled={saving}
-              className="h-11 px-4 shrink-0 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-bold uppercase text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
-            >
-              Add pair
-            </button>
-          ) : null}
+      {action !== "transfer" ? (
+        <div className="shrink-0">
+          <FormTextarea
+            label="Remark (optional)"
+            rows={2}
+            value={remark}
+            onChange={(e) => setRemark(e.target.value)}
+            disabled={saving}
+            placeholder="Enter remark"
+          />
         </div>
       ) : null}
-
-      {action === "relieve" ? (
-        <label className="block space-y-1.5 shrink-0">
-          <span className="text-xs font-medium text-slate-600 ml-0.5 block">Qty (blank = all)</span>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            value={qty}
-            onChange={(e) => setQty(e.target.value)}
-            className={`w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:ring-2 ${accent.focus}`}
-            placeholder="Leave blank to relieve all"
-          />
-        </label>
-      ) : null}
-
-      <div className="shrink-0">
-        <FormTextarea
-          label="Remark (optional)"
-          rows={2}
-          value={remark}
-          onChange={(e) => setRemark(e.target.value)}
-          disabled={saving}
-          placeholder="Enter remark"
-        />
-      </div>
 
       {/* Queued / Linked — always visible like Manage Tray */}
       <div className="flex flex-col flex-1 min-h-[120px] border border-slate-200 rounded-xl overflow-hidden bg-white">
         <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50">
-          <p className="text-[10px] font-medium text-slate-500 uppercase">{queueTitle}</p>
+          <p className="text-[10px] font-medium text-slate-500 uppercase">
+            {action === "transfer" && transferTo !== "root" && binNeed > 0
+              ? `Selected bins ${lines.length} / ${binNeed}${usedQty > 0 ? ` · total ${usedQty}` : ""}`
+              : queueTitle}
+          </p>
           {lines.length > 0 && !saving ? (
             <button type="button" onClick={removeLast} className="text-[10px] font-semibold text-rose-500">
               Remove last
@@ -350,7 +437,9 @@ export default function BinManageImsScanLayout({
                 <Package size={22} className="mx-auto text-slate-200 mb-2" />
               )}
               <p className="text-[11px] text-slate-400">
-                {action === "handover"
+                {action === "assign"
+                  ? "No links yet — scan Root Card, then empty bin"
+                  : action === "handover"
                   ? "No Root Cards yet — scan Root Cards to hand over"
                   : action === "complete"
                   ? "No Root Cards yet — scan Root Cards to complete"
@@ -358,7 +447,9 @@ export default function BinManageImsScanLayout({
                   ? "No Root Cards yet — scan Root Cards to relieve"
                   : action === "location"
                     ? "No links yet — scan Root Card, then location"
-                    : "No moves yet — scan Root Card, then destination"}
+                    : transferTo === "root"
+                      ? "No move yet — scan Root Card, enter qty, then scan destination Root Card"
+                      : "No bins yet. Enter how many bins, then select that many empty bins."}
               </p>
             </div>
           ) : (
@@ -372,12 +463,37 @@ export default function BinManageImsScanLayout({
                 >
                   <span className="text-[10px] text-slate-400 shrink-0">{idx + 1}.</span>
                   <div className="flex items-center gap-1.5 min-w-0 flex-1 font-mono text-[11px] font-semibold">
-                    {action === "transfer" || (L.start_bin && L.end_bin) ? (
+                    {action === "transfer" && transferTo !== "root" ? (
+                      <>
+                        <span className={`truncate ${accent.chip}`}>{L.end_code || L.end_bin}</span>
+                        {binsReady && splitMode === "random" ? (
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            disabled={saving}
+                            value={L.qty || ""}
+                            onChange={(e) => {
+                              const source = Number(fromLive?.qty) || 0;
+                              setLines((prev) => {
+                                const others = prev.reduce((sum, row, i) => (i === idx ? sum : sum + (Number(row.qty) || 0)), 0);
+                                const next = Math.min(Math.max(0, Math.floor(Number(e.target.value) || 0)), Math.max(0, source - others));
+                                return prev.map((row, i) => (i === idx ? { ...row, qty: next } : row));
+                              });
+                            }}
+                            className="ml-auto w-24 h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-right text-[11px] font-bold outline-none focus:border-indigo-500"
+                            placeholder="Qty"
+                          />
+                        ) : (
+                          <span className="ml-auto text-slate-500 shrink-0">{Number(L.qty) > 0 ? `Qty ${L.qty}` : binsReady ? "Qty pending" : ""}</span>
+                        )}
+                      </>
+                    ) : action === "transfer" || (L.start_bin && L.end_bin) ? (
                       <>
                         <span className="text-slate-600 truncate">{L.start_code || L.start_bin}</span>
                         <span className="text-slate-300 shrink-0">→</span>
                         <span className={`truncate ${accent.chip}`}>{L.end_code || L.end_bin}</span>
-                        {L.qty != null ? <span className="text-slate-500 shrink-0">· {L.qty}</span> : null}
+                        {Number(L.qty) > 0 ? <span className="text-slate-500 shrink-0">· {L.qty}</span> : null}
                       </>
                     ) : action === "location" ? (
                       <>
@@ -410,6 +526,19 @@ export default function BinManageImsScanLayout({
           )}
         </div>
       </div>
+
+      {action === "transfer" ? (
+        <div className="shrink-0">
+          <FormTextarea
+            label="Remark (optional)"
+            rows={2}
+            value={remark}
+            onChange={(e) => setRemark(e.target.value)}
+            disabled={saving}
+            placeholder="Enter remark"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

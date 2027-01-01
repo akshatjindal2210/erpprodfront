@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, RefreshCw } from "lucide-react";
 import { okInput, OK_TEXTAREA } from "@/ui/common/Constants";
 import FormTextarea from "@/ui/common/forms/FormTextarea";
 
@@ -109,7 +109,7 @@ export function ConfigFormRow({ row, draft, setDraft, disabled }) {
           </label>
           <input
             id={`cfg-${row.key}`}
-            type={row.value_type === "number" ? "number" : "text"}
+            type={row.value_type === "number" ? "number" : row.value_type === "password" ? "password" : "text"}
             min={row.min}
             max={row.max}
             disabled={disabled}
@@ -152,12 +152,23 @@ export function ConfigFieldRows({ layout, rowsByKey, draft, setDraft, disabled }
   );
 }
 
-export function AppConfigFormFooter({ saving, dirtyCount, onReset, submitLabel = "Save changes" }) {
+export function AppConfigFormFooter({ saving, dirtyCount, onReset, submitLabel = "Save changes", onSync, syncing = false }) {
   return (
     <div className="shrink-0 px-4 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+      {onSync ? (
+        <button
+          type="button"
+          disabled={saving || syncing}
+          onClick={onSync}
+          className="sm:mr-auto px-5 py-2.5 text-sm font-bold text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center gap-2"
+        >
+          {syncing ? <Loader2 size={18} className="animate-spin" /> : <RefreshCw size={18} />}
+          {syncing ? "Syncing…" : "Sync Website"}
+        </button>
+      ) : null}
       <button
         type="button"
-        disabled={saving || dirtyCount === 0}
+        disabled={saving || syncing || dirtyCount === 0}
         onClick={onReset}
         className="px-5 py-2.5 text-sm font-bold text-slate-500 hover:text-slate-700 disabled:opacity-40"
       >
@@ -165,7 +176,7 @@ export function AppConfigFormFooter({ saving, dirtyCount, onReset, submitLabel =
       </button>
       <button
         type="submit"
-        disabled={saving || dirtyCount === 0}
+        disabled={saving || syncing || dirtyCount === 0}
         className="min-w-[140px] px-6 py-2.5 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-none transition-all flex items-center justify-center gap-2 shadow-none disabled:opacity-50"
       >
         {saving ? (

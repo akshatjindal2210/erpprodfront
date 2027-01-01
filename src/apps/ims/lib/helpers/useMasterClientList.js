@@ -20,6 +20,7 @@ export function useMasterClientList({
   loadData,
   errorMessage = "Failed to load data",
   getSearchParts,
+  searchAllFields = true,
   preFilter,
   pageSize = MASTER_LIST_PAGE_SIZE,
   getRowKey,
@@ -75,14 +76,14 @@ export function useMasterClientList({
       const getParts = (row) => {
         const custom = typeof getSearchParts === "function" ? getSearchParts(row) : [];
         const out = Array.isArray(custom) ? [...custom] : [];
-        out.push(...defaultSearchParts(row));
+        if (searchAllFields) out.push(...defaultSearchParts(row));
         return out;
       };
       data = applyClientSearch(data, q, { getParts, skipSort: !!params.sortKey });
     }
 
     return sortRowsByKey(data, params.sortKey, params.sortDir);
-  }, [allData, tempSearch, params.sortKey, params.sortDir, preFilter, getSearchParts]);
+  }, [allData, tempSearch, params.sortKey, params.sortDir, preFilter, getSearchParts, searchAllFields]);
 
   const items = useMemo(() => filteredData.slice(0, displayLimit), [filteredData, displayLimit]);
   const totalItems = filteredData.length;

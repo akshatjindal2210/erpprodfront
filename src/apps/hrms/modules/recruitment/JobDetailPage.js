@@ -83,7 +83,7 @@ function JobSidebar({ jobs, activeDocno, onOpen }) {
   const listed = useMemo(() => {
     const q = search.trim().toLowerCase();
     return jobs.filter(
-      (j) => (tab === "all" || j.status === tab) && (!q || `${j.docno} ${j.title} ${j.department}`.toLowerCase().includes(q))
+      (j) => (tab === "all" || j.status === tab) && (!q || `${j.docno} ${j.slug || ""} ${j.title} ${j.department}`.toLowerCase().includes(q))
     );
   }, [jobs, search, tab]);
 
@@ -130,7 +130,7 @@ function JobSidebar({ jobs, activeDocno, onOpen }) {
           listed.map((j) => (
             <SidebarTaskItem
               key={j.docno}
-              task={{ title: `#${j.docno} ${j.title}`, priority: j.priority === "urgent" ? "high" : j.priority, due_date: j.targetdt }}
+              task={{ title: `${j.slug || `#${j.docno}`} ${j.title}`, priority: j.priority === "urgent" ? "high" : j.priority, due_date: j.targetdt }}
               isActive={j.docno === activeDocno}
               colorData={jobColor(j)}
               onClick={() => onOpen(j.docno)}
@@ -183,7 +183,7 @@ function AppSidebarItem({ app, isActive, onClick }) {
         <div className="w-[2px] rounded-none flex-shrink-0 self-stretch" style={{ backgroundColor: isActive ? "#4f46e5" : STAGE_BAR[app.stage] || "#cbd5e1" }} />
         <div className="flex-1 min-w-0 px-1.5 py-1">
           <p className={`text-[10px] font-semibold leading-snug line-clamp-2 ${isActive ? "text-indigo-800" : "text-slate-700"}`}>
-            #{app.docno} {app.name}
+            {app.appno || `#${app.docno}`} {app.name}
           </p>
           <div className="flex items-center gap-1 mt-0.5 min-w-0">
             <span className={`text-[8px] font-bold px-1 py-px rounded-none border leading-none truncate max-w-[52%] ${st?.color || ""}`}>{st?.label || app.stage}</span>
@@ -235,7 +235,7 @@ function AppSidebar({ applications, stage, onStage, activeDocno, onOpen, positio
   const listed = useMemo(() => {
     const q = search.trim().toLowerCase();
     return applications.filter(
-      (a) => stageMatch(stage, a.stage) && (!q || `${a.docno} ${a.name} ${a.mobile}`.toLowerCase().includes(q))
+      (a) => stageMatch(stage, a.stage) && (!q || `${a.docno} ${a.appno || ""} ${a.name} ${a.mobile}`.toLowerCase().includes(q))
     );
   }, [applications, search, stage]);
   const stageLabel = STAGE_FILTERS.find((f) => f.key === stage)?.label || stage;
@@ -327,7 +327,7 @@ function JobSwitcher({ jobs, current, onPick }) {
   }, [open]);
 
   const q = search.trim().toLowerCase();
-  const listed = jobs.filter((j) => !q || `${j.docno} ${j.title} ${j.department}`.toLowerCase().includes(q));
+  const listed = jobs.filter((j) => !q || `${j.docno} ${j.slug || ""} ${j.title} ${j.department}`.toLowerCase().includes(q));
 
   return (
     <div ref={boxRef} className="relative min-w-0">
@@ -338,7 +338,7 @@ function JobSwitcher({ jobs, current, onPick }) {
         className={`flex items-center gap-1 min-w-0 px-1.5 py-1 rounded-lg transition-all ${open ? "bg-slate-100" : "hover:bg-slate-50"}`}
       >
         <span className="text-slate-600 font-semibold truncate">{current.title}</span>
-        <span className="font-mono text-[10px] text-slate-400 shrink-0">#{current.docno}</span>
+        <span className="font-mono text-[10px] text-slate-400 shrink-0">{current.slug || `#${current.docno}`}</span>
         <ChevronDown size={12} className={`text-slate-400 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -361,7 +361,7 @@ function JobSwitcher({ jobs, current, onPick }) {
             {listed.map((j) => (
               <SidebarTaskItem
                 key={j.docno}
-                task={{ title: `#${j.docno} ${j.title}`, priority: j.priority === "urgent" ? "high" : j.priority, due_date: j.targetdt }}
+                task={{ title: `${j.slug || `#${j.docno}`} ${j.title}`, priority: j.priority === "urgent" ? "high" : j.priority, due_date: j.targetdt }}
                 isActive={j.docno === current.docno}
                 colorData={jobColor(j)}
                 onClick={() => {
@@ -390,7 +390,7 @@ function EventLine({ log, isOwn }) {
           <div className="min-w-0">
             <p className="text-[11px] text-slate-700 leading-snug break-words">{log.message}</p>
             <p className="text-[9px] text-slate-400 mt-0.5">
-              <span className="font-semibold text-indigo-500">Careers page</span> · {formatDateTime(log.datec)}
+              <span className="font-semibold text-indigo-500">{String(log.message || "").includes(`(${SOURCE.website})`) ? SOURCE.website : SOURCE.public}</span> · {formatDateTime(log.datec)}
             </p>
           </div>
         </div>
@@ -674,13 +674,13 @@ function CandidatePanel({ appDocno, state, users }) {
               {detail.interviews.length} round{detail.interviews.length > 1 ? "s" : ""}
             </span>
           ) : null}
-          <span className="ml-auto text-[10px] text-slate-400 font-mono">#{app.docno}</span>
+          <span className="ml-auto text-[10px] text-slate-400 font-mono">{app.appno || `#${app.docno}`}</span>
         </div>
         <div className="px-3 py-3 border-b border-slate-100">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               <h2 className="text-[15px] font-bold text-slate-900 leading-snug">{app.name}</h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">Applied {formatDateTime(app.datec)} · Job #{app.jobdocno} {app.jobtitle}</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Applied {formatDateTime(app.datec)} · {app.slug || `Job #${app.jobdocno}`} {app.jobtitle}</p>
             </div>
             {app.resumefile ? (
               <div className="shrink min-w-0 max-w-[45%]" title="Resume the candidate applied with">
@@ -710,7 +710,7 @@ function CandidatePanel({ appDocno, state, users }) {
             <InfoRow label="Notice" value={app.notice != null ? `${app.notice} days` : ""} icon={<Clock size={12} />} />
             <InfoRow label="Current CTC (monthly)" value={rupeesLabel(app.cursal)} icon={<IndianRupee size={12} />} />
             <InfoRow label="Expected CTC (monthly)" value={rupeesLabel(app.expsal)} icon={<IndianRupee size={12} />} color="text-indigo-600" />
-            <InfoRow label="Filled By" value={app.userc || "Careers page"} icon={<CheckCheck size={12} />} />
+            <InfoRow label="Filled By" value={app.userc || SOURCE[app.source] || "Careers page"} icon={<CheckCheck size={12} />} />
           </div>
           {app.skills ? (
             <div className="flex flex-wrap gap-1 mt-2.5">
@@ -905,7 +905,7 @@ export default function JobDetailPage({ docno, users, reloadKey, onBack, onOpenJ
               <AlertCircle size={9} /> Overdue
             </span>
           ) : null}
-          <span className="ml-auto text-[10px] text-slate-400 font-mono">#{job.docno}</span>
+          <span className="ml-auto text-[10px] text-slate-400 font-mono">{job.slug || `#${job.docno}`}</span>
         </div>
         <div className="px-3 py-3 border-b border-slate-100">
           <h2 className="text-[15px] font-bold text-slate-900 leading-snug">{job.title}</h2>
@@ -1135,11 +1135,11 @@ export default function JobDetailPage({ docno, users, reloadKey, onBack, onOpenJ
               </div>
             </div>
           ) : null}
-          {job?.status === "published" && job.slug ? (
+          {job?.status === "published" && job.slug && careersUrl(job.slug, job.careersbase) ? (
             <div className="flex items-center gap-3 px-4 py-2 bg-sky-50 border-b border-sky-100">
               <CheckCircle2 size={14} className="text-sky-600 shrink-0" />
-              <a href={careersUrl(job.slug)} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-sky-800 hover:underline truncate">
-                {job.slug} · {careersUrl(job.slug)}
+              <a href={careersUrl(job.slug, job.careersbase)} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-sky-800 hover:underline truncate">
+                {job.slug}{careersUrl(job.slug, job.careersbase) ? ` · ${careersUrl(job.slug, job.careersbase)}` : ""}
               </a>
             </div>
           ) : null}
@@ -1204,8 +1204,8 @@ export default function JobDetailPage({ docno, users, reloadKey, onBack, onOpenJ
                     </p>
                     <p className="text-[10px] text-slate-500 truncate">
                       {showCandidate
-                        ? `#${activeApp.docno} · ${STAGE[activeApp.stage]?.label || activeApp.stage} · ${activeApp.mobile}`
-                        : `Team discussion on #${job.docno} ${job.title}`}
+                        ? `${activeApp.appno || `#${activeApp.docno}`} · ${STAGE[activeApp.stage]?.label || activeApp.stage} · ${activeApp.mobile}`
+                        : `Team discussion on ${job.slug || `#${job.docno}`} ${job.title}`}
                     </p>
                   </div>
                   <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full border border-indigo-100 bg-indigo-50 text-[10px] font-semibold text-indigo-600 whitespace-nowrap">

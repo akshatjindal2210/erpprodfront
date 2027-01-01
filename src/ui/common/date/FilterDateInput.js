@@ -99,6 +99,7 @@ export default function FilterDateInput({
   const panelRef = useRef(null);
   const textRef = useRef(text);
   textRef.current = text;
+  const lastPublishedRef = useRef(valueYmd || "");
 
   const calendarState = useMemo(
     () => calendarStateFromText(text, valueYmd),
@@ -106,8 +107,15 @@ export default function FilterDateInput({
   );
 
   useEffect(() => {
+    const next = valueYmd || "";
     if (!focused.current) {
-      setText(filterDateToDisplay(valueYmd));
+      lastPublishedRef.current = next;
+      setText(filterDateToDisplay(next));
+      return;
+    }
+    if (next !== lastPublishedRef.current) {
+      lastPublishedRef.current = next;
+      setText(filterDateToDisplay(next));
     }
   }, [valueYmd]);
 
@@ -140,27 +148,35 @@ export default function FilterDateInput({
     };
   }, [open, updatePanelPos]);
 
+  const publishYmd = useCallback(
+    (ymd) => {
+      lastPublishedRef.current = ymd || "";
+      onChangeYmd?.(ymd || "");
+    },
+    [onChangeYmd]
+  );
+
   const publishFromText = useCallback(
     (raw) => {
       const typed = String(raw ?? "");
       if (!typed.trim()) {
-        onChangeYmd?.("");
+        publishYmd("");
         return;
       }
       let ymd = parseFilterDateInput(typed);
       if (!ymd) return;
       ymd = clampFilterDateYmd(ymd, { min: minYmd, max: maxYmd });
-      onChangeYmd?.(ymd);
+      publishYmd(ymd);
       setText(filterDateToDisplay(ymd));
     },
-    [maxYmd, minYmd, onChangeYmd]
+    [maxYmd, minYmd, publishYmd]
   );
 
   const commitDisplay = (raw) => {
     const typed = String(raw ?? "");
     setText(typed);
     if (!typed.trim()) {
-      onChangeYmd?.("");
+      publishYmd("");
       return;
     }
     let ymd = parseFilterDateInput(typed);
@@ -170,18 +186,18 @@ export default function FilterDateInput({
       return;
     }
     ymd = clampFilterDateYmd(ymd, { min: minYmd, max: maxYmd });
-    onChangeYmd?.(ymd);
+    publishYmd(ymd);
     setText(filterDateToDisplay(ymd));
   };
 
   const applyYmd = useCallback(
     (ymd) => {
       const clamped = ymd ? clampFilterDateYmd(ymd, { min: minYmd, max: maxYmd }) : "";
-      onChangeYmd?.(clamped);
+      publishYmd(clamped);
       setText(filterDateToDisplay(clamped));
       if (clamped) setViewMonth(dayjs(clamped).startOf("month"));
     },
-    [maxYmd, minYmd, onChangeYmd]
+    [maxYmd, minYmd, publishYmd]
   );
 
   const closePanel = useCallback(() => setOpen(false), []);
@@ -193,6 +209,11 @@ export default function FilterDateInput({
       if (panelRef.current?.contains(active)) return;
       focused.current = false;
       closePanel();
+      if ((valueYmd || "") !== lastPublishedRef.current) {
+        lastPublishedRef.current = valueYmd || "";
+        setText(filterDateToDisplay(valueYmd));
+        return;
+      }
       commitDisplay(textRef.current);
     }, 120);
   };
@@ -218,14 +239,14 @@ export default function FilterDateInput({
     const ymd = parseFilterDateInput(result.text);
     if (ymd) {
       const clamped = clampFilterDateYmd(ymd, { min: minYmd, max: maxYmd });
-      onChangeYmd?.(clamped);
+      publishYmd(clamped);
       if (clamped !== ymd) {
         const display = filterDateToDisplay(clamped);
         setText(display);
         restoreCaret(textInputRef.current, display.length);
       }
     } else if (!result.text.trim()) {
-      onChangeYmd?.("");
+      publishYmd("");
     }
   };
 
@@ -299,7 +320,7 @@ export default function FilterDateInput({
             if (ymd) {
               applyYmd(ymd);
             } else if (!next.trim()) {
-              onChangeYmd?.("");
+              publishYmd("");
             }
             if (!open && !disabled) setOpen(true);
           }}

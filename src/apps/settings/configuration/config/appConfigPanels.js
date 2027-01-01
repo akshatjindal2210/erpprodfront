@@ -3,6 +3,7 @@ import ImsAppConfigForm from "../components/ImsAppConfigForm";
 import RmstoreAppConfigForm from "../components/RmstoreAppConfigForm";
 import TaskAppConfigForm from "../components/TaskAppConfigForm";
 import HrmsAppConfigForm from "../components/HrmsAppConfigForm";
+import WebsiteAppConfigForm from "../components/WebsiteAppConfigForm";
 import EngineeringAppConfigForm from "../components/EngineeringAppConfigForm";
 import ProductionAppConfigForm from "../components/ProductionAppConfigForm";
 import ShortcutConfigForm from "../components/ShortcutConfigForm";
@@ -13,6 +14,7 @@ export const APP_CONFIG_PANELS = {
   ims: ImsAppConfigForm,
   rmstore: RmstoreAppConfigForm,
   hrms: HrmsAppConfigForm,
+  website: WebsiteAppConfigForm,
   engineering: EngineeringAppConfigForm,
   production: ProductionAppConfigForm,
   task: TaskAppConfigForm,

@@ -29,7 +29,7 @@ import PlanHistoryRegister from "@/apps/production/modules/job-card-board/PlanHi
 import ExtendPendingPanel from "@/apps/production/modules/job-card-board/ExtendPendingPanel";
 import { UNASSIGNED, RANGE_MODES, STATUS_FILTER_OPTIONS, isValidShift, updatePlanLineStatus, updatePlanLineMachine, machineBusyStatus, startOfWeek,
   startOfMonth, rangeDateKeys, rangeLabel, stepAnchor, toDateKey, collectProcessOptions, loadProcessFilterOptions, cardMatchesProcessFilter, cardMatchesMachineFilter, cardMatchesStatusFilter, machineIdsForProcesses, resolveBoardColumnId, resolvePlanLineDocno,
-  columnQueue, canFifoAction, columnHasRunning, sortBoardColumn, canMoveCardToMachine, SHIFT_HOURS, resolveCardShiftStats, fmtLoadH, sumMachineLoad, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, prevStageAllowsStart, prevStageAllowsComplete, boardReorderBlockMsg, doneHoursFromCard, formatDoneHoursLabel, minToClockHours } from "@/apps/production/modules/job-card-board/board";
+  columnQueue, canFifoAction, columnHasRunning, sortBoardColumn, allowedMachineIdsForCard, canMoveCardToMachine, SHIFT_HOURS, resolveCardShiftStats, fmtLoadH, sumMachineLoad, SHIFT_BOOKING_DELETE, shiftBookingDeleteLabel, deletePlanShiftCell, prevStageAllowsStart, prevStageAllowsComplete, boardReorderBlockMsg, doneHoursFromCard, formatDoneHoursLabel, minToClockHours } from "@/apps/production/modules/job-card-board/board";
 import JobCardViewDrawer from "@/apps/production/modules/job-card-board/ViewDrawer";
 import ExtendPlanDrawer from "@/apps/production/modules/job-card-board/ExtendPlanDrawer";
 import ShiftOpDrawer from "@/apps/production/modules/job-card-board/ShiftOpDrawer";
@@ -48,6 +48,18 @@ const MODULE_BY_VIEW = {
 const ZOOM_KEY = "production.jobCardBoard.zoom";
 const RANGE_KEY = "production.jobCardBoard.calRange";
 const MODE_KEY = "production.jobCardBoard.mode"; // comfort | quick | load-wise
+
+/** Manpower search: keep machine if name/code/process matches, or a visible JC is on it. */
+function machineMatchesCalendarSearch(machine, q, cardMachineIds) {
+  if (!q) return true;
+  if (cardMachineIds.has(String(machine?.id))) return true;
+  return [machine?.code, machine?.name, machine?.processName]
+    .filter((v) => v != null && v !== "")
+    .join(" ")
+    .toLowerCase()
+    .includes(q);
+}
+
 const CAL_LOAD_KEY = "production.jobCardBoard.calLoadWise";
 /**
  * Tabs: Pending (default) · Register.
@@ -545,12 +557,13 @@ function BoardCard({ card, columnCards, allCards = null, canEdit, canAdd, dragLo
 }
 
 function MachineCol({ id, title, code, status, cards, allCards = null, canEdit, canAdd, busyId,
-  onOpen, onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, schedByJc = null }) {
+  onOpen, onAction, onExtend, dense, shiftsPerDay = 1, hoursPerShift = SHIFT_HOURS, schedByJc = null, drop = null }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col-${id}` });
   const w = dense ? COL_W.quick : COL_W.comfort;
   const tot = sumMachineLoad(cards, hoursPerShift);
+  const edge = drop === "ok" ? "border-emerald-500 ring-2 ring-emerald-400" : isOver ? "border-indigo-400" : "border-slate-300";
   return (
-    <div className={`flex shrink-0 flex-col border bg-slate-50 ${isOver ? "border-indigo-400" : "border-slate-300"}`} style={{ width: w, minWidth: w }}>
+    <div className={`flex shrink-0 flex-col border bg-slate-50 ${edge} ${drop === "no" ? "opacity-40" : ""}`} style={{ width: w, minWidth: w }}>
       <div className={`border-b border-slate-200 bg-white ${dense ? "px-2 py-1.5" : "px-2.5 py-2"}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -626,7 +639,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
 
   const { machines, setMachines, cards, setCards, loading, error, load, isBoard } = useJobCardBoard(initialView);
   useJobCardBoardRealtime({ enabled: canView });
-  const { processIds, machineIds, statusIds, shiftIds } = useProductionFilterIds();
+  const { processIds, machineIds, statusIds, shiftIds, loadOnly } = useProductionFilterIds();
   /** Approved Process Master — filter dropdown (not only JC cards). */
   const [processMasterOptions, setProcessMasterOptions] = useState([]);
   useEffect(() => {
@@ -1004,6 +1017,11 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     () => collectProcessOptions(cards, processMasterOptions, machines),
     [cards, processMasterOptions, machines]
   );
+  /** Process filter lists every process linked to an active machine (authorized or pending). */
+  const processFilterOptions = useMemo(
+    () => collectProcessOptions([], processMasterOptions.filter((o) => o.machineLinked || processIds.includes(o.value)), machines),
+    [processMasterOptions, machines, processIds]
+  );
   /** Approved Machine Master (helper) — not limited to Maintain JC picks. */
   const machineOptions = useMemo(() => {
     const list = machines.map((m) => ({ label: `${m.code} — ${m.name}`, value: String(m.id) }));
@@ -1043,12 +1061,31 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       .includes(q);
   });
 
+  /** Machines for the selected processes (null = no Process filter). */
+  const processMachineIds = useMemo(
+    () => machineIdsForProcesses(cards, processIds, loadOnly ? [] : machines),
+    [cards, processIds, loadOnly, machines]
+  );
+  /** Calendar rows in Load only: just the machines planned on job cards. */
+  const calMachines = useMemo(
+    () => (loadOnly && processMachineIds ? machines.filter((m) => processMachineIds.has(String(m.id))) : machines),
+    [machines, processMachineIds, loadOnly]
+  );
+  /** Search filters calendar machine rows. Empty search keeps every Load-only machine. */
+  const calSearchMachines = useMemo(() => {
+    if (isBoard || !q) return calMachines;
+    const cardMachineIds = new Set(
+      visible.map((c) => (c.machine_id == null || c.machine_id === "" ? "" : String(c.machine_id))).filter(Boolean)
+    );
+    return calMachines.filter((m) => machineMatchesCalendarSearch(m, q, cardMachineIds));
+  }, [isBoard, q, calMachines, visible]);
+
   const calSummaryGroups = useMemo(
     () =>
       isBoard
         ? []
-        : buildProcessMachineRows(visible, machines, { processIds, machineIds, processOptions }),
-    [isBoard, visible, machines, processIds, machineIds, processOptions]
+        : buildProcessMachineRows(visible, calSearchMachines, { processIds, machineIds, processOptions }),
+    [isBoard, visible, calSearchMachines, processIds, machineIds, processOptions]
   );
 
   /** Board columns allowed by Process ∩ Machine filters. */
@@ -1059,15 +1096,14 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     if (noneMachine || noneProcess) return new Set();
 
     let allowed = null;
-    const fromProcess = machineIdsForProcesses(cards, processIds);
-    if (fromProcess) allowed = fromProcess;
+    if (processMachineIds) allowed = processMachineIds;
 
     if (machineIds.length) {
       const mid = new Set(machineIds.map(String));
       allowed = allowed ? new Set([...allowed].filter((id) => mid.has(id))) : mid;
     }
     return allowed; // null = all columns
-  }, [isBoard, cards, processIds, machineIds]);
+  }, [isBoard, processMachineIds, processIds, machineIds]);
 
   const columns = useMemo(() => {
     if (!isBoard) return [];
@@ -1100,6 +1136,56 @@ export default function JobCardBoardPage({ initialView = "board" }) {
     return cols;
   }, [isBoard, machines, boardColIdSet, visible, mode, hoursPerShift]);
 
+  /** Process-level load of cards now on the board. Includes even a 1 minute load. */
+  const loadChips = useMemo(() => {
+    if (!isBoard) return [];
+    const noneProcess = processIds.length === 1 && processIds[0] === "__none__";
+    if (noneProcess) return [];
+
+    const selected = processIds.length ? new Set(processIds.map(String)) : null;
+    const totals = new Map();
+    const nameOf = (pid, card) => {
+      const opt = processOptions.find((o) => String(o.value) === String(pid));
+      if (opt?.label) return opt.label;
+      if (card?.process) return String(card.process);
+      return String(pid);
+    };
+
+    if (selected) {
+      for (const pid of selected) totals.set(pid, { name: nameOf(pid, null), hours: 0, shifts: 0 });
+    }
+
+    for (const col of columns) {
+      for (const card of col.cards || []) {
+        const pid = card?.processId != null && card.processId !== "" ? String(card.processId) : "";
+        if (!pid) continue;
+        if (selected && !selected.has(pid)) continue;
+        const cur = totals.get(pid) || { name: nameOf(pid, card), hours: 0, shifts: 0 };
+        const stats = resolveCardShiftStats(card, hoursPerShift);
+        cur.hours += Number(stats.hours) || 0;
+        cur.shifts += Number(stats.shifts) || 0;
+        totals.set(pid, cur);
+      }
+    }
+
+    return [...totals.entries()]
+      .filter(([, row]) => selected || row.hours > 0 || row.shifts > 0)
+      .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)))
+      .map(([pid, row]) => {
+        const shifts = Math.round(row.shifts);
+        const hoursText =
+          row.hours > 0 && row.hours < 0.1
+            ? `${Math.max(1, Math.round(row.hours * 60))} min`
+            : `${fmtLoadH(row.hours)}h`;
+        return {
+          key: `load-${pid}`,
+          name: row.name,
+          hoursText,
+          shiftsText: `${shifts} shift${shifts === 1 ? "" : "s"}`,
+        };
+      });
+  }, [isBoard, columns, processIds, hoursPerShift, processOptions]);
+
   /** Visual export — Board cards / Calendar grid; always uses current filters. */
   const [exporting, setExporting] = useState(false);
   const exportDisabled = isBoard
@@ -1121,7 +1207,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
           dateKeys: calendarDateKeys,
           /** Filtered list (process / machine / status / search) — same as on-screen view. */
           cards: visible,
-          machines,
+          machines: isBoard ? calMachines : calSearchMachines,
           processIds,
           machineIds,
           shiftIds,
@@ -1147,7 +1233,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       hoursPerShift,
       calendarDateKeys,
       visible,
-      machines,
+      calMachines,
+      calSearchMachines,
       processIds,
       machineIds,
       shiftIds,
@@ -1213,12 +1300,15 @@ export default function JobCardBoardPage({ initialView = "board" }) {
       if (oldIndex >= 0 && oldIndex === newIndex) return;
     }
 
-    // Cross-machine: only machines of this card's process (Packing↔PACK/PACK-C1, not Rolling M/C).
+    // Cross-machine: only machines set for this item + process in Product Master.
     if (!sameCol && toCol !== UNASSIGNED && !canMoveCardToMachine(moving, toCol, machines)) {
+      const targets = machines
+        .filter((m) => String(m.id) !== fromCol && canMoveCardToMachine(moving, m.id, machines))
+        .map((m) => m.code);
       toast.info(
-        moving.process
-          ? `${moving.process} can only move to ${moving.process} machines.`
-          : "This card can only move to machines of its process."
+        targets.length
+          ? `This JC can move to: ${targets.join(", ")}.`
+          : "No other machine is available for this JC in Product Master."
       );
       return;
     }
@@ -1360,6 +1450,11 @@ export default function JobCardBoardPage({ initialView = "board" }) {
   }
 
   const activeCard = cards.find((c) => String(c.id) === String(activeId));
+  const dropTargets = isBoard && activeCard ? allowedMachineIdsForCard(activeCard, machines) : null;
+  const dropStateOf = (id) => {
+    if (!dropTargets || id === colId(activeCard.machine_id)) return null;
+    return dropTargets.has(id) ? "ok" : "no";
+  };
 
   return (
     <div className={IMS_LIST_PAGE_SHELL}>
@@ -1520,7 +1615,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
               pageTab={pageTab}
               onPageTabChange={showPageTab}
               tabs={PAGE_TABS}
-              processOptions={processOptions}
+              processOptions={processFilterOptions}
               machineOptions={machineOptions}
               onChanged={() => {
                 setHistoryRefreshKey((k) => k + 1);
@@ -1635,7 +1730,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
         ) : null}
 
         <ProductionFilters
-          processOptions={processOptions}
+          processOptions={processFilterOptions}
           machineOptions={machineOptions}
           search={search}
           onSearchChange={(v) => startTransition(() => setSearch(String(v ?? "")))}
@@ -1648,6 +1743,8 @@ export default function JobCardBoardPage({ initialView = "board" }) {
           pageView={isBoard ? pendingView : null}
           pageViewOptions={isBoard ? pendingViewOptions : null}
           onPageViewChange={isBoard ? onPendingViewChange : undefined}
+          showLoadOnlyToggle
+          loadChips={loadChips}
         />
 
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
@@ -1720,7 +1817,7 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                     <div className="origin-top-left" style={{ transform: `scale(${zoom})`, width: `${100 / zoom}%`, height: `${100 / zoom}%` }}>
                       <div className="flex gap-3 p-3" style={{ width: "max-content" }}>
                         {columns.map((col) => (
-                          <MachineCol key={col.id} {...col} allCards={cards} canEdit={canEdit} canAdd={canAdd} busyId={busyId} onOpen={openCard} onAction={onBoardAction} onExtend={onBoardExtend} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} schedByJc={schedByJc} />
+                          <MachineCol key={col.id} {...col} drop={dropStateOf(col.id)} allCards={cards} canEdit={canEdit} canAdd={canAdd} busyId={busyId} onOpen={openCard} onAction={onBoardAction} onExtend={onBoardExtend} dense={dense} shiftsPerDay={shiftsPerDay} hoursPerShift={hoursPerShift} schedByJc={schedByJc} />
                         ))}
                       </div>
                     </div>
@@ -1745,9 +1842,9 @@ export default function JobCardBoardPage({ initialView = "board" }) {
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <JobCardReportCalendar
                     dateKeys={calendarDateKeys}
-                    /** Full board cards — occupancy paints JC#; need details even if Status filter hides board columns. */
-                    cards={cards}
-                    machines={machines}
+                    /** Full cards keep occupancy JC# details. Search uses the same visible list as the summary. */
+                    cards={q ? visible : cards}
+                    machines={calSearchMachines}
                     processIds={processIds}
                     machineIds={machineIds}
                     processOptions={processOptions}

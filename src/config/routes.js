@@ -6,6 +6,7 @@ import { ROUTES as HRMS_ROUTES } from "@/apps/hrms/lib/utils/routes";
 import { ROUTES as PURCHASE_ROUTES } from "@/apps/purchase/lib/utils/routes";
 import { ROUTES as PRODUCTION_ROUTES } from "@/apps/production/lib/utils/routes";
 import { ROUTES as ENGINEERING_ROUTES } from "@/apps/engineering/lib/utils/routes";
+import { ROUTES as CRM_ROUTES } from "@/apps/crm/lib/utils/routes";
 
 /** Portal — all app routes in one place (launcher, navbar, guards). */
 export const ROUTES = {
@@ -18,6 +19,7 @@ export const ROUTES = {
   ...PURCHASE_ROUTES,
   ...PRODUCTION_ROUTES,
   ...ENGINEERING_ROUTES,
+  ...CRM_ROUTES,
   ...SETTINGS_ROUTES,
 };
 

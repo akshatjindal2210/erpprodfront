@@ -89,6 +89,7 @@ export function useProductionFilterIds() {
   const machine = searchParams.get("machine") || "";
   const shift = searchParams.get("shift") || "";
   const status = searchParams.get("status") || "";
+  const loadOnly = searchParams.get("load_only") === "1";
   return useMemo(() => {
     const rawStatus = parseCsvIds(status);
     /** Old bookmark ?status=all → same as default open (no param). */
@@ -98,8 +99,9 @@ export function useProductionFilterIds() {
       machineIds: parseCsvIds(machine),
       shiftIds: parseCsvIds(shift),
       statusIds,
+      loadOnly,
     };
-  }, [process, machine, shift, status]);
+  }, [process, machine, shift, status, loadOnly]);
 }
 
 /**
@@ -133,6 +135,10 @@ export default function ProductionFilters({
   pageView = null,
   pageViewOptions = null,
   onPageViewChange,
+  /** Board / Calendar — All machines | Load only switch while a Process filter is set. */
+  showLoadOnlyToggle = false,
+  /** Board — process-level load chips for the cards now on screen. */
+  loadChips = [],
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -331,6 +337,14 @@ export default function ProductionFilters({
     writeParams,
   ]);
 
+  const loadOnly = searchParams.get("load_only") === "1";
+  const setLoadOnly = (on) => {
+    const q = new URLSearchParams(searchParams.toString());
+    if (on) q.set("load_only", "1");
+    else q.delete("load_only");
+    router.replace(`${pathname}?${q}`, { scroll: false });
+  };
+
   const clearAll = () => {
     onSearchChange?.("");
     writeParams([], [], [], []);
@@ -382,7 +396,7 @@ export default function ProductionFilters({
         />
       </ListPageFilterStrip>
 
-      {activeChips.length ? (
+      {activeChips.length || loadChips.length ? (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 bg-slate-50/80 px-2.5 py-1.5">
           <span className="text-[8px] font-black uppercase tracking-wide text-slate-400">Active</span>
           {activeChips.map((chip) => (
@@ -397,6 +411,37 @@ export default function ProductionFilters({
               <X size={10} className="shrink-0 opacity-70" />
             </button>
           ))}
+          {loadChips.map((chip) => {
+            const oneProcess = processIds.length === 1 && processIds[0] !== FILTER_NONE;
+            return (
+              <span
+                key={chip.key}
+                className="inline-flex max-w-[22rem] items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800"
+                title={`${chip.name} · ${chip.hoursText} · ${chip.shiftsText}. Total load of this process on the board.`}
+              >
+                <span>{oneProcess ? "Load:" : `${chip.name}:`}</span>
+                <span className="font-black tabular-nums text-emerald-950">{chip.hoursText}</span>
+                <span className="text-emerald-400">·</span>
+                <span className="font-black tabular-nums text-emerald-950">{chip.shiftsText}</span>
+              </span>
+            );
+          })}
+          {showLoadOnlyToggle && processIds.length && processIds[0] !== FILTER_NONE ? (
+            <div className="ml-1 inline-flex overflow-hidden rounded border border-slate-300 bg-white text-[9px] font-bold uppercase tracking-wide">
+              {[["All machines", false], ["Load only", true]].map(([label, value]) => (
+                <button
+                  key={label}
+                  type="button"
+                  title={value ? "Only machines planned on job cards" : "Every machine of the selected process"}
+                  aria-pressed={loadOnly === value}
+                  onClick={() => setLoadOnly(value)}
+                  className={`px-1.5 py-0.5 uppercase ${loadOnly === value ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             className="ml-auto text-[9px] font-bold uppercase tracking-wide text-slate-500 hover:text-rose-600"

@@ -1,6 +1,6 @@
 # Recruitment — internal API (login required)
 
-ERP screens **Job Openings** and **Job Applications** use these APIs. Public careers API (no login): [careers-website.md](./careers-website.md).
+ERP screens **Job Openings** and **Job Applications** use these APIs. Public careers pages and website sync: [careers-website.md](./careers-website.md).
 
 - Base URL: `http://localhost:8888/api/hrms` (live: `https://<erp-domain>/api/hrms`)
 - Every call is **POST**. Body is **raw JSON**, except the calls marked **form-data** (they carry files).
@@ -52,15 +52,22 @@ Super admin can do everything (and can edit a job after approval).
 ### 3.1 List jobs — `POST /job-openings/jobs/list`
 
 ```json
-{ "filters": { "from_date": "2026-12-01", "to_date": "2026-12-31" } }
+{ "filters": { "tab": "register" } }
 ```
 
-`filters` optional (created date, IST). Response:
+Register: `tab: "register"`. Empty From / To → app list span (IST), or the user's `can_view_days` if that is shorter. The response `filters` are the dates the backend used. The page fills From / To from that response and Search sends the chosen dates. Pending: `tab: "pending"` and no date filter. Other callers may still send `from_date` / `to_date` only.
+
+```json
+{ "filters": { "tab": "register", "from_date": "2026-12-01", "to_date": "2026-12-31" } }
+```
+
+Response:
 
 ```json
 {
   "success": true,
   "total": 1,
+  "filters": { "from_date": "2026-12-24", "to_date": "2026-12-30" },
   "data": [
     {
       "docno": 10,
@@ -208,10 +215,10 @@ Same keys as create, plus:
 | `docno` | 12 | required |
 | `removefiles` | `["3f2a…"]` | JSON list of file `uuid`s to remove |
 
-Before approval: edit permission (a rejected job goes back to `pending`). After approval: super admin only, status stays. `positions` cannot go below `filled`.
+Before approval: edit permission (a rejected job goes back to `pending`). After approval: super admin only. Save unapproves the job (`approved = false`, `status = pending`), keeps the Job No, and takes it off Hostinger until Approve again. `positions` cannot go below `filled`.
 
 ```json
-{ "success": true, "message": "Job updated." }
+{ "success": true, "message": "Job updated and sent for approval again." }
 ```
 
 ### 3.5 Approve / reject — `POST /job-openings/jobs/approve`
@@ -409,7 +416,7 @@ Body needs the calling page's permission:
 ```
 
 - `stage`: `applied` · `shortlisted` · `interview` · `selected` · `rejected`.
-- `source`: `public` (careers page) · `hr` · `reference`.
+- `source`: `public` (careers page) · `website` · `hr` · `reference`.
 - `exp` in months; `cursal` / `expsal` monthly ₹; `resume` = file uuid; `rounds` = interviews scheduled.
 
 ### 4.2 One application — `POST /job-applications/get`

@@ -159,7 +159,7 @@ function pushIconForAppType(appType) {
   const key = String(appType || "task").toLowerCase();
   if (key === "core" || key === "admin" || key === "admin_console") return "/push-icons/core.svg";
   if (key === "settings") return "/push-icons/settings.svg";
-  const known = ["home", "ims", "rmstore", "task", "hrms", "purchase", "production", "engineering"];
+  const known = ["home", "ims", "rmstore", "task", "hrms", "purchase", "production", "engineering", "crm"];
   if (known.includes(key)) return `/push-icons/${key}.svg`;
   return "/push-icons/task.svg";
 }

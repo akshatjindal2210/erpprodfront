@@ -25,7 +25,7 @@ const TITLES = { add: "New Job", edit: "Edit Job", approve: "Approve Job" };
 /** Today as YYYY-MM-DD (IST), so a copied job does not start with a past target date. */
 const todayIst = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const toOptions = (list) => list.map((o) => [o.value, o.label]);
-const jobMatchHint = (job) => [`#${job.docno}`, job.department, job.location, job.statusdisplay].filter(Boolean).join(" · ");
+const jobMatchHint = (job) => [job.slug || `#${job.docno}`, job.department, job.location, job.statusdisplay].filter(Boolean).join(" · ");
 const NO_TITLE_MATCHES = [];
 
 /** Limits come from backend masters; the server validates everything again. */
@@ -77,6 +77,7 @@ function JobInfo({ job, files, history }) {
   return (
     <>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-slate-700">
+        <Line label="Job No" value={job.slug} />
         <Line label="Department" value={job.department} />
         <Line label="Location" value={job.location} />
         <Line label="Employment type" value={job.jobtypedisplay} />
@@ -97,9 +98,9 @@ function JobInfo({ job, files, history }) {
         {job.remark ? <Line label="Approval remark" value={job.remark} /> : null}
       </div>
 
-      {job.status === "published" && job.slug ? (
-        <a href={careersUrl(job.slug)} target="_blank" rel="noreferrer" className="block text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2 hover:underline truncate">
-          {job.slug} · {careersUrl(job.slug)}
+      {job.status === "published" && job.slug && careersUrl(job.slug, job.careersbase) ? (
+        <a href={careersUrl(job.slug, job.careersbase)} target="_blank" rel="noreferrer" className="block text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2 hover:underline truncate">
+          {job.slug}{careersUrl(job.slug, job.careersbase) ? ` · ${careersUrl(job.slug, job.careersbase)}` : ""}
         </a>
       ) : null}
 
@@ -346,7 +347,7 @@ export default function JobDrawer({ open, mode, docno, masters, onClose, onSaved
           : mode === "edit" && !job?.approved
             ? "Save sends the job for approval. Approve publishes it."
             : mode === "edit"
-              ? "Super admin edit of an approved job — changes go live, no new approval."
+              ? "Saving an approved job takes it off the careers page until it is approved again."
               : undefined
       }
       footer={footer}

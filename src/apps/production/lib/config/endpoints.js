@@ -92,6 +92,8 @@ export const ENDPOINTS = {
     LINKED_BINS: "/production/entry/linked-bins",
     BIN_OPTIONS: "/production/entry/bin-options",
     INPUT_SETTINGS: "/production/entry/input-settings",
+    COIL_OPTIONS: "/production/entry/coil-options",
+    COIL_SCAN: "/production/entry/coil-scan",
     BINS: "/production/entry/bins",
     I4QTY: "/production/entry/i4qty",
     CREATE: "/production/entry/create",
@@ -103,8 +105,6 @@ export const ENDPOINTS = {
     ROUTE_CARD_OPTIONS: "/production/entry/route-card/options",
     ROUTE_CARD_CONTEXT: "/production/entry/route-card/context",
     ROUTE_CARD_CREATE: "/production/entry/route-card/create",
-    ROUTE_CARD_COILS: "/production/entry/route-card/coils",
-    ROUTE_CARD_COIL_SCAN: "/production/entry/route-card/coil-scan",
   },
   BIN_MANAGE: {
     LIST: "/production/bin-manage/list",

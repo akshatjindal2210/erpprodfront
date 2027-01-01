@@ -210,6 +210,7 @@ export const recruitmentService = {
   closeJob: (docno, remark) => post(R.JOB_CLOSE, { docno, remark }),
   reopenJob: (docno, remark) => post(R.JOB_REOPEN, { docno, remark }),
   deleteJob: (docno) => post(R.JOB_DELETE, { docno }),
+  syncWebsiteJobs: () => post(R.JOB_SYNC, {}),
   /** Job discussion, or one application's (`appdocno`): text + files (field `files`). Returns the whole chat. */
   addChat: ({ jobdocno, appdocno, message, replyto }, files = []) => {
     const form = new FormData();
@@ -225,6 +226,7 @@ export const recruitmentService = {
   getAppThread: (jobdocno, appdocno) => post(R.CHAT_APP, { jobdocno, appdocno }),
 
   listApplications: (body) => post(R.APP_LIST, body),
+  syncWebsite: () => post(R.APP_SYNC, {}),
   getApplication: (docno) => post(R.APP_GET, { docno }),
   createApplication: (body, resume) => post(R.APP_CREATE, candidateForm(body, resume)),
   changeStage: (docno, stage, reason) => post(R.APP_STAGE, { docno, stage, reason }),
@@ -243,7 +245,7 @@ export const recruitmentService = {
   applicationJobs: () => post(R.HELPER_JOBS, { permission_module: "hrms_job_application", permission_action: "view" }),
   applicationMasters: () => post(R.HELPER_MASTERS, { permission_module: "hrms_job_application", permission_action: "view" }),
 
-  /** Careers page (no login): open jobs, one job, apply. */
+  /** Careers page (Job Openings view permission): open jobs, one job, apply. */
   publicJobs: () => api(R.CAREERS),
   publicJob: (slug) => api(`${R.CAREERS}/${encodeURIComponent(slug)}`),
   publicApply: (slug, body, resume) => post(`${R.CAREERS}/${encodeURIComponent(slug)}/apply`, candidateForm(body, resume)),

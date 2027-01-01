@@ -2,7 +2,7 @@
 
 **Module:** `production_planning`  
 **Routes:** Board + Calendar under Production → Production Planning  
-**Related:** [production-planning-flow.md](./production-planning-flow.md) · [production-planning-code-flow.md](./production-planning-code-flow.md) · [system-end-consume-calendar.md](./system-end-consume-calendar.md) · [production-workflow.md](./production-workflow.md) · [production-entry.md](./production-entry.md) · [formula.md](../formula.md)
+**Related:** [production-planning-flow.md](./production-planning-flow.md) · [process-filter-and-machine-move.md](./process-filter-and-machine-move.md) · [production-planning-code-flow.md](./production-planning-code-flow.md) · [system-end-consume-calendar.md](./system-end-consume-calendar.md) · [production-workflow.md](./production-workflow.md) · [production-entry.md](./production-entry.md) · [formula.md](../formula.md)
 
 This document is the **current source of truth** for Board and Calendar behaviour (including Load Wise, FIFO, manpower, and how `prod_entry` affects remain hours).
 
@@ -78,7 +78,7 @@ Choice is stored in `localStorage` (`production.jobCardBoard.mode`).
 - **Complete** = module **Add** (same as Start). SA may skip PE qty gate only. Stage Complete order still applies to everyone. See [module-crud-meaning.md](./module-crud-meaning.md).
 - **Running** card itself cannot be dragged until Hold; other open cards may still reorder (Running must remain the top prefix).
 - **Complete** cannot be moved.
-- Drag to another machine only within the card’s process machines.
+- Drag to another machine only within that item's Product Master machines for the same stage and process. See [process-filter-and-machine-move.md](./process-filter-and-machine-move.md).
 - View drawer: **RM Wire** = IMS `item_code` from `prod_plan.rm_itemdcode` (fallback to first JC stage that has wire); **RM Qty (KG)** = `rm_qty`.
 
 ### Confirm popups (Start / Hold / Complete / Extend)

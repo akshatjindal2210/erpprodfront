@@ -120,5 +120,6 @@ export const CORE_ENDPOINTS = {
   APP_CONFIG: {
     LIST: "/app-config/list",
     UPDATE: "/app-config",
+    SYNC_WEBSITE: "/app-config/sync-website",
   },
 };

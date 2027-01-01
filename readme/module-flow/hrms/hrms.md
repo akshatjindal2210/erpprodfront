@@ -3,7 +3,7 @@
 |      |                                                  |
 |------|--------------------------------------------------|
 | UI   | `/hrms/dashboard/`                               |
-| API  | `POST /api/hrms/` · public `/api/hrms/careers`   |
+| API  | `POST /api/hrms/` · website sync `/api/hrms/job-openings/jobs/sync-website` · `/api/hrms/job-applications/sync-website` · settings `/api/app-config/sync-website` |
 | Gate | `app_hrms`                                       |
 | FE   | `frontend/src/apps/hrms/` (menu: `lib/config/navRegistry.js`) |
 | BE   | `backend/src/apps/hrms/` (routes: `routes/index.js`) |
@@ -24,7 +24,7 @@
 | Attendance Log | `attendance-log` | `hrms_attendance_log` | — |
 | Live Attendance | `attendance-live` | super admin | — |
 | Activity Logs | `logs` | `hrms_activity_logs` | — |
-| Careers (public) | `/careers/<Job No>` | none | [job-applications.md](./job-applications.md) |
+| Careers website | public `/careers` · ERP settings Website | public / `app_configuration` | [careers-website.md](./careers-website.md) |
 
 ## Permissions
 
@@ -39,7 +39,7 @@
 | Interviewer | view | view | See candidates; give own round's feedback **in the chat** (once) |
 | HR | view, add, edit | view, add, edit | Jobs, close; candidates, stages, interviews; feedback in the **middle panel** |
 | Approver | HR + authorize | HR | Approve / reject jobs |
-| Super admin | all | all | Also: edit approved job, delete any chat message |
+| Super admin | all | all | Also: edit approved job (save unapproves it), delete any chat message |
 
 ## Settings
 

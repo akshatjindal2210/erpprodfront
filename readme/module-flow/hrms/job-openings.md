@@ -16,8 +16,9 @@ See also: [hrms.md](./hrms.md) (roles) · [job-applications.md](./job-applicatio
 ## Flow
 
 ```
-New job → pending → Approve → published ⇄ inactive (Deactivate / Activate, or auto-deactivate when all filled)
+New job → pending → Approve → published ⇄ closed (Close / Reopen, or auto-close when all filled)
                   → Reject  → edit + save → pending
+Super admin edit of published / closed → pending, unapproved, off Hostinger → Approve again → published
 ```
 
 ## Permissions
@@ -26,11 +27,12 @@ New job → pending → Approve → published ⇄ inactive (Deactivate / Activat
 |---|---|---|
 | List, job page, job chat | view | — |
 | New job | add | Target date not in the past. Type a title; pick a matching job to fill the form |
-| Edit | edit | Before approval only (after: super admin) |
+| Edit | edit | Before approval only (after: super admin). Save of an approved job unapproves it; Approve again to publish |
 | Approve / Reject | authorize | Pending only; reject needs a remark |
 | Deactivate | edit | Published only; off the careers page, no new applications |
 | Activate | edit | Inactive only; back on the same careers link. Needs an open position (all filled → super admin adds positions first) |
 | Delete | delete | Before approval only |
+| Sync Website | edit | Push published jobs + JD to Hostinger. Careers flow: [careers-website.md](./careers-website.md) |
 | Delete chat message | — | Own message (super admin: any) |
 
 ## Job page
@@ -54,7 +56,7 @@ New job → pending → Approve → published ⇄ inactive (Deactivate / Activat
 
 | Data | API → service |
 |---|---|
-| Job list | `jobs/list` → `listJobs` |
+| Job list | `jobs/list` → `listJobs`. Register `tab: "register"`: backend fills empty From / To (app list span, or view-days). Search submits the dates. Pending `tab: "pending"`: no date filter |
 | Job page | `jobs/get` → `getJobDetail` |
 | Save new (optional fill from a match) | `jobs/create` → `createJob` |
 | Job chat | `jobs/chat/add` → `addChat` |

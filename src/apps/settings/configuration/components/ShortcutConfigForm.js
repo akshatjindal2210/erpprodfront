@@ -10,9 +10,11 @@ import { userService } from "@/common/auth/services/userService";
 import { NAV_REGISTRY } from "@/apps/ims/lib/config/navRegistry";
 import { SETTINGS_NAV_REGISTRY } from "@/apps/settings/configuration/config/settingsNavRegistry";
 import { ENGINEERING_NAV_REGISTRY } from "@/apps/engineering/lib/config/navRegistry";
+import { CRM_NAV_REGISTRY } from "@/apps/crm/lib/config/navRegistry";
 import { APPS } from "@/config/appsRegistry";
 import { toast } from "react-toastify";
 import { AppConfigFormFooter, AppConfigFormLoading, CONFIG_INPUT, CONFIG_LABEL, CONFIG_SELECT } from "./AppConfigFormFields";
+import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import GlobalDetailModal from "@/ui/common/modals/GlobalDetailModal";
 import SearchableSelect from "@/ui/common/forms/SearchableSelect";
 
@@ -377,6 +379,8 @@ function ShortcutModal({ open, onClose, onSave, editData, users, appPagesMap, sh
 }
 
 export default function ShortcutConfigForm() {
+  const canAccess = useCanAccess();
+  const canEdit = canAccess("app_configuration", "edit").allowed;
   const [shortcuts, setShortcuts] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -410,6 +414,7 @@ export default function ShortcutConfigForm() {
     const map = {
       ims: flattenNav(NAV_REGISTRY),
       engineering: flattenNav(ENGINEERING_NAV_REGISTRY),
+      crm: flattenNav(CRM_NAV_REGISTRY),
       settings: SETTINGS_NAV_REGISTRY.map((item) => ({ id: item.id, name: item.name, url: item.href, permission: item.module })),
       task: [{ id: "task-home", name: "Task Dashboard", url: "/task", permission: "task_view" }],
     };
@@ -497,6 +502,7 @@ export default function ShortcutConfigForm() {
 
   const handleSaveAll = useCallback(async (e) => {
     if (e) e.preventDefault();
+    if (!canEdit) return false;
     setSaving(true);
     try {
       const res = await appConfigService.update(DYNAMIC_SHORTCUTS_KEY, JSON.stringify(shortcuts));
@@ -512,7 +518,7 @@ export default function ShortcutConfigForm() {
     } finally {
       setSaving(false);
     }
-  }, [shortcuts]);
+  }, [shortcuts, canEdit]);
 
   useEffect(() => {
     handleSaveAllRef.current = handleSaveAll;
@@ -589,6 +595,7 @@ export default function ShortcutConfigForm() {
         {/* Simplified Header */}
         <div className="px-4 py-3 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
+            {canEdit ? (
             <button
               type="button"
               onClick={() => { setEditingId(null); setModalOpen(true); }}
@@ -596,6 +603,7 @@ export default function ShortcutConfigForm() {
             >
               <Plus size={14} /> New Shortcut
             </button>
+            ) : null}
             <button
               type="button"
               onClick={() => loadData()}
@@ -641,10 +649,12 @@ export default function ShortcutConfigForm() {
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
                       <span className="text-[11px] font-medium text-slate-400 w-4">{row.rank}</span>
+                      {canEdit ? (
                       <div className="flex flex-col opacity-0 group-hover:opacity-100 transition-opacity">
                         <button type="button" onClick={() => moveRank(index, 'up')} className="text-slate-300 hover:text-indigo-500"><ArrowUp size={10} /></button>
                         <button type="button" onClick={() => moveRank(index, 'down')} className="text-slate-300 hover:text-indigo-500"><ArrowDown size={10} /></button>
                       </div>
+                      ) : null}
                     </div>
                   </td>
                   <td className="px-4 py-4">
@@ -675,6 +685,7 @@ export default function ShortcutConfigForm() {
                     )}
                   </td>
                   <td className="px-6 py-4 text-right">
+                    {canEdit ? (
                     <div className="flex items-center justify-end gap-3 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
                         type="button"
@@ -693,6 +704,7 @@ export default function ShortcutConfigForm() {
                         <Trash2 size={14} />
                       </button>
                     </div>
+                    ) : null}
                   </td>
                 </tr>
               ))
@@ -701,12 +713,14 @@ export default function ShortcutConfigForm() {
         </table>
       </div>
 
+        {canEdit ? (
         <AppConfigFormFooter 
           saving={saving} 
           dirtyCount={hasUnsavedChanges ? 1 : 0} 
           onReset={() => { loadData(); setHasUnsavedChanges(false); }} 
           submitLabel="Publish Changes" 
         />
+        ) : null}
       </form>
 
       <ShortcutModal 

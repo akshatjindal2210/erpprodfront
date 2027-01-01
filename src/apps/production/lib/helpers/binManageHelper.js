@@ -97,6 +97,8 @@ export function binManageStartDisplay(row) {
   }
 
   const role = binManageBinRole(row);
+  // Assign shows the Root Card that was attached to the bin.
+  if (row?.type === "assign" && /^RC_/i.test(row?.data?.start_code || "")) return row.data.start_code;
   // Process START = destination in End column only
   if (role === "start") return null;
   if (role === "end") {

@@ -87,12 +87,15 @@ export function useAppConfigForm(appId) {
     }
     setSaving(true);
     try {
+      let hostingerError = "";
       for (const row of dirtyRows) {
         const res = await appConfigService.update(row.key, draft[row.key]);
         if (!res?.success) throw new Error(res?.message || `Failed to save ${row.label}`);
         applySavedSideEffects(row, res.data?.config_value);
+        if (res.data?.website?.hostingerError) hostingerError = res.data.website.hostingerError;
       }
-      toast.success("Configuration saved successfully");
+      if (hostingerError) toast.warning(`Saved in ERP. Hostinger: ${hostingerError}`);
+      else toast.success("Configuration saved successfully");
       await load();
     } catch (err) {
       toast.error(err?.message || "Save failed");

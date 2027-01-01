@@ -17,7 +17,7 @@ import { useListPageExport } from "@/platform/hooks/list/useListPageExport";
 import { ListPageToolbar, ListPageToolbarLayout } from "@/ui/common/list/ListPageToolbar";
 import { useCanAccess } from "@/platform/hooks/auth/useCanAccess";
 import { formatDateTime } from "@/platform/utils/core/utilHelper";
-import { formatActivityLogValue, getActivityLogSections, getActivityLogMoreSections, hasActivityLogDetails, formatActivityLogActionLabel, getActivityLogActionBadgeClass } from "@/platform/utils/core/activityLogDisplay";
+import { formatActivityLogValue, getActivityLogSections, getActivityLogMoreSections, hasActivityLogDetails, formatActivityLogActionLabel, getActivityLogActionBadgeClass, shouldHideCrmActivityLogCodes, filterCrmActivityLogFields } from "@/platform/utils/core/activityLogDisplay";
 import { fetchAllListPages, sortRowsByKey, applyClientSearch } from "@/ui/common/list/clientListSearch";
 import ActivityLogModuleEntityCell from "@/ui/common/list/ActivityLogModuleEntityCell";
 import ActivityLogDetailPills from "@/ui/common/list/ActivityLogDetailPills";
@@ -258,8 +258,16 @@ export default function AppActivityLogPage({ appType, moduleSlug, moduleName = "
           );
         }
 
-        const hasDetails = hasActivityLogDetails(v);
-        const sections = isOpen ? [...getActivityLogSections(v), ...getActivityLogMoreSections(v)] : [];
+        const hideCodes = shouldHideCrmActivityLogCodes(appType || row.app_type, row);
+        const hideContactType = String(row?.module || row?.entity || "").trim().toLowerCase() === "crm_contact_master";
+        const sections = [...getActivityLogSections(v), ...getActivityLogMoreSections(v)]
+          .map((section) => ({
+            ...section,
+            data: filterCrmActivityLogFields(section.data, hideCodes, hideContactType),
+          }))
+          .filter((section) => section.data && Object.keys(section.data).length);
+        const hasDetails = sections.length > 0 || (!hideCodes && hasActivityLogDetails(v));
+        const visibleSections = isOpen ? sections : [];
 
         const renderSection = (section) => (
           <div key={section.title} className="flex flex-col gap-1">
@@ -294,8 +302,8 @@ export default function AppActivityLogPage({ appType, moduleSlug, moduleName = "
             ) : (
               <span className="text-[10px] text-slate-400 italic">No extra details</span>
             )}
-            {isOpen && sections.length > 0 && (
-              <div className="flex flex-col gap-1.5 mt-1">{sections.map(renderSection)}</div>
+            {isOpen && visibleSections.length > 0 && (
+              <div className="flex flex-col gap-1.5 mt-1">{visibleSections.map(renderSection)}</div>
             )}
           </div>
         );

@@ -1,6 +1,6 @@
 # JFL ERP Portal
 
-A unified web portal for plant operations at JFL. It covers finished-goods inventory, raw-material store, production, engineering masters, purchase, HR and task management, with one shared admin console, login and permission model.
+A unified web portal for plant operations at JFL. It covers finished-goods inventory, customer records, raw-material store, production, engineering masters, purchase, HR and task management, with one shared admin console, login and permission model.
 
 | | |
 |---|---|
@@ -36,6 +36,7 @@ Every app has the same name on both sides: `backend/src/apps/<app>` and `fronten
 | App | Purpose | API prefix | Key features |
 |-----|---------|-----------|--------------|
 | **IMS** | Finished-goods inventory | `/api` | Box stickers and Box Finder, trays and Manage Tray, locations, packing standards, gate entry, invoice receiving, store in, forwarding notes, store out, stock adjustment, QC hold, audit, schedule planning, shortage, inventory and ERP stock reports |
+| **CRM** | Customer records and schedules | `/api/crm` | Customer Master, Customer Item Code, Schedule Planning. Same data as IMS, with separate CRM permissions |
 | **RM Store** | Raw-material store | `/api/rmstore` | MRN, coils, store in, QC check, RM rejection, issue and in-process requests, store out, stock adjustment, inventory audit and report, RM spec, store locations, coil logs |
 | **Production** | Shop-floor planning and output | `/api/production` | Job cards (board and calendar), planning, production entry, shortage, tooling, bins, locations |
 | **Engineering** | Engineering masters | `/api/engineering` | Process, finish process, prime item, machine masters, item–process mapping |
@@ -52,7 +53,7 @@ Every app has the same name on both sides: `backend/src/apps/<app>` and `fronten
 
 - **Feature-based architecture:** each app and feature module lives in its own folder, so new features can be added without touching others.
 - **Role-based access control:** route protection in middleware plus per-module permissions (view, add, edit, delete, authorize) enforced by the backend.
-- **Multi-app portal:** IMS, RM Store, Production, Engineering, Purchase, HRMS and Task in one portal with a single login.
+- **Multi-app portal:** IMS, CRM, RM Store, Production, Engineering, Purchase, HRMS and Task in one portal with a single login.
 - **Real-time updates:** live notifications and data refresh over Socket.IO.
 - **Progressive Web App:** installable on desktop and mobile, with push notifications even when the app is closed.
 - **QR and barcode scanning:** phone camera, laser scanner or keyboard input for boxes, trays, coils, bins and locations.

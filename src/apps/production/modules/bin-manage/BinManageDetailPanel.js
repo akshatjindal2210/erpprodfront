@@ -75,6 +75,7 @@ export default function BinManageDetailPanel({ row, kind = "register", hideRemar
   const outCode = data.end_code || d.outbin || null;
   const locationNo = d.location_no || data.location_no || null;
   const kg = Number(d.kg) > 0 ? Number(d.kg) : null;
+  const lines = Array.isArray(data.lines) && data.lines.length > 1 ? data.lines : null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -83,43 +84,49 @@ export default function BinManageDetailPanel({ row, kind = "register", hideRemar
       ) : null}
       <div className="flex flex-col border border-slate-200 rounded-xl overflow-hidden bg-white">
         <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50">
-          <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide">Linked (1)</p>
+          <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide">Linked ({lines ? lines.length : 1})</p>
           <span className={`px-1.5 py-0.5 text-[9px] font-black uppercase border ${binManageTypeTone(type)}`}>
             {binManageTypeLabel(type)}
           </span>
         </div>
-        <div className="px-2 py-1.5">
-          <div className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-lg bg-slate-50 border border-slate-100">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span className="text-[9px] font-semibold text-slate-400 shrink-0">1.</span>
-              {d.pjobcardno ? (
-                <span className="text-[9px] font-bold text-violet-600 shrink-0">{d.pjobcardno}</span>
-              ) : null}
-              {inCode && outCode && String(inCode) !== String(outCode) ? (
-                <>
-                  <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{inCode}</span>
-                  <span className="text-slate-300 shrink-0">→</span>
-                  <span className="font-mono text-[11px] font-semibold text-sky-700 truncate">{outCode}</span>
-                </>
-              ) : (
-                <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{outCode || inCode || "—"}</span>
-              )}
-              {type === "location" && hasVal(locationNo) ? (
-                <>
-                  <span className="text-slate-300 shrink-0">→</span>
-                  <span className="font-mono text-[11px] font-semibold text-amber-700 truncate">{locationNo}</span>
-                </>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-2 shrink-0 text-[10px] tabular-nums">
-              {hasVal(d.qty) ? (
-                <span className="text-slate-600">
-                  Qty <span className="font-semibold text-slate-800">{qtyText(d.qty)}</span>
-                </span>
-              ) : null}
-              {kg != null ? <span className="font-semibold text-indigo-600">{kg} kg</span> : null}
-            </div>
-          </div>
+        <div className="px-2 py-1.5 space-y-1">
+          {(lines || [{ start_code: inCode, end_code: outCode, qty: d.qty }]).map((L, idx) => {
+            const from = L.start_code || inCode;
+            const to = L.end_code || outCode;
+            return (
+              <div key={idx} className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="text-[9px] font-semibold text-slate-400 shrink-0">{idx + 1}.</span>
+                  {d.pjobcardno ? (
+                    <span className="text-[9px] font-bold text-violet-600 shrink-0">{d.pjobcardno}</span>
+                  ) : null}
+                  {from && to && String(from) !== String(to) ? (
+                    <>
+                      <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{from}</span>
+                      <span className="text-slate-300 shrink-0">→</span>
+                      <span className="font-mono text-[11px] font-semibold text-sky-700 truncate">{to}</span>
+                    </>
+                  ) : (
+                    <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">{to || from || "—"}</span>
+                  )}
+                  {type === "location" && hasVal(locationNo) ? (
+                    <>
+                      <span className="text-slate-300 shrink-0">→</span>
+                      <span className="font-mono text-[11px] font-semibold text-amber-700 truncate">{locationNo}</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2 shrink-0 text-[10px] tabular-nums">
+                  {hasVal(L.qty) ? (
+                    <span className="text-slate-600">
+                      Qty <span className="font-semibold text-slate-800">{qtyText(L.qty)}</span>
+                    </span>
+                  ) : null}
+                  {!lines && kg != null ? <span className="font-semibold text-indigo-600">{kg} kg</span> : null}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

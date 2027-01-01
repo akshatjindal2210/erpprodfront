@@ -1,7 +1,7 @@
 import { UserPlus, Globe, Video, SlidersHorizontal, Briefcase, Award, LayoutDashboard, PencilRuler, Bell, Clock, Tags } from "lucide-react";
 import { ROUTES } from "@/apps/settings/configuration/utils/routes";
 
-/** Global settings sidebar — super admin (users, modules, training, app config). */
+/** Global settings sidebar. Application Configuration uses the app_configuration permission. */
 export const SETTINGS_NAV_REGISTRY = [
   {
     id: "dashboard",
@@ -82,8 +82,7 @@ export const SETTINGS_NAV_REGISTRY = [
     name: "Application Configuration",
     icon: <SlidersHorizontal size={16} />,
     href: ROUTES.SETTINGS_APP_CONFIG,
-    module: null,
-    roles: ["super_admin", "super admin"],
+    module: "app_configuration",
   },
 ];
 
