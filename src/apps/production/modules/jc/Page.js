@@ -3257,7 +3257,7 @@ function StageRow({
           : fmtMachineLoadSub(load) || "0 sh / 0.0h";
       return {
         id,
-        label: m.macno ? `${m.macname || m.name} (${m.macno})` : m.macname || m.name,
+        label: m.macno ? `${m.macname || m.machine_name || m.name} (${m.macno})` : m.macname || m.machine_name || m.name,
         sub,
       };
     });

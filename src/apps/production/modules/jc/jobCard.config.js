@@ -78,7 +78,10 @@ export function fillExtraStagesFromPlan(stages = [], plan = []) {
     if (!stage?.extra) return stage;
     const step = (Array.isArray(plan) ? plan : []).find((s) => Number(s?.stage_no) === Number(stage.stage_no));
     if (!step?.process_id) return stage;
-    const machines = Array.isArray(step.machines) ? step.machines : [];
+    const machines = (Array.isArray(step.machines) ? step.machines : []).map((m) => ({
+      ...m,
+      macname: m.macname || m.machine_name || m.name || null,
+    }));
     const rmItems = Array.isArray(step.rm_items) ? step.rm_items : [];
     return {
       ...stage,
